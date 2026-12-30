@@ -8,12 +8,21 @@ import (
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
+
+	"github.com/CeeSmag/dashygotui/layout"
 )
 
 // onKey routes one key press. The force-quit key works everywhere, including
 // over a pop-up; a pop-up then takes every other key; otherwise the view or
-// the page decides.
+// the page decides. While the terminal is too small to show any of them, the
+// quit keys quit and nothing else works.
 func (m *model[S]) onKey(msg tea.KeyPressMsg) tea.Cmd {
+	if m.tooSmall() {
+		if key.Matches(msg, m.d.keys.Quit, m.d.keys.Force) {
+			return m.quit(ExitInfo{})
+		}
+		return nil
+	}
 	name := strings.ToLower(msg.String())
 	// A shortcut that works everywhere comes first: over pop-ups, in views, and
 	// ahead of the force-quit keys, so an application can rebind them.
@@ -39,9 +48,17 @@ func (m *model[S]) onKey(msg tea.KeyPressMsg) tea.Cmd {
 	return m.dashKey(msg)
 }
 
-// modalKey gives a pop-up the key, after scrolling it when it can scroll.
+// tooSmall reports whether the screen shows only the "terminal too small"
+// notice. A size of 0x0 is not small but unknown: no size has arrived yet.
+func (m *model[S]) tooSmall() bool {
+	known := m.cols > 0 || m.rows > 0
+	return known && (m.cols < layout.MinCols || m.rows < layout.MinRows)
+}
+
+// modalKey gives a pop-up the key, after scrolling it when it can scroll. Esc never
+// scrolls, whatever it is bound to: it is the way out.
 func (m *model[S]) modalKey(msg tea.KeyPressMsg) tea.Cmd {
-	if sm, ok := m.modal.(ScrollableModal[S]); ok && m.scrollKey(msg, sm) {
+	if sm, ok := m.modal.(ScrollableModal[S]); ok && msg.String() != "esc" && m.scrollKey(msg, sm) {
 		return nil
 	}
 	return m.modal.HandleKey(m.ctx, msg)
@@ -82,7 +99,7 @@ func (m *model[S]) dashKey(msg tea.KeyPressMsg) tea.Cmd {
 	}
 	if o, ok := m.d.hotkeys[name]; ok {
 		m.digits = ""
-		return o.run(m.ctx)
+		return m.runRow(o)
 	}
 	if cmd, ok := m.navKey(msg); ok {
 		return cmd
@@ -284,21 +301,36 @@ func (m *model[S]) activate() tea.Cmd {
 	if idx < 0 || idx >= len(items) || items[idx].actions() == 0 {
 		return nil
 	}
-	return items[idx].run(m.ctx)
+	return m.runRow(items[idx])
 }
 
-// typeDigit extends the number being typed and moves the cursor to the first
-// option whose number starts with it. Enter then opens it, so "1" and "13" are
-// both reachable with no timer and nothing opens by accident.
+// runRow runs a row of the page or window on screen, unless a task it started
+// is still running: pressing Enter twice on "Restart" must not restart twice.
+func (m *model[S]) runRow(o Option[S]) tea.Cmd {
+	row := m.rowOf(o)
+	if m.busy(row) {
+		m.setFlash(o.Label+" is still running.", false, FlashHint)
+		m.flashRow = row
+		return nil
+	}
+	if o.Run != nil || o.Do != nil { // a row that only opens something is never busy
+		defer m.actFor(row)()
+	}
+	return o.run(m.ctx)
+}
+
+// typeDigit extends the number being typed and moves the cursor to the option
+// it means. Enter then opens it, so "1" and "13" are both reachable with no
+// timer and nothing opens by accident.
 func (m *model[S]) typeDigit(d rune) {
 	want := m.digits + string(d)
-	if pg, s, i, ok := m.findByPrefix(want); ok {
+	if pg, s, i, ok := m.findNumber(want); ok {
 		m.jump(pg, s, i) // jumping clears the typed number, so set it afterwards
 		m.digits = want
 		return
 	}
 	// The digits so far cannot be continued; treat this one as a fresh start.
-	if pg, s, i, ok := m.findByPrefix(string(d)); ok {
+	if pg, s, i, ok := m.findNumber(string(d)); ok {
 		m.jump(pg, s, i)
 		m.digits = string(d)
 		return
@@ -315,13 +347,23 @@ func (m *model[S]) jump(page, sect, idx int) {
 	m.setCursor(sect, idx)
 }
 
-// findByPrefix finds the first option whose number begins with prefix: in the
-// current view, or on the current page first and then on every other page.
-func (m *model[S]) findByPrefix(prefix string) (page, sect, idx int, ok bool) {
+// findNumber finds the option the typed digits mean: the one with exactly that
+// number, or else the first whose number begins with it. It looks in the
+// current view only, or on the current page first and then on every other page.
+func (m *model[S]) findNumber(typed string) (page, sect, idx int, ok bool) {
+	if page, sect, idx, ok = m.findRow(func(n string) bool { return n == typed }); ok {
+		return page, sect, idx, true
+	}
+	return m.findRow(func(n string) bool { return strings.HasPrefix(n, typed) })
+}
+
+// findRow finds the first option whose number match accepts, in the order
+// [model.findNumber] describes.
+func (m *model[S]) findRow(match func(number string) bool) (page, sect, idx int, ok bool) {
 	search := func(menus [][]Option[S]) (int, int, bool) {
 		for si, menu := range menus {
 			for ii, o := range menu {
-				if strings.HasPrefix(strconv.Itoa(o.number), prefix) {
+				if match(strconv.Itoa(o.number)) {
 					return si, ii, true
 				}
 			}
@@ -388,6 +430,7 @@ func (m *model[S]) gotoPage(idx, sect, row int) {
 	if idx != m.page {
 		m.saveCursor()
 		m.page = idx
+		m.release()
 	}
 	m.restoreCursor()
 	if sect >= 0 {
@@ -442,6 +485,7 @@ func (m *model[S]) enter(id string) {
 	if !ok {
 		return
 	}
+	m.release() // what a view starts is its own, whichever row opened it
 	if v.Session != nil {
 		if end := v.Session(m.ctx); end != nil {
 			if m.ends == nil {
@@ -461,6 +505,7 @@ func (m *model[S]) leave(id string) {
 	if !ok {
 		return
 	}
+	m.release()
 	if v.OnLeave != nil {
 		m.later(v.OnLeave(m.ctx))
 	}

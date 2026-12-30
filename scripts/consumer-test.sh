@@ -47,11 +47,12 @@ cd "$app"
 
 # 2. init and new
 "$cli" init >/dev/null
-if grep -q 'dashygotui@v0.4.0 rules' AGENTS.md && [ -f CLAUDE.md ] && [ -f GAPS.md ]; then step "init writes AGENTS.md, CLAUDE.md, GAPS.md"; else bad "init"; fi
+if grep -q 'go tool dashygotui rules' AGENTS.md && [ -f CLAUDE.md ] && [ -f GAPS.md ]; then step "init writes AGENTS.md, CLAUDE.md, GAPS.md"; else bad "init"; fi
 
 # the Claude Code skill and hook
 "$cli" init -claude >/dev/null
-if [ -f .claude/skills/dashygotui/SKILL.md ] && grep -q 'cmd/dashygotui@v0.4.0 check -q' .claude/settings.json && python3 -c 'import json;json.load(open(".claude/settings.json"))'; then step "init -claude writes a skill and a valid hook"; else bad "init -claude"; fi
+if [ -f .claude/skills/dashygotui/SKILL.md ] && grep -q 'go tool dashygotui check -q' .claude/settings.json && python3 -c 'import json;json.load(open(".claude/settings.json"))'; then step "init -claude writes a skill and a valid hook"; else bad "init -claude"; fi
+if go tool dashygotui rules -list >/dev/null 2>"$scratch/err"; then step "the command init writes runs"; else bad "go tool dashygotui: $(cat "$scratch/err")"; fi
 
 for kind in opt widget view page modal shortcut hook map; do
 	if "$cli" new "$kind" scaffold >"$scratch/out" 2>"$scratch/err" && grep -q 'Place it in .*addons.go' "$scratch/out"; then

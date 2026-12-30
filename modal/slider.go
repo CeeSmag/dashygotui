@@ -2,18 +2,19 @@ package modal
 
 import (
 	"fmt"
-	"strings"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/CeeSmag/dashygotui"
 	"github.com/CeeSmag/dashygotui/chart"
+	"github.com/CeeSmag/dashygotui/internal/keylabel"
 	"github.com/CeeSmag/dashygotui/text"
 )
 
 // Slider lets the user pick an integer between Min and Max. Left and down
 // decrease, right and up increase, Home and End jump to the ends, Enter keeps
-// the value and Esc restores the original.
+// the value and Esc restores the original. So do the dashboard's own bindings
+// for moving and for Back ([dashygotui.KeyMap]), and + and - always adjust.
 type Slider[S any] struct {
 	// Title is shown in the pop-up's top border.
 	Title string
@@ -63,22 +64,22 @@ func (s *Slider[S]) set(ctx *dashygotui.Context[S], v int) {
 // HandleKey implements dashygotui.Modal.
 func (s *Slider[S]) HandleKey(ctx *dashygotui.Context[S], msg tea.KeyPressMsg) tea.Cmd {
 	s.ensure()
-	switch strings.ToLower(msg.String()) {
-	case "left", "down", "-", "h":
+	switch sliderRules(ctx.Keys()).action(msg.String()) {
+	case actDown:
 		s.set(ctx, s.Value-1)
-	case "right", "up", "+", "=", "l":
+	case actUp:
 		s.set(ctx, s.Value+1)
-	case "home":
+	case actFirst:
 		s.set(ctx, s.Min)
-	case "end":
+	case actLast:
 		s.set(ctx, s.Max)
-	case "enter":
+	case actAccept:
 		v, done := s.Value, s.OnDone
 		ctx.CloseModal()
 		if done != nil {
 			return done(ctx, v)
 		}
-	case "esc", "q":
+	case actCancel:
 		s.set(ctx, s.original)
 		cancel := s.OnCancel
 		ctx.CloseModal()
@@ -105,12 +106,16 @@ func (s *Slider[S]) Render(ctx *dashygotui.Context[S], size dashygotui.Size) []s
 	if s.Unit != "" {
 		value += " " + s.Unit
 	}
+	k := ctx.Keys()
+	rs := sliderRules(k)
 	body = append(body,
 		chart.Slider(th, s.Value, s.Min, s.Max, inner),
 		"",
 		th.White.Render(th.Trunc(value, inner)),
 		"",
-		keys(th, th.G.LeftRight, "Adjust", "Enter", "Keep", "Esc", "Restore"),
+		keys(th,
+			keylabel.Pair(th.G, rs.first(k.Left, actDown, "left"), rs.first(k.Right, actUp, "right")), "Adjust",
+			"Enter", "Keep", rs.back(k), "Restore"),
 	)
 	return popup(th, s.Title, "", w, size.Rows, body)
 }

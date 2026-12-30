@@ -4,6 +4,12 @@ import "charm.land/bubbles/v2/key"
 
 // KeyMap lists the keys the dashboard itself reacts to. Zero-value bindings are
 // replaced by their defaults, so a partial KeyMap only overrides what it sets.
+//
+// The tab bar, the footer and the pop-ups of the modal package name the bound
+// keys: the first of a binding, or the first two of Back; help text is not used.
+// Those pop-ups obey the bindings as well, but keep a few keys whatever is
+// bound: Esc closes, Enter accepts where there is something to accept, and digits,
+// y, n and typed text mean what the pop-up says.
 type KeyMap struct {
 	Up       key.Binding // move the cursor up
 	Down     key.Binding // move the cursor down

@@ -5,6 +5,70 @@ All notable changes to this project are recorded here. The format follows
 [Semantic Versioning](https://semver.org/). Until 1.0, a minor version may change
 the API; each such change is listed under **Changed** or **Removed**.
 
+## [Unreleased]
+
+### Added
+
+- **`Context.Keys()`** returns the active key bindings, so a pop-up or view of
+  your own can obey them. Additive.
+- **`browse.NewUncounted` and `Navigator.NextCount`**: list a directory at once and
+  count its folders in the background. `browse.New` still counts before it returns.
+  Additive.
+- **`panel.TooSmallFor`** is `TooSmall` with the key that quits as an argument.
+  Additive.
+
+### Changed
+
+- **A row whose own task is still running shows a spinner and does not run again**;
+  pressing it flashes "<Label> is still running." This covers `RunTask` and `Exec`
+  called from the row's `Run`, and a task its `Result` hook starts next. A row whose
+  `Run` also opens a pop-up or leaves its page or view is not held, so it can show
+  the progress again. A row meant to be pressed again to stop its own task needs a
+  second row for that.
+- **The tab bar, the footer and the `modal` pop-ups follow `Config.Keys`**: they name
+  the bound keys, and the pop-ups obey them. A disabled binding gets no hint. Esc
+  still closes them and Enter still accepts, whatever is bound (in a `Notice`, which has
+  nothing to accept, a key bound to scrolling scrolls), and in a text field a key that
+  the field uses edits, even when it is bound to Back. With the default keys, `b`
+  now also cancels a `Choice`, `Confirm` and `Slider`, and `j`/`k` adjust a `Slider`.
+- **Tabs are no longer numbered.** A typed number selects a row, never a tab.
+- **On a terminal too small to draw the dashboard, only the quit and force-quit keys
+  work**, and they quit from anywhere, without `OnForceQuit` or a `ScopeEverywhere`
+  shortcut, whose result nobody could see. The notice names the bound key.
+- **`stdaddons.DirBrowser`**: Space selects the highlighted directory, once another
+  key has been pressed or after a second's pause, so the Space that opened the picker
+  cannot select (Ctrl+Enter still selects at once, where the terminal can tell it from
+  Enter). Directories are listed at once; items and sizes show `...` until they are
+  counted in the background, those on screen first, and counting stops when the
+  directory changes or the view closes. The key panel has shorter labels.
+- **`browse`**: a count that was cut off ends in `+` (`10000+`), and a walk is also
+  limited by the number of entries it visits.
+- **`stdaddons.Toggle`, `Number`, `Pick` and `Text`** read the `Store` at most once
+  per refresh tick to draw. A value changed elsewhere shows by the next tick, and
+  pressing a `Toggle` flips what its row shows.
+- **A scrolling view's `Body` is built once per message and frame**, not up to four
+  times.
+- **`dashygotui init`** writes `go tool dashygotui` when go.mod has the tool directive
+  for it, so the instructions, skill and hook always match the library in use.
+  Without the directive it pins the version, as before, and says how to add it.
+
+### Fixed
+
+- **Typing a number selects the option with exactly that number**, on any page, before
+  one that only starts with it: `1` no longer lands on 19.
+- **`stdaddons.DirBrowser`**: every letter, digit and symbol types while searching (`j`,
+  `k` and `+` did not), and `q` closes the view, as its key panel says, whatever
+  `Config.Keys` binds, instead of jumping to a name.
+- **`dashygotui init` run again updates the command** in the files it wrote, the hook
+  included, in either direction between `go tool` and a pinned version. It changes the
+  command only where `check`, `rules`, `new` or `init` follows it, and nothing else in
+  them. It no longer panics on a settings file that contains `null`.
+- **The help text and `AGENTS.md` list every kind `dashygotui new` takes.**
+
+### Removed
+
+- Two compiled copies of the `dashygotui` command that had been committed by mistake.
+
 ## [0.6.7] - 2026-11-17
 
 ### Changed

@@ -175,6 +175,7 @@ func TestTooSmallIsExact(t *testing.T) {
 	for cols := 0; cols <= 50; cols++ {
 		for rows := 0; rows <= 12; rows++ {
 			assertBlock(t, "TooSmall", panel.TooSmall(th, cols, rows, 40, 10), cols, rows)
+			assertBlock(t, "TooSmallFor", panel.TooSmallFor(th, cols, rows, 40, 10, ""), cols, rows)
 		}
 	}
 	joined := strings.Join(panel.TooSmall(th, 20, 5, 40, 10), "\n")

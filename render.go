@@ -3,11 +3,14 @@ package dashygotui
 import (
 	"cmp"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
+	"charm.land/bubbles/v2/key"
 	"charm.land/lipgloss/v2"
 
+	"github.com/CeeSmag/dashygotui/internal/keylabel"
 	"github.com/CeeSmag/dashygotui/layout"
 	"github.com/CeeSmag/dashygotui/panel"
 	"github.com/CeeSmag/dashygotui/text"
@@ -44,25 +47,29 @@ func (m *model[S]) header(cols int) string {
 
 func (m *model[S]) clock() string { return m.now().Format("15:04:05") }
 
-// tabBar renders the page navigation across the top of the dashboard.
+// tabBar renders the page navigation across the top of the dashboard. Tabs
+// carry no numbers: a typed digit jumps to a row, not to a tab.
 func (m *model[S]) tabBar(cols int) string {
 	th := m.th
 	parts := make([]string, 0, len(m.d.pages))
 	for i, p := range m.d.pages {
-		num := strconv.Itoa(i + 1)
 		label := m.tabLabel(p.page, cols, i == m.page)
 		if i == m.page {
-			parts = append(parts, th.Border.Render("[")+th.White.Render(num)+" "+th.Green.Render(th.G.Bullet)+" "+th.Title.Render(label)+th.Border.Render("]"))
+			parts = append(parts, th.Border.Render("[")+th.Green.Render(th.G.Bullet)+" "+th.Title.Render(label)+th.Border.Render("]"))
 		} else {
-			parts = append(parts, th.Muted.Render(num+" "+label))
+			parts = append(parts, th.Muted.Render(label))
 		}
 	}
 	tabs := " " + strings.Join(parts, th.Border.Render(" │ "))
-	hint := th.Key.Render("[Tab]") + " " + th.Muted.Render("Next Page") + " "
+	next := m.keyLabel(m.d.keys.NextPage)
+	if next == "" {
+		return text.Fit(tabs, cols)
+	}
+	hint := th.Key.Render("["+next+"]") + " " + th.Muted.Render("Next Page") + " "
 	if text.Width(tabs)+text.Width(hint)+2 <= cols {
 		return text.Pad(tabs, cols-text.Width(hint)) + hint
 	}
-	hint = th.Key.Render("[Tab]") + " "
+	hint = th.Key.Render("["+next+"]") + " "
 	if text.Width(tabs)+text.Width(hint)+1 <= cols {
 		return text.Pad(tabs, cols-text.Width(hint)) + hint
 	}
@@ -116,6 +123,40 @@ func (m *model[S]) hint(key, label string, st lipgloss.Style, prio int) panel.Hi
 	return panel.Hint{Key: key, Label: label, Style: st, Prio: prio}
 }
 
+// keyLabel is how the first key of b is written in a hint, or "" when nothing
+// triggers b.
+func (m *model[S]) keyLabel(b key.Binding) string {
+	return keylabel.Glyph(m.th.G, keylabel.First(keylabel.Keys(b), ""))
+}
+
+// pairLabel is keyLabel for two bindings that do opposite things.
+func (m *model[S]) pairLabel(a, b key.Binding) string {
+	return keylabel.Pair(m.th.G, keylabel.First(keylabel.Keys(a), ""), keylabel.First(keylabel.Keys(b), ""))
+}
+
+// backLabel names the keys that leave a view: the first two bound to Back and
+// the first bound to Quit. More would crowd the hint out of a narrow footer.
+func (m *model[S]) backLabel() string {
+	names := keylabel.Keys(m.d.keys.Back)
+	names = names[:min(len(names), 2)]
+	if quit := keylabel.First(keylabel.Keys(m.d.keys.Quit), ""); quit != "" && !slices.Contains(names, quit) {
+		names = append(names, quit)
+	}
+	for i, name := range names {
+		names[i] = keylabel.Glyph(m.th.G, name)
+	}
+	return strings.Join(names, "/")
+}
+
+// addKeyHint appends the hint for one of the dashboard's own keys, or nothing
+// when key is "" because nothing is bound to it.
+func (m *model[S]) addKeyHint(hints []panel.Hint, key, label string, st lipgloss.Style, prio int) []panel.Hint {
+	if key == "" {
+		return hints
+	}
+	return append(hints, m.hint(key, label, st, prio))
+}
+
 // toneHint turns a public [Hint] into a footer hint in the theme's colours.
 func (m *model[S]) toneHint(h Hint) panel.Hint {
 	prio := h.Prio
@@ -138,10 +179,10 @@ func (m *model[S]) shortcutHint(s Shortcut[S]) panel.Hint {
 
 // autoHints builds the footer hint strip from what the current page offers.
 func (m *model[S]) autoHints() []panel.Hint {
-	th := m.th
+	th, k := m.th, m.d.keys
 	hints := m.navHints(m.menus())
 	if n := len(m.d.pages); n > 1 {
-		hints = append(hints, m.hint("Tab", fmt.Sprintf("Page %d/%d", (m.page+1)%n+1, n), th.Key, 70))
+		hints = m.addKeyHint(hints, m.keyLabel(k.NextPage), fmt.Sprintf("Page %d/%d", (m.page+1)%n+1, n), th.Key, 70)
 	}
 	for _, o := range m.d.reg.options {
 		if o.hot.Key != "" && o.hot.Hint != "" {
@@ -153,21 +194,20 @@ func (m *model[S]) autoHints() []panel.Hint {
 			hints = append(hints, m.shortcutHint(s))
 		}
 	}
-	return append(hints,
-		m.hint("+/-", "Rate", th.Key, 35),
-		m.hint("q", "Quit", th.Red, 1000),
-	)
+	hints = m.addKeyHint(hints, m.pairLabel(k.Faster, k.Slower), "Rate", th.Key, 35)
+	return m.addKeyHint(hints, m.keyLabel(k.Quit), "Quit", th.Red, 1000)
 }
 
 // navHints are the footer hints for moving through menus.
 func (m *model[S]) navHints(menus [][]Option[S]) []panel.Hint {
-	th := m.th
+	th, k := m.th, m.d.keys
 	var hints []panel.Hint
 	if len(menus) >= 1 {
-		hints = append(hints, m.hint(th.G.UpDown, "Move", th.Key, 60), m.hint(th.G.Enter, "Open", th.Key, 55))
+		hints = m.addKeyHint(hints, m.pairLabel(k.Up, k.Down), "Move", th.Key, 60)
+		hints = m.addKeyHint(hints, m.keyLabel(k.Select), "Open", th.Key, 55)
 	}
 	if len(menus) >= 2 {
-		hints = append(hints, m.hint(th.G.LeftRight, "Panel", th.Key, 50))
+		hints = m.addKeyHint(hints, m.pairLabel(k.Left, k.Right), "Panel", th.Key, 50)
 	}
 	return hints
 }
@@ -351,7 +391,9 @@ func hotkeyText[S any](o Option[S]) string {
 }
 
 // menuRow draws one option w cells wide: the cursor, the number, the label, and
-// the option's badge one space after the longest label.
+// the option's badge one space after the longest label. While a task the row
+// started is running, a spinner takes the blank between the cursor and the
+// number, so nothing else in the row moves.
 func (m *model[S]) menuRow(o Option[S], w, numW, labelW int, selected bool) string {
 	if w <= 0 {
 		return ""
@@ -364,11 +406,14 @@ func (m *model[S]) menuRow(o Option[S], w, numW, labelW int, selected bool) stri
 	case o.Note != "":
 		badge = th.Muted.Render("[" + o.Note + "]")
 	}
-	mark := "  "
+	mark, gap := " ", " "
 	if selected {
-		mark = th.Key.Render(th.Pointer()) + " "
+		mark = th.Key.Render(th.Pointer())
 	}
-	head := mark + th.Key.Render(text.Pad(fmt.Sprintf("[%d]", o.number), numW)) + " "
+	if m.busy(m.rowOf(o)) {
+		gap = th.Green.Render(text.Fit(th.Spinner(m.ticks), 1))
+	}
+	head := mark + gap + th.Key.Render(text.Pad(fmt.Sprintf("[%d]", o.number), numW)) + " "
 	avail := w - text.Width(head)
 	if avail <= 0 {
 		return text.Fit(head, w)

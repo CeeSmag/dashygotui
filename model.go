@@ -1,12 +1,15 @@
 package dashygotui
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
+	"weak"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -25,7 +28,11 @@ type (
 		state S
 		err   error
 	}
-	taskMsg struct{ res TaskResult }
+	taskMsg struct {
+		task *task
+		text string
+		err  error
+	}
 	// notifyMsg is what [Dashboard.Notify] sends: the world changed, refresh.
 	notifyMsg struct{}
 )
@@ -90,7 +97,12 @@ type model[S any] struct {
 	flash      string
 	flashBad   bool
 	flashUntil time.Time
+	flashRow   rowID         // the row the message says is still running, if it says that
 	pending    []pendingTask // the footer messages of the tasks in flight, oldest first
+
+	actor    rowID           // the row whose action is running now, if any
+	actorAt  int             // the token count when that action began: later tasks are its own
+	rowTasks map[int]rowTask // the tasks in flight that rows started, by token
 
 	// queue holds commands that code running inside Update produced without
 	// being able to return them (view hooks, for one). Update sends them on.
@@ -106,6 +118,8 @@ type model[S any] struct {
 	viewScroll int // rows scrolled off the top of the open view's body (off the bottom, for a Tail view)
 	viewSeq    int // the open Tail view's Appended count when last looked at
 	viewTotal  int // rows the open Tail view's body had when last looked at
+
+	built *builtBody // the open view's body, built by this Update for the frame after it; see buildBody
 
 	token    int
 	quitting bool
@@ -125,6 +139,7 @@ func newModel[S any](run context.Context, d *Dashboard[S]) *model[S] {
 		palette:  theme.DefaultID,
 		pageOn:   -1,
 		state:    d.cfg.Initial,
+		rowTasks: map[int]rowTask{},
 	}
 	m.ctx = &Context[S]{m: m}
 	if d.cfg.Spacing != nil {
@@ -317,6 +332,7 @@ func (m *model[S]) scheduleDue() tea.Cmd {
 // Update implements tea.Model. Every state change in the dashboard happens
 // here, on the Bubble Tea loop.
 func (m *model[S]) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	m.built = nil // handling msg may change what the view's Body returns
 	next, cmd := m.update(msg)
 	m.holdTail()
 	if len(m.queue) > 0 {
@@ -363,7 +379,7 @@ func (m *model[S]) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case notifyMsg:
 		return m, m.refresh()
 	case taskMsg:
-		return m, m.onResult(msg.res)
+		return m, m.onResult(TaskResult{Token: msg.task.token, Tag: msg.task.tag, Text: msg.text, Err: msg.err})
 	case tea.KeyPressMsg:
 		return m, m.onKey(msg)
 	}
@@ -399,10 +415,12 @@ func (m *model[S]) onTick(now time.Time) tea.Cmd {
 // onResult routes a finished task: the open modal first, then the registered
 // hooks, then the footer.
 func (m *model[S]) onResult(res TaskResult) tea.Cmd {
-	// A task is over: take its "working..." message off the footer, whoever
-	// handles the result, and show the next task still running. A handler that
-	// has something to say replaces it.
-	showing := false
+	row := m.rowTasks[res.Token].row
+	delete(m.rowTasks, res.Token)
+	// A task is over: take its "working..." message off the footer, or that its
+	// row is still running, whoever handles the result, and show the next task
+	// still running. A handler that has something to say replaces it.
+	showing := row != (rowID{}) && m.flashRow == row && !m.busy(row)
 	m.pending = slices.DeleteFunc(m.pending, func(p pendingTask) bool {
 		if p.token != res.Token {
 			return false
@@ -419,6 +437,7 @@ func (m *model[S]) onResult(res TaskResult) tea.Cmd {
 			return cmd
 		}
 	}
+	defer m.actFor(row)() // a task a hook starts now carries on the row's work
 	for _, hook := range m.d.reg.onResult {
 		if handled, cmd := hook(m.ctx, res); handled {
 			return cmd
@@ -453,23 +472,86 @@ func (m *model[S]) showPending() {
 	}
 }
 
+// rowID names a row: the window it is in ("" for a tab page) and its number,
+// which is unique there and never 0. The zero rowID is no row.
+type rowID struct {
+	view   string
+	number int
+}
+
+// rowOf names a row of the page or window on screen.
+func (m *model[S]) rowOf(o Option[S]) rowID { return rowID{view: m.view, number: o.number} }
+
+// task is one run of [Context.RunTask] or [Context.Exec]. Only its command holds
+// it, and then the message with its result.
+type task struct {
+	token int
+	tag   string
+}
+
+// rowTask is a task that a row's own action started and that has no result yet.
+// The pointer is weak because an action may drop a command instead of returning
+// it: that task never ends, but it is garbage collected, while one that waits
+// its turn in a tea.Sequence is not.
+type rowTask struct {
+	row  rowID
+	task weak.Pointer[task]
+}
+
+// busy reports whether a task holds row: one it started is yet to end.
+func (m *model[S]) busy(row rowID) bool {
+	for _, t := range m.rowTasks {
+		if t.row == row && t.task.Value() != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// actFor makes the tasks started from now on row's, until the returned function
+// is called.
+func (m *model[S]) actFor(row rowID) (done func()) {
+	prev, prevAt := m.actor, m.actorAt
+	m.actor, m.actorAt = row, m.token
+	return func() { m.actor, m.actorAt = prev, prevAt }
+}
+
+// release frees the row whose action is running from that action's tasks, those it
+// has started and those it is yet to start. It is called when the action opens a
+// pop-up or leaves the page or view: that already keeps a second press from the
+// row, which must be able to show its task's progress again. A task from before,
+// which a Result hook finds still running, keeps its row busy.
+func (m *model[S]) release() {
+	maps.DeleteFunc(m.rowTasks, func(token int, t rowTask) bool { return t.row == m.actor && token > m.actorAt })
+	m.actor = rowID{}
+}
+
+// newTask makes a task and records the row that is starting it, if one is.
+func (m *model[S]) newTask(tag string) *task {
+	m.token++
+	t := &task{token: m.token, tag: tag}
+	if m.actor != (rowID{}) {
+		m.rowTasks[t.token] = rowTask{row: m.actor, task: weak.Make(t)}
+	}
+	return t
+}
+
 // runTask starts fn in the background and reports its result as a taskMsg.
 func (m *model[S]) runTask(tag, pending string, fn func(context.Context) (string, error)) tea.Cmd {
-	m.token++
-	token, run := m.token, m.run
+	t, run := m.newTask(tag), m.run
 	if pending != "" {
-		m.pending = append(m.pending, pendingTask{token: token, text: pending})
+		m.pending = append(m.pending, pendingTask{token: t.token, text: pending})
 		m.showPending()
 	}
 	return func() tea.Msg {
 		out, err := fn(run)
-		return taskMsg{res: TaskResult{Token: token, Tag: tag, Text: out, Err: err}}
+		return taskMsg{task: t, text: out, err: err}
 	}
 }
 
 // setFlash shows a message in the footer for d.
 func (m *model[S]) setFlash(msg string, bad bool, d time.Duration) {
-	m.flash, m.flashBad = msg, bad
+	m.flash, m.flashBad, m.flashRow = msg, bad, rowID{}
 	m.flashUntil = m.now().Add(d)
 }
 
@@ -531,7 +613,8 @@ func (m *model[S]) render(cols, rows int) string {
 // it.
 func (m *model[S]) screen(cols, rows int) []string {
 	if cols < layout.MinCols || rows < layout.MinRows {
-		return panel.TooSmall(m.th, cols, rows, layout.MinCols, layout.MinRows)
+		quit := cmp.Or(m.keyLabel(m.d.keys.Quit), m.keyLabel(m.d.keys.Force))
+		return panel.TooSmallFor(m.th, cols, rows, layout.MinCols, layout.MinRows, quit)
 	}
 	var s []string
 	if m.view != "" {

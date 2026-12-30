@@ -2,16 +2,19 @@ package modal
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/CeeSmag/dashygotui"
+	"github.com/CeeSmag/dashygotui/internal/keylabel"
 	"github.com/CeeSmag/dashygotui/panel"
 )
 
 // Notice is a read-only, scrollable pop-up for a report or a card. It closes on
-// Enter, Esc, Space, b or q and scrolls with the arrow, page, home and end keys.
+// Enter, Esc, Space, b or q and on the dashboard's Select and Back keys, and
+// scrolls with its movement keys (arrows, page, home and end by default).
 //
 // Give it static Title, Badge and Lines, or a Content function when the text
 // depends on the width or on live state.
@@ -58,11 +61,28 @@ func (n *Notice[S]) ScrollMax(ctx *dashygotui.Context[S], size dashygotui.Size) 
 
 // HandleKey implements dashygotui.Modal.
 func (n *Notice[S]) HandleKey(ctx *dashygotui.Context[S], msg tea.KeyPressMsg) tea.Cmd {
-	switch strings.ToLower(msg.String()) {
-	case "esc", "q", "b", "enter", "space":
+	if noticeRules(ctx.Keys()).action(msg.String()) == actCancel {
 		ctx.CloseModal()
 	}
 	return nil
+}
+
+// closers are the keys the bottom border says close the notice: the first one
+// bound to Select, the first other than Esc bound to Back, and q.
+func (n *Notice[S]) closers(ctx *dashygotui.Context[S]) []string {
+	k := ctx.Keys()
+	rs := noticeRules(k)
+	back := slices.DeleteFunc(rs.keys(k.Back, actCancel), func(name string) bool { return name == "esc" })
+	names := []string{rs.first(k.Select, actCancel, "enter")}
+	for _, name := range []string{keylabel.First(back, "esc"), "q"} {
+		if rs.action(name) == actCancel && !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	for i, name := range names {
+		names[i] = "[" + keylabel.Glyph(ctx.Theme().G, name) + "]"
+	}
+	return names
 }
 
 // Render implements dashygotui.Modal.
@@ -76,10 +96,16 @@ func (n *Notice[S]) Render(ctx *dashygotui.Context[S], size dashygotui.Size) []s
 		window = window[scroll : scroll+visible]
 	}
 	th := ctx.Theme()
-	enter := th.G.Enter
-	sub := fmt.Sprintf("press [%s], [b] or [q] to return", enter)
+	closers := n.closers(ctx)
+	last := len(closers) - 1
+	sub := "press " + closers[last] + " to return"
+	if last > 0 {
+		sub = "press " + strings.Join(closers[:last], ", ") + " or " + closers[last] + " to return"
+	}
 	if len(lines) > visible {
-		sub = fmt.Sprintf("%s scroll %s %d more %s [%s] return", th.G.UpDown, th.G.Sep, len(lines)-scroll-visible, th.G.Sep, enter)
+		k := ctx.Keys()
+		arrows := keylabel.Pair(th.G, keylabel.First(keylabel.Keys(k.Up), ""), keylabel.First(keylabel.Keys(k.Down), ""))
+		sub = strings.TrimSpace(fmt.Sprintf("%s scroll %s %d more %s %s return", arrows, th.G.Sep, len(lines)-scroll-visible, th.G.Sep, closers[0]))
 	}
 	return panel.Panel(th, title, badge, sub, w, h, window)
 }

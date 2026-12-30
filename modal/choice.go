@@ -2,12 +2,12 @@ package modal
 
 import (
 	"cmp"
-	"strings"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/CeeSmag/dashygotui"
 	"github.com/CeeSmag/dashygotui/chart"
+	"github.com/CeeSmag/dashygotui/internal/keylabel"
 	"github.com/CeeSmag/dashygotui/text"
 )
 
@@ -22,7 +22,9 @@ type Item struct {
 }
 
 // Choice is a numbered list the user picks one entry from. Up and down (or
-// j and k) move, a digit jumps to that entry, Enter selects, Esc cancels.
+// j and k), Home and End move, a digit jumps to that entry, Enter selects, Esc
+// or q cancels. The dashboard's own bindings for these ([dashygotui.KeyMap]: Up,
+// Down, Home, End, Select, Back) work too.
 type Choice[S any] struct {
 	// Title is shown in the pop-up's top border.
 	Title string
@@ -78,18 +80,18 @@ func (c *Choice[S]) move(ctx *dashygotui.Context[S], to int) {
 
 // HandleKey implements dashygotui.Modal.
 func (c *Choice[S]) HandleKey(ctx *dashygotui.Context[S], msg tea.KeyPressMsg) tea.Cmd {
-	name := strings.ToLower(msg.String())
+	name := msg.String()
 	n := len(c.items(ctx))
-	switch name {
-	case "up", "k":
+	switch choiceRules(ctx.Keys()).action(name) {
+	case actUp:
 		c.move(ctx, c.Cursor-1)
-	case "down", "j":
+	case actDown:
 		c.move(ctx, c.Cursor+1)
-	case "home":
+	case actFirst:
 		c.move(ctx, 0)
-	case "end":
+	case actLast:
 		c.move(ctx, n-1)
-	case "enter", "space":
+	case actAccept:
 		if c.Cursor < 0 || c.Cursor >= n {
 			ctx.CloseModal()
 			return nil
@@ -99,17 +101,15 @@ func (c *Choice[S]) HandleKey(ctx *dashygotui.Context[S], msg tea.KeyPressMsg) t
 		if sel != nil {
 			return sel(ctx, idx)
 		}
-	case "esc", "q":
+	case actCancel:
 		cancel := c.OnCancel
 		ctx.CloseModal()
 		if cancel != nil {
 			return cancel(ctx)
 		}
-	default:
-		if len(name) == 1 && name[0] >= '1' && name[0] <= '9' {
-			if i := int(name[0] - '1'); i < n {
-				c.move(ctx, i)
-			}
+	case actType:
+		if i := int(name[0]) - '1'; i >= 0 && i < n { // name is one digit
+			c.move(ctx, i)
 		}
 	}
 	return nil
@@ -133,7 +133,12 @@ func (c *Choice[S]) Render(ctx *dashygotui.Context[S], size dashygotui.Size) []s
 			head = append(head, "")
 		}
 	}
-	foot := []string{"", keys(th, th.G.UpDown, "Move", "Enter", cmp.Or(c.FooterSelect, "Select"), "Esc", cmp.Or(c.FooterCancel, "Cancel"))}
+	k := ctx.Keys()
+	rs := choiceRules(k)
+	foot := []string{"", keys(th,
+		keylabel.Pair(th.G, rs.first(k.Up, actUp, "up"), rs.first(k.Down, actDown, "down")), "Move",
+		keylabel.Name(rs.first(k.Select, actAccept, "enter")), cmp.Or(c.FooterSelect, "Select"),
+		rs.back(k), cmp.Or(c.FooterCancel, "Cancel"))}
 
 	// Each entry takes two rows; show a window of them around the cursor when
 	// the terminal cannot hold the whole list.

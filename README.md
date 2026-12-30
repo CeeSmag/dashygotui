@@ -151,15 +151,21 @@ rules that make that so travel with the module, so they reach whoever (or
 whatever) works on an application:
 
 ```sh
-# the version you use; the rules match its API
-V=$(go list -m -f '{{.Version}}' github.com/CeeSmag/dashygotui)
-go run github.com/CeeSmag/dashygotui/cmd/dashygotui@$V init      # AGENTS.md, CLAUDE.md, GAPS.md
-go run github.com/CeeSmag/dashygotui/cmd/dashygotui@$V rules     # the charter, rules and cookbook
-go run github.com/CeeSmag/dashygotui/cmd/dashygotui@$V new opt storage   # storage_opt.go from a template, and its line for the map
-go run github.com/CeeSmag/dashygotui/cmd/dashygotui@$V check     # lint the features (exit 1 on a break)
-go run github.com/CeeSmag/dashygotui/cmd/dashygotui@$V check -changed   # ...and: adding a feature edits nothing but the map
-go run github.com/CeeSmag/dashygotui/cmd/dashygotui@$V init -claude    # a Claude Code skill + a check-after-edit hook
+# once: a tool directive in go.mod, at the version you use, so the rules match its API
+go get -tool github.com/CeeSmag/dashygotui/cmd/dashygotui@$(go list -m -f '{{.Version}}' github.com/CeeSmag/dashygotui)
+
+go tool dashygotui init             # AGENTS.md, CLAUDE.md, GAPS.md
+go tool dashygotui init -claude     # ...and a Claude Code skill + a check-after-edit hook
+go tool dashygotui rules            # the charter, rules and cookbook
+go tool dashygotui new opt storage  # storage_opt.go from a template, and its line for the map
+go tool dashygotui check            # lint the features (exit 1 on a break)
+go tool dashygotui check -changed   # ...and: adding a feature edits nothing but the map
 ```
+
+Without the tool directive, `go run github.com/CeeSmag/dashygotui/cmd/dashygotui@<version>`
+does the same, and `init` pins that version in the files it writes. After an upgrade,
+or after adding or removing the directive, run the same `init` again: it updates the
+command where those files run it, and nothing else.
 
 Add `check` and a `dashtest.Audit(t, cfg)` test to your own `make check`. If the
 library cannot do something, record a gap instead of working around it; see

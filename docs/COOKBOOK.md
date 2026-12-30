@@ -115,7 +115,8 @@ settings elsewhere than the library's file, give `Config.Store` an adapter.
 ## Run something in the background
 
 `return c.RunTask("tag", "Working...", func(ctx context.Context) (string, error) {...})`.
-The message it returns is shown in the footer. Never `go func()`.
+The message it returns is shown in the footer. Until then the row shows a spinner and
+cannot be run again. Never `go func()`.
 
 ## Edit a value and then do something with it
 
@@ -135,10 +136,18 @@ stdaddons.DirBrowser[State]{
 }
 ```
 
-Enter opens, Ctrl+Enter selects the highlighted directory, Ctrl+B goes up,
-Ctrl+S opens a search bar above the panels, Ctrl+H toggles dot-directories
-(hidden by default), letters jump, Ctrl+D creates a folder. Keys are shown in
-a right-hand panel.
+Enter opens, Space selects the highlighted directory, Ctrl+B goes up, Ctrl+S
+opens a search bar above the panels, Ctrl+H toggles dot-directories (hidden by
+default), letters jump, Ctrl+D creates a folder, q closes, whatever `Config.Keys`
+binds. While searching, letters, digits and Space type; Ctrl+S again keeps the filter
+and gives Space back. Ctrl+Enter selects in both modes where the terminal can tell it
+from Enter. Keys are shown in a right-hand panel.
+
+Space may also have opened the picker, so tapping it twice or holding it down selects
+nothing: it works once another key has been pressed or after a second's pause.
+
+A directory is listed at once; its items and sizes show `...` until they have been
+counted in the background. A count that was cut off ends in `+`: `10000+`.
 
 ## Show a log, or a long body
 

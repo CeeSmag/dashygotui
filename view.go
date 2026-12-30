@@ -29,7 +29,7 @@ func (m *model[S]) viewKey(msg tea.KeyPressMsg) tea.Cmd {
 			for _, o := range menu {
 				if o.hot.Key != "" && o.hot.Key == name {
 					m.digits = ""
-					return o.run(m.ctx)
+					return m.runRow(o)
 				}
 			}
 		}
@@ -105,9 +105,9 @@ func (m *model[S]) viewScreen(cols, rows int) []string {
 		hints = append(hints, m.menuHints(m.menus())...)
 	}
 	if scrollable {
-		hints = append(hints, m.hint(th.G.UpDown, "Scroll", th.Key, 60))
+		hints = m.addKeyHint(hints, m.pairLabel(m.d.keys.Up, m.d.keys.Down), "Scroll", th.Key, 60)
 		if v.Tail && m.viewScroll > 0 {
-			hints = append(hints, m.hint("End", "Live", th.Key, 58))
+			hints = m.addKeyHint(hints, m.keyLabel(m.d.keys.End), "Live", th.Key, 58)
 		}
 	}
 	if v.Hints != nil {
@@ -120,7 +120,7 @@ func (m *model[S]) viewScreen(cols, rows int) []string {
 			hints = append(hints, m.shortcutHint(s))
 		}
 	}
-	hints = append(hints, m.hint("Esc/b/q", "Back", th.Key, 1000))
+	hints = m.addKeyHint(hints, m.backLabel(), "Back", th.Key, 1000)
 
 	mode := cmp.Or(v.Mode, strings.ToUpper(v.Title))
 	out := append([]string{panel.Header(th, segs, cols)}, panel.Frame(lines, cols, body)...)
@@ -156,25 +156,49 @@ func (m *model[S]) viewPanel(v View[S], cols, body int, rows []string, pos strin
 	return panel.Panel(m.th, cmp.Or(p.Title, v.Title), badge, sub, cols, body, rows)
 }
 
+// builtBody is a scrolling view's body as Update last built it.
+type builtBody struct {
+	view  string
+	size  Size
+	lines []string
+	bar   bool
+}
+
 // scrollContent runs a scrolling view's Body. It is given the full width; when
 // the result does not fit in body rows it is run again one column narrower,
 // leaving room for the scroll bar, and bar is true.
+//
+// A body that Update has built for this size is used instead, until the next
+// message. Drawing only reads it: the model is changed by Update alone.
 func (m *model[S]) scrollContent(v View[S], cols, body int) (lines []string, bar bool) {
-	lines = v.Body(m.ctx, Size{Cols: cols, Rows: body})
+	size := Size{Cols: cols, Rows: body}
+	if b := m.built; b != nil && b.view == v.ID && b.size == size {
+		return b.lines, b.bar
+	}
+	lines = v.Body(m.ctx, size)
 	if len(lines) <= body || cols < 2 {
 		return lines, false
 	}
 	return v.Body(m.ctx, Size{Cols: cols - 1, Rows: body}), true
 }
 
+// buildBody is scrollContent at the terminal's size, kept for drawing until the
+// next message. Call it from Update, and only once the application's own handlers have
+// run: they may change what Body returns.
+func (m *model[S]) buildBody(v View[S]) (lines []string, bar bool, rows int) {
+	size := m.bodySize(v, m.cols, m.rows)
+	lines, bar = m.scrollContent(v, size.Cols, size.Rows)
+	m.built = &builtBody{view: v.ID, size: size, lines: lines, bar: bar}
+	return lines, bar, size.Rows
+}
+
 // scrollMax is the furthest a scrolling view can be scrolled at this size.
 func (m *model[S]) scrollMax(v View[S]) int {
-	inner := m.bodySize(v, m.cols, m.rows)
-	lines, bar := m.scrollContent(v, inner.Cols, inner.Rows)
+	lines, bar, rows := m.buildBody(v)
 	if !bar {
 		return 0
 	}
-	return max(len(lines)-inner.Rows, 0)
+	return max(len(lines)-rows, 0)
 }
 
 // scrollWindow cuts the visible rows out of a scrolling body and, when there
@@ -205,6 +229,9 @@ func (m *model[S]) scrollWindow(v View[S], all []string, cols, body int, bar boo
 // scrollViewKey scrolls the open view and reports whether it used the key.
 func (m *model[S]) scrollViewKey(v View[S], msg tea.KeyPressMsg) bool {
 	k := m.d.keys
+	if !key.Matches(msg, k.Up, k.Down, k.PageUp, k.PageDown, k.Home, k.End) {
+		return false // before the body is built: the key may go on to change it
+	}
 	limit := m.scrollMax(v)
 	page := max(m.bodySize(v, m.cols, m.rows).Rows-1, 1)
 	// toward is the sign of "further along the content"; in a Tail view the
@@ -232,8 +259,6 @@ func (m *model[S]) scrollViewKey(v View[S], msg tea.KeyPressMsg) bool {
 		if v.Tail {
 			m.viewScroll = 0
 		}
-	default:
-		return false
 	}
 	m.viewScroll = min(max(m.viewScroll, 0), limit)
 	return true
@@ -260,8 +285,7 @@ func (m *model[S]) holdTail() {
 	if !v.Tail || !v.Scroll || v.Body == nil || m.cols < layout.MinCols || m.rows < layout.MinRows {
 		return
 	}
-	inner := m.bodySize(v, m.cols, m.rows)
-	lines, _ := m.scrollContent(v, inner.Cols, inner.Rows)
+	lines, _, _ := m.buildBody(v)
 	added := len(lines) - m.viewTotal
 	if v.Appended != nil {
 		seq := v.Appended(m.ctx)

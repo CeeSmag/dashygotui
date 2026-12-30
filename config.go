@@ -88,7 +88,8 @@ type Config[S any] struct {
 	Getenv func(string) string
 	// OnForceQuit is called instead of quitting when a force-quit key is
 	// pressed (ctrl+q and ctrl+c by default), for example to open a "Stop and
-	// exit?" confirmation. Return the command to run. Optional.
+	// exit?" confirmation. Return the command to run. It is not called while the
+	// terminal is too small to draw the dashboard: the key then quits. Optional.
 	OnForceQuit func(*Context[S]) tea.Cmd
 	// OnUnboundKey is called when a key on a page or in a view is not bound to
 	// anything (not a shortcut, hotkey, navigation key, digit jump, quit, or

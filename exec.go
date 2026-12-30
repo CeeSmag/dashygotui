@@ -15,11 +15,8 @@ import (
 // This is the only place the library touches os/exec, and it is only a wrapper
 // over Bubble Tea's own suspend-and-resume. [Config.Exec] runs it.
 func (c *Context[S]) Exec(cmd *exec.Cmd, tag string) tea.Cmd {
-	c.m.token++
-	token := c.m.token // captured now: the callback runs off the update loop
-	return c.m.d.cfg.Exec(execCommand{cmd}, func(err error) tea.Msg {
-		return taskMsg{res: TaskResult{Token: token, Tag: tag, Err: err}}
-	})
+	t := c.m.newTask(tag) // made now: the callback runs off the update loop
+	return c.m.d.cfg.Exec(execCommand{cmd}, func(err error) tea.Msg { return taskMsg{task: t, err: err} })
 }
 
 // execCommand lets an *exec.Cmd run under [tea.Exec], as tea.ExecProcess does.

@@ -112,14 +112,21 @@ func Overlay(base, box []string, cols, rows int) []string {
 	return out
 }
 
-// TooSmall is what a dashboard shows below its minimum size: the size it has,
-// the size it needs, and the one key that still works. The result is exactly
-// rows lines of cols cells.
+// TooSmall is [TooSmallFor] a dashboard that q quits.
 func TooSmall(th *theme.Theme, cols, rows, minCols, minRows int) []string {
+	return TooSmallFor(th, cols, rows, minCols, minRows, "q")
+}
+
+// TooSmallFor is what a dashboard shows below its minimum size: the size it has,
+// the size it needs, and the key that quits, unless quit is empty. The result is
+// exactly rows lines of cols cells.
+func TooSmallFor(th *theme.Theme, cols, rows, minCols, minRows int, quit string) []string {
 	lines := []string{
 		th.Amber.Render("Terminal too small"),
 		th.Muted.Render(fmt.Sprintf("%dx%d, need %dx%d", cols, rows, minCols, minRows)),
-		th.Muted.Render("q quits"),
+	}
+	if quit != "" {
+		lines = append(lines, th.Muted.Render(quit+" quits"))
 	}
 	out := make([]string, 0, max(rows, 0))
 	topRow := (rows - len(lines)) / 2

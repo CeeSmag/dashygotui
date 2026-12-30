@@ -3,6 +3,7 @@ package stdaddons
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -26,6 +27,46 @@ import (
 // validation, saving, and a confirmation message. OnChange, optional, runs after
 // a change is saved: the place to restart or reconfigure something.
 
+// drawnSettings is what the settings' rows show: the values read from the Store
+// since the last refresh tick.
+type drawnSettings struct {
+	tick   int
+	values map[drawnKey]any
+}
+
+// drawnKey is what a value drawn depends on besides the Store: rows may share a
+// Key and still have defaults of their own.
+type drawnKey struct {
+	key string
+	def any
+}
+
+// drawn returns the value stored under key as the settings' rows show it, or def
+// when there is none. A frame is drawn after every message and a Store may parse a
+// file on every Get, so the Store is read at most once per refresh tick; call
+// redraw first for what is in it now.
+func drawn[T, S any](c *dashygotui.Context[S], key string, def T) T {
+	d := dashygotui.Local[drawnSettings](c, "stdaddons.settings")
+	if d.values == nil || d.tick != c.Ticks() {
+		*d = drawnSettings{tick: c.Ticks(), values: map[drawnKey]any{}}
+	}
+	k := drawnKey{key: key, def: def}
+	if v, ok := d.values[k].(T); ok {
+		return v
+	}
+	v := def
+	_, _ = c.Store().Get(key, &v) // a missing or unreadable value keeps the default
+	d.values[k] = v
+	return v
+}
+
+// redraw makes drawn read every setting again, for a change made from a row or a
+// pop-up about to show the value to edit. Like [dashygotui.Local], it is for the
+// update loop only.
+func redraw[S any](c *dashygotui.Context[S]) {
+	*dashygotui.Local[drawnSettings](c, "stdaddons.settings") = drawnSettings{}
+}
+
 // Toggle is an on/off setting. Opening the row flips it.
 type Toggle[S any] struct {
 	// Key names the setting in the Store. Required and unique.
@@ -46,17 +87,14 @@ func (t Toggle[S]) Addons() []dashygotui.Addon[S] {
 	if strings.HasPrefix(t.Key, dashygotui.ReservedKeyPrefix) {
 		return invalid[S]("stdaddons.Toggle %q: Key %q starts with %q, which is reserved for the library's own settings", t.Label, t.Key, dashygotui.ReservedKeyPrefix)
 	}
-	value := func(c *dashygotui.Context[S]) bool {
-		on := t.Default
-		_, _ = c.Store().Get(t.Key, &on) // a missing or unreadable value keeps the default
-		return on
-	}
 	return []dashygotui.Addon[S]{dashygotui.Option[S]{
 		Label: t.Label,
-		Badge: func(c *dashygotui.Context[S]) string { return c.OnOff(value(c)) },
+		Badge: func(c *dashygotui.Context[S]) string { return c.OnOff(drawn(c, t.Key, t.Default)) },
 		Run: func(c *dashygotui.Context[S]) tea.Cmd {
-			on := !value(c)
-			if err := c.Store().Set(t.Key, on); err != nil {
+			on := !drawn(c, t.Key, t.Default) // of what the row shows: the Store may have changed since
+			err := c.Store().Set(t.Key, on)
+			redraw(c)
+			if err != nil {
 				c.FlashResult("", fmt.Errorf("saving %s: %w", t.Label, err))
 				return nil
 			}
@@ -103,11 +141,6 @@ func (n Number[S]) Addons() []dashygotui.Addon[S] {
 	case n.Default < n.Min || n.Default > n.Max:
 		return invalid[S]("stdaddons.Number %q: Default (%d) is outside Min..Max (%d..%d)", n.Key, n.Default, n.Min, n.Max)
 	}
-	value := func(c *dashygotui.Context[S]) int {
-		v := n.Default
-		_, _ = c.Store().Get(n.Key, &v) // a missing or unreadable value keeps the default
-		return v
-	}
 	show := func(v int) string { return strings.TrimSpace(strconv.Itoa(v) + " " + n.Unit) }
 	help := n.Help
 	if help == "" {
@@ -115,12 +148,13 @@ func (n Number[S]) Addons() []dashygotui.Addon[S] {
 	}
 	return []dashygotui.Addon[S]{dashygotui.Option[S]{
 		Label: n.Label,
-		Badge: func(c *dashygotui.Context[S]) string { return c.Badge(show(value(c))) },
+		Badge: func(c *dashygotui.Context[S]) string { return c.Badge(show(drawn(c, n.Key, n.Default))) },
 		Modal: func(c *dashygotui.Context[S]) dashygotui.Modal[S] {
+			redraw(c)
 			st := c.Store()
 			var saved int
 			return &modal.Edit[S]{
-				Title: n.Label, Help: help, Current: show(value(c)), Pending: "Saving...",
+				Title: n.Label, Help: help, Current: show(drawn(c, n.Key, n.Default)), Pending: "Saving...",
 				Validate: func(v string) error {
 					x, err := strconv.Atoi(v)
 					if err != nil || x < n.Min || x > n.Max {
@@ -140,6 +174,7 @@ func (n Number[S]) Addons() []dashygotui.Addon[S] {
 					return n.Label + " set to " + show(x) + ".", nil
 				},
 				OnSaved: func(c *dashygotui.Context[S], _ string) tea.Cmd {
+					redraw(c)
 					if n.OnChange == nil {
 						return nil
 					}
@@ -194,37 +229,28 @@ func (p Pick[S]) Addons() []dashygotui.Addon[S] {
 	if p.Default != "" && !seen[p.Default] {
 		return invalid[S]("stdaddons.Pick %q: Default %q is not one of its items", p.Key, p.Default)
 	}
-	current := func(c *dashygotui.Context[S]) int {
-		name := p.Default
-		_, _ = c.Store().Get(p.Key, &name) // a missing or unreadable value keeps the default
-		for i, it := range p.Items {
-			if it.Label == name {
-				return i
-			}
-		}
-		return 0
+	index := func(label string) int { // of the first item for a label that is not one of them
+		return max(slices.IndexFunc(p.Items, func(it modal.Item) bool { return it.Label == label }), 0)
 	}
-	label := func(c *dashygotui.Context[S]) string {
-		if len(p.Items) == 0 {
-			return ""
-		}
-		return p.Items[current(c)].Label
-	}
+	shown := func(c *dashygotui.Context[S]) int { return index(drawn(c, p.Key, p.Default)) }
 	return []dashygotui.Addon[S]{dashygotui.Option[S]{
 		Label: p.Label,
-		Badge: func(c *dashygotui.Context[S]) string { return c.Badge(label(c)) },
+		Badge: func(c *dashygotui.Context[S]) string { return c.Badge(p.Items[shown(c)].Label) },
 		Run: func(c *dashygotui.Context[S]) tea.Cmd {
+			redraw(c)
 			c.OpenModal(&modal.Choice[S]{
-				Title: p.Label, Help: p.Help, Cursor: current(c),
-				Badge: func(c *dashygotui.Context[S]) string { return c.Badge("now " + label(c)) },
+				Title: p.Label, Help: p.Help, Cursor: shown(c),
+				Badge: func(c *dashygotui.Context[S]) string { return c.Badge("now " + p.Items[shown(c)].Label) },
 				Rows: func(c *dashygotui.Context[S]) []modal.Item {
 					items := append([]modal.Item(nil), p.Items...)
-					items[current(c)].Badge = c.Theme().Green.Render("[current]")
+					items[shown(c)].Badge = c.Theme().Green.Render("[current]")
 					return items
 				},
 				FooterSelect: "Save",
 				OnSelect: func(c *dashygotui.Context[S], i int) tea.Cmd {
-					if err := c.Store().Set(p.Key, p.Items[i].Label); err != nil {
+					err := c.Store().Set(p.Key, p.Items[i].Label)
+					redraw(c)
+					if err != nil {
 						c.FlashResult("", fmt.Errorf("saving %s: %w", p.Label, err))
 						return nil
 					}
@@ -272,15 +298,10 @@ func (t Text[S]) Addons() []dashygotui.Addon[S] {
 	if strings.HasPrefix(t.Key, dashygotui.ReservedKeyPrefix) {
 		return invalid[S]("stdaddons.Text %q: Key %q starts with %q, which is reserved for the library's own settings", t.Label, t.Key, dashygotui.ReservedKeyPrefix)
 	}
-	value := func(c *dashygotui.Context[S]) string {
-		v := t.Default
-		_, _ = c.Store().Get(t.Key, &v) // a missing or unreadable value keeps the default
-		return v
-	}
 	return []dashygotui.Addon[S]{dashygotui.Option[S]{
 		Label: t.Label,
 		Badge: func(c *dashygotui.Context[S]) string {
-			v := value(c)
+			v := drawn(c, t.Key, t.Default)
 			switch {
 			case v == "":
 				return c.Badge("not set")
@@ -290,6 +311,7 @@ func (t Text[S]) Addons() []dashygotui.Addon[S] {
 			return c.Badge(v)
 		},
 		Modal: func(c *dashygotui.Context[S]) dashygotui.Modal[S] {
+			redraw(c)
 			st := c.Store()
 			var saved string
 			ed := &modal.Edit[S]{
@@ -306,6 +328,7 @@ func (t Text[S]) Addons() []dashygotui.Addon[S] {
 					return t.Label + " saved.", nil
 				},
 				OnSaved: func(c *dashygotui.Context[S], _ string) tea.Cmd {
+					redraw(c)
 					if t.OnChange == nil {
 						return nil
 					}
@@ -313,7 +336,8 @@ func (t Text[S]) Addons() []dashygotui.Addon[S] {
 				},
 			}
 			if !t.Secret {
-				ed.Current, ed.Initial = value(c), value(c)
+				ed.Current = drawn(c, t.Key, t.Default)
+				ed.Initial = ed.Current
 			}
 			return ed
 		},

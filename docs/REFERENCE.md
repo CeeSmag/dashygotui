@@ -27,7 +27,7 @@ Config describes a dashboard. Map is required; the rest have sensible defaults.
 | `Background` | `BackgroundMode` | Background says how a palette's background colour reaches the terminal. The default sets the terminal's own colours. It is the mode the dashboard starts in; the user's saved choice (see stdaddons.Background) wins over it. Use [BackgroundOff] to never touch the terminal's colours. |
 | `DetectTTY` | `func() bool` | DetectTTY decides what [GlyphsAuto] means, replacing the built-in check of the environment. Use it for a test the library cannot make for you, such as asking the operating system whether the terminal is a Linux virtual console. Optional. |
 | `Getenv` | `func(string) string` | Getenv reads environment variables for glyph auto-detection. Default [os.Getenv]; tests inject their own. |
-| `OnForceQuit` | `func(*Context[S]) tea.Cmd` | OnForceQuit is called instead of quitting when a force-quit key is pressed (ctrl+q and ctrl+c by default), for example to open a "Stop and exit?" confirmation. Return the command to run. Optional. |
+| `OnForceQuit` | `func(*Context[S]) tea.Cmd` | OnForceQuit is called instead of quitting when a force-quit key is pressed (ctrl+q and ctrl+c by default), for example to open a "Stop and exit?" confirmation. Return the command to run. It is not called while the terminal is too small to draw the dashboard: the key then quits. Optional. |
 | `OnUnboundKey` | `func(*Context[S], string) string` | OnUnboundKey is called when a key on a page or in a view is not bound to anything (not a shortcut, hotkey, navigation key, digit jump, quit, or rate change). Return a non-empty string to show it as a footer hint, or "" to stay silent. Digits that match no option still show the built-in "No option" flash and do not call this. Optional. |
 | `Keys` | `KeyMap` | Keys overrides the default key bindings. Unset bindings keep their defaults. |
 | `Spacing` | `*Spacing` | Spacing overrides the default spacing; the user's saved choice in Store wins over both. |
@@ -174,7 +174,7 @@ Hook is an addon that reacts to the dashboard's events rather than drawing anyth
 
 ### `Edit`
 
-Edit is a one-line text editor, optionally masked for passwords. On Enter the trimmed text is checked with Validate, then handed to Submit (which runs on the update loop and closes the modal first) or to Save (which runs in the background while the modal stays open, showing any error inline and closing on success). Set at most one of Submit and Save; with neither, Enter just closes the modal.
+Edit is a one-line text editor, optionally masked for passwords. On Enter the trimmed text is checked with Validate, then handed to Submit (which runs on the update loop and closes the modal first) or to Save (which runs in the background while the modal stays open, showing any error inline and closing on success). Set at most one of Submit and Save; with neither, Enter just closes the modal. Esc, Ctrl+B and the dashboard's Back key cancel, except a Back key that types or edits, such as the default b: the field gets it.
 
 | Field | Type | What it does |
 | --- | --- | --- |
@@ -193,7 +193,7 @@ Edit is a one-line text editor, optionally masked for passwords. On Enter the tr
 
 ### `Confirm`
 
-Confirm is a yes/no confirmation. Enter or y accepts; Esc, n or q cancels.
+Confirm is a yes/no confirmation. Enter or y accepts; Esc, n, q or the dashboard's Back key cancels.
 
 | Field | Type | What it does |
 | --- | --- | --- |
@@ -205,7 +205,7 @@ Confirm is a yes/no confirmation. Enter or y accepts; Esc, n or q cancels.
 
 ### `Typed`
 
-Typed asks the user to type a word out before an irreversible action, so it cannot be confirmed by a stray Enter.
+Typed asks the user to type a word out before an irreversible action, so it cannot be confirmed by a stray Enter. Esc and the dashboard's Back key cancel, except a Back key that types or edits, such as the default b: the field gets it.
 
 | Field | Type | What it does |
 | --- | --- | --- |
@@ -218,7 +218,7 @@ Typed asks the user to type a word out before an irreversible action, so it cann
 
 ### `Notice`
 
-Notice is a read-only, scrollable pop-up for a report or a card. It closes on Enter, Esc, Space, b or q and scrolls with the arrow, page, home and end keys. Give it static Title, Badge and Lines, or a Content function when the text depends on the width or on live state.
+Notice is a read-only, scrollable pop-up for a report or a card. It closes on Enter, Esc, Space, b or q and on the dashboard's Select and Back keys, and scrolls with its movement keys (arrows, page, home and end by default). Give it static Title, Badge and Lines, or a Content function when the text depends on the width or on live state.
 
 | Field | Type | What it does |
 | --- | --- | --- |
@@ -230,7 +230,7 @@ Notice is a read-only, scrollable pop-up for a report or a card. It closes on En
 
 ### `Choice`
 
-Choice is a numbered list the user picks one entry from. Up and down (or j and k) move, a digit jumps to that entry, Enter selects, Esc cancels.
+Choice is a numbered list the user picks one entry from. Up and down (or j and k), Home and End move, a digit jumps to that entry, Enter selects, Esc or q cancels. The dashboard's own bindings for these ([dashygotui.KeyMap]: Up, Down, Home, End, Select, Back) work too.
 
 | Field | Type | What it does |
 | --- | --- | --- |
@@ -249,7 +249,7 @@ Choice is a numbered list the user picks one entry from. Up and down (or j and k
 
 ### `Slider`
 
-Slider lets the user pick an integer between Min and Max. Left and down decrease, right and up increase, Home and End jump to the ends, Enter keeps the value and Esc restores the original.
+Slider lets the user pick an integer between Min and Max. Left and down decrease, right and up increase, Home and End jump to the ends, Enter keeps the value and Esc restores the original. So do the dashboard's own bindings for moving and for Back ([dashygotui.KeyMap]), and + and - always adjust.
 
 | Field | Type | What it does |
 | --- | --- | --- |
@@ -374,7 +374,7 @@ LogView is a full-screen log view of Buffer and the row that opens it. Place it 
 
 ### `DirBrowser`
 
-DirBrowser is a full-screen directory picker and the row that opens it. Place it in a panel's Items in the map: stdaddons.DirBrowser[dashboard.State]{ Label: "Choose Folder", Start: func(c *dashboard.Ctx) string { return c.State().Home }, OnSelect: func(c *dashboard.Ctx, path string) tea.Cmd { return c.RunTask("folder", "Saving...", func(ctx context.Context) (string, error) { return c.State().SetFolder(ctx, path) }) }, } The view starts at Start (or the user home), lists directories with item count, size and modified time in a left panel (~75%), with key hints on the right (~25%). Ctrl+S opens a one-line search bar above both panels. Enter opens, Ctrl+Enter selects the highlighted directory, Ctrl+B goes to the parent, Ctrl+H toggles dot-directories, letter and digit keys jump, and Ctrl+D creates a directory. Dot-directories are hidden by default.
+DirBrowser is a full-screen directory picker and the row that opens it. Place it in a panel's Items in the map: stdaddons.DirBrowser[dashboard.State]{ Label: "Choose Folder", Start: func(c *dashboard.Ctx) string { return c.State().Home }, OnSelect: func(c *dashboard.Ctx, path string) tea.Cmd { return c.RunTask("folder", "Saving...", func(ctx context.Context) (string, error) { return c.State().SetFolder(ctx, path) }) }, } The view starts at Start (or the user home), lists directories with item count, size and modified time in a left panel (~75%), with key hints on the right (~25%). Enter opens, Space selects the highlighted directory, Ctrl+B goes to the parent, Ctrl+H toggles dot-directories, letter and digit keys jump, Ctrl+D creates a directory, and q closes the view, whatever the dashboard's keys are bound to. A Quit or Back key of your own closes it too, unless the browser uses that key itself: a letter jumps, Backspace goes to the parent. Dot-directories are hidden by default. Space may also be the key that opened the view. So that tapping it twice or holding it down does not select a directory the user has not looked at, Space does nothing until another key is pressed in the view or it has been left alone for a second. Ctrl+S opens a one-line search bar above both panels. While searching, letters, digits and Space type, and the arrow keys (or Ctrl+P and Ctrl+N) move. Ctrl+S again leaves search and keeps the filter, so Space can select; Esc clears it. Ctrl+Enter selects in both modes, but only in a terminal that tells it from Enter. A directory is listed at once. Its items and sizes show "..." until they have been counted in the background, the directories on screen first; opening another directory or closing the view stops the counting. A count that would take too long is cut off and marked: "10000+".
 
 | Field | Type | What it does |
 | --- | --- | --- |
@@ -383,6 +383,6 @@ DirBrowser is a full-screen directory picker and the row that opens it. Place it
 | `ID` | `string` | ID names the view for Opens. It defaults to "stdaddons.dirbrowser". |
 | `Badge` | `func(*dashygotui.Context[S]) string` | Badge is the row badge. Optional. |
 | `Start` | `func(*dashygotui.Context[S]) string` | Start returns the directory to open when the view is entered. Empty or unset uses the user home directory. |
-| `OnSelect` | `func(ctx *dashygotui.Context[S], path string) tea.Cmd` | OnSelect runs after the user confirms a directory with Ctrl+Enter. The view has already closed. path is the absolute path of the highlighted directory. Optional. |
+| `OnSelect` | `func(ctx *dashygotui.Context[S], path string) tea.Cmd` | OnSelect runs after the user selects a directory with Space or Ctrl+Enter. The view has already closed. path is the absolute path of the highlighted directory. Optional. |
 | `Pending` | `string` | Pending is the footer message while a create-directory Save runs. Defaults to "Creating the folder...". |
 

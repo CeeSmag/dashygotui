@@ -1,2 +1,6 @@
 # Build output from `make example`, `make examples` and `make dist`.
 /bin/
+
+# The dashygotui command, as `go build` leaves it.
+/dashygotui
+/cmd/dashygotui/dashygotui

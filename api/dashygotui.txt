@@ -17,6 +17,7 @@ browse: func (n *Navigator) Focus(name string)
 browse: func (n *Navigator) HandleKey(key string, bodyRows int) (action Action, handled bool)
 browse: func (n *Navigator) Home() string
 browse: func (n *Navigator) Mkdir(name string) error
+browse: func (n *Navigator) NextCount(ctx context.Context) (walk func() (apply func()))
 browse: func (n *Navigator) Open(name string)
 browse: func (n *Navigator) Parent()
 browse: func (n *Navigator) Reload()
@@ -29,6 +30,7 @@ browse: func (n *Navigator) ShowHidden() bool
 browse: func (n *Navigator) ToggleHidden()
 browse: func (n *Navigator) Visible() []Entry
 browse: func New(start string) *Navigator
+browse: func NewUncounted(start string) *Navigator
 browse: func ValidateName(dir, name string) error
 browse: type Action int
 browse: type Entry struct
@@ -301,6 +303,7 @@ dashygotui: func (c *Context[S]) FlashError(msg string)
 dashygotui: func (c *Context[S]) FlashResult(msg string, err error)
 dashygotui: func (c *Context[S]) GlyphMode() GlyphMode
 dashygotui: func (c *Context[S]) GotoPage(id string) bool
+dashygotui: func (c *Context[S]) Keys() KeyMap
 dashygotui: func (c *Context[S]) ModalScroll() int
 dashygotui: func (c *Context[S]) Now() time.Time
 dashygotui: func (c *Context[S]) OnOff(on bool) string
@@ -563,6 +566,7 @@ panel: func Overlay(base, box []string, cols, rows int) []string
 panel: func Panel(th *theme.Theme, title, badge, subtitle string, w, h int, body []string) []string
 panel: func Row(th *theme.Theme, label, value string) string
 panel: func TooSmall(th *theme.Theme, cols, rows, minCols, minRows int) []string
+panel: func TooSmallFor(th *theme.Theme, cols, rows, minCols, minRows int, quit string) []string
 panel: func VStack(blocks ...[]string) []string
 panel: type Hint struct
 panel: type Segment struct

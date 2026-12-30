@@ -10,7 +10,7 @@ import (
 
 const (
 	itemsCol = 7
-	sizeCol  = 9
+	sizeCol  = 10 // the widest is a cut-off "1023.9 GB+"
 	dateCol  = 16
 	dateFmt  = "2006-01-02 15:04"
 )
@@ -21,7 +21,7 @@ func (n *Navigator) Rows(th *theme.Theme, cols, bodyRows int) []string {
 	if bodyRows <= 0 || cols <= 0 {
 		return nil
 	}
-	vis := n.Visible()
+	vis := n.visible()
 	n.clampCursor()
 	showItems, showSize, showDate := columns(cols)
 	header := formatHeader(th, cols, showItems, showSize, showDate)
@@ -29,20 +29,23 @@ func (n *Navigator) Rows(th *theme.Theme, cols, bodyRows int) []string {
 	if listRows < 1 {
 		return []string{header}
 	}
-	start := 0
-	if len(vis) > listRows {
-		start = max(n.cursor-listRows/2, 0)
-		start = min(start, len(vis)-listRows)
-	}
+	n.listRows = listRows
+	start := n.firstRow(listRows)
 	out := make([]string, 0, bodyRows)
 	out = append(out, header)
 	for i := start; i < min(start+listRows, len(vis)); i++ {
-		out = append(out, formatRow(th, vis[i], i == n.cursor, cols, showItems, showSize, showDate))
+		out = append(out, formatRow(th, n.entries[vis[i]], i == n.cursor, cols, showItems, showSize, showDate))
 	}
 	for len(out) < bodyRows {
 		out = append(out, th.Fit("", cols))
 	}
 	return out
+}
+
+// firstRow is the first visible entry on screen in a list of rows rows, which
+// keeps the cursor in the middle where it can.
+func (n *Navigator) firstRow(rows int) int {
+	return max(min(n.cursor-rows/2, len(n.visible())-rows), 0)
 }
 
 func columns(cols int) (items, size, date bool) {
@@ -86,10 +89,10 @@ func formatRow(th *theme.Theme, e Entry, selected bool, cols int, showItems, sho
 	}
 	line := ptr + namePart
 	if showItems {
-		line += " " + padLeft(itemsText(e.Files), itemsCol)
+		line += " " + padLeft(countText(e, strconv.FormatInt(e.Files, 10)), itemsCol)
 	}
 	if showSize {
-		line += " " + padLeft(sizeText(e.Bytes), sizeCol)
+		line += " " + padLeft(countText(e, text.Bytes(e.Bytes)), sizeCol)
 	}
 	if showDate {
 		d := "-"
@@ -115,18 +118,18 @@ func nameWidth(cols int, showItems, showSize, showDate bool) int {
 	return max(w, 1)
 }
 
-func itemsText(n int64) string {
-	if n < 0 {
+// countText is value, one of e's two counts, as its column shows it: "..." until
+// it is known, "-" when it cannot be, and "10000+" when counting was cut off.
+func countText(e Entry, value string) string {
+	switch {
+	case e.pending:
+		return "..."
+	case e.Files < 0:
 		return "-"
+	case e.more:
+		return value + "+"
 	}
-	return strconv.FormatInt(n, 10)
-}
-
-func sizeText(n int64) string {
-	if n < 0 {
-		return "-"
-	}
-	return text.Bytes(n)
+	return value
 }
 
 func padRight(s string, w int) string {

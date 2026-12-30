@@ -60,8 +60,9 @@ type, copy its code, override its defaults with a workaround, or fork it. Instea
 
 ## How the rules are kept
 
-- **They travel with the module.** `go run github.com/CeeSmag/dashygotui/cmd/dashygotui@<version> rules`
-  prints the rules that match the version an application pins.
+- **They travel with the module.** `go tool dashygotui rules` (or, without a tool
+  directive in go.mod, `go run github.com/CeeSmag/dashygotui/cmd/dashygotui@<version> rules`)
+  prints the rules that match the version an application uses.
 - **They are checked.** `dashygotui check` lints an application's addons (rules A1
   to A13, including a feature the map does not place), `check -changed` applies the
   one-file rule to a change, and `dashtest.Audit` checks the dashboard at every size.

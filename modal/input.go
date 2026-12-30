@@ -50,7 +50,8 @@ func inputStyles(th *theme.Theme) textinput.Styles {
 // (which runs on the update loop and closes the modal first) or to Save (which
 // runs in the background while the modal stays open, showing any error inline
 // and closing on success). Set at most one of Submit and Save; with neither,
-// Enter just closes the modal.
+// Enter just closes the modal. Esc, Ctrl+B and the dashboard's Back key cancel,
+// except a Back key that types or edits, such as the default b: the field gets it.
 type Edit[S any] struct {
 	// Title is shown in the pop-up's top border.
 	Title string
@@ -91,11 +92,11 @@ type Edit[S any] struct {
 // HandleKey implements dashygotui.Modal.
 func (e *Edit[S]) HandleKey(ctx *dashygotui.Context[S], msg tea.KeyPressMsg) tea.Cmd {
 	e.ensure(ctx)
-	switch strings.ToLower(msg.String()) {
-	case "esc", "ctrl+b":
+	switch editRules(ctx.Keys()).action(msg.String()) {
+	case actCancel:
 		ctx.CloseModal()
 		return nil
-	case "enter":
+	case actAccept:
 		return e.accept(ctx)
 	}
 	if e.saving {
@@ -190,12 +191,18 @@ func (e *Edit[S]) Render(ctx *dashygotui.Context[S], size dashygotui.Size) []str
 	case e.saving:
 		body = append(body, "", th.Muted.Render("Saving..."))
 	}
-	body = append(body, "", keys(th, "Enter", "Save", "Ctrl+B/Esc", "Cancel"))
+	k := ctx.Keys()
+	back := editRules(k).back(k)
+	if back == "Ctrl+B" { // named already
+		back = "Esc"
+	}
+	body = append(body, "", keys(th, "Enter", "Save", "Ctrl+B/"+back, "Cancel"))
 	return popup(th, e.Title, "", w, size.Rows, body)
 }
 
 // Typed asks the user to type a word out before an irreversible action, so it
-// cannot be confirmed by a stray Enter.
+// cannot be confirmed by a stray Enter. Esc and the dashboard's Back key cancel,
+// except a Back key that types or edits, such as the default b: the field gets it.
 type Typed[S any] struct {
 	// Title is shown in the pop-up's top border.
 	Title string
@@ -220,11 +227,13 @@ type Typed[S any] struct {
 // HandleKey implements dashygotui.Modal.
 func (t *Typed[S]) HandleKey(ctx *dashygotui.Context[S], msg tea.KeyPressMsg) tea.Cmd {
 	t.ensure(ctx)
-	switch strings.ToLower(msg.String()) {
-	case "esc":
+	k := ctx.Keys()
+	rs := typedRules(k)
+	switch rs.action(msg.String()) {
+	case actCancel:
 		ctx.CloseModal()
 		return nil
-	case "enter":
+	case actAccept:
 		value := strings.TrimSpace(t.input.Value())
 		switch {
 		case value == "" && t.OnEmpty != nil:
@@ -234,7 +243,7 @@ func (t *Typed[S]) HandleKey(ctx *dashygotui.Context[S], msg tea.KeyPressMsg) te
 			ctx.CloseModal()
 			return t.OnConfirm(ctx)
 		default:
-			t.errText = "Type the word " + t.Word + " exactly, or press Esc to cancel."
+			t.errText = "Type the word " + t.Word + " exactly, or press " + rs.back(k) + " to cancel."
 			t.input.SetValue("")
 			return nil
 		}
@@ -265,6 +274,7 @@ func (t *Typed[S]) Render(ctx *dashygotui.Context[S], size dashygotui.Size) []st
 	if t.errText != "" {
 		body = append(body, "", th.Red.Render(th.Trunc(th.G.Cross+" "+t.errText, inner)))
 	}
-	body = append(body, "", keys(th, "Esc", "Cancel"))
+	k := ctx.Keys()
+	body = append(body, "", keys(th, typedRules(k).back(k), "Cancel"))
 	return popup(th, t.Title, "", w, size.Rows, body)
 }

@@ -38,6 +38,7 @@ is deleted is a compile error at its line in the map.
 | `dashtest` | terminal-free test driver with a fake clock and timers, and `Audit` |
 | `cmd/dashygotui` | the companion command: `rules`, `check`, `new`, `init` (standard library only) |
 | `docs`, `templates` | the design documents and addon templates, embedded for the command |
+| `internal/keylabel` | how a bound key is written in the footer and the pop-ups |
 | `internal/guard` | the source-level rules, shared by the library's guard tests and the command |
 | `layout` | page arrangement, spacing and edge insets; pure and non-generic (re-exported by the root as `Layout` and `Spacing`) |
 
@@ -94,6 +95,13 @@ Poll ──(tea.Cmd)──▶ stateMsg[S] ──▶ Update ──▶ model.state
 - Code running inside `Update` that cannot return a command (the `OnEnter` and
   `OnLeave` hooks of a view, run by `OpenView` and `Back`) queues it, and
   `Update` batches the queue with its own result.
+- A task that a row's own Run started is recorded against that row until its
+  result arrives, and so is a task a `Result` hook starts on that result. While a
+  row has one, its spinner turns and it does not run again. Tasks started from a
+  view or a pop-up are not recorded, nor are those of an action that opens a
+  pop-up or leaves its page or view. The record is a weak pointer to a value only
+  the task's command holds, so a command that waits its turn keeps its row busy,
+  and one that was dropped stops counting once it is garbage collected.
 - Time is injectable (`Config.Clock`, `Config.Timer`), which is what lets
   `dashtest` run without sleeping.
 
@@ -109,7 +117,8 @@ panel       = section → menu rows  |  widget → its Render rows
 modal       = Overlay(box) centred, clipped (keeps the keys and bottom border)
 ```
 
-- Below 40x10 a "terminal too small" notice replaces the frame.
+- Below 40x10 a "terminal too small" notice replaces the frame, and no key works
+  but those that quit.
 - `layout.Inset` shrinks a gap whenever it would leave too little room, so no
   setting can overflow a small terminal.
 - Layout degrades gracefully: side-by-side panels stack on narrow terminals.
@@ -120,16 +129,20 @@ modal       = Overlay(box) centred, clipped (keeps the keys and bottom border)
 
 - Up/down move within a section; left/right move between sections on a page;
   Tab/Shift+Tab switch pages; each page remembers its cursor.
-- **Typing a number jumps to that option on any page.** "1" then "2" selects
+- **Typing a number jumps to that option on any page.** The option with exactly
+  that number wins, wherever it is; without one, the first whose number starts
+  with the digits, on the current page before the others. "1" then "2" selects
   `[12]` (a digit that cannot continue the number starts afresh); Enter opens it.
   Nothing opens by accident and there is no timer.
 - Numbers are unique across the dashboard, enforced at startup.
 
 ## Keys
 
-Dispatch order for a key press: shortcuts with `ScopeEverywhere` (even over a
-pop-up and ahead of the force-quit keys, so an application can rebind them);
-the force-quit keys (or `Config.OnForceQuit`); the open pop-up; the open view; or
+On a terminal too small to draw the dashboard, the Quit and Force keys end the
+program at once (without `Config.OnForceQuit`) and every other key does nothing.
+Otherwise the dispatch order for a key press is: shortcuts with `ScopeEverywhere`
+(even over a pop-up and ahead of the force-quit keys, so an application can
+rebind them); the force-quit keys (or `Config.OnForceQuit`); the open pop-up; the open view; or
 the page. In a view or subpage, Back and Quit (`q`) both leave (pop the stack);
 Quit only ends the program from a dashboard tab page. On a page: pages-scope
 shortcuts, then option hotkeys, then navigation, then typed digits (or, for a
@@ -172,9 +185,13 @@ is the first row of `Rows`; the switch key is the developer's.
 A `View` with `Scroll` has its `Body` run, then run again one column narrower if
 the result does not fit, so the engine can draw a scroll bar without the body
 knowing. The offset is one integer on the model, reset when the view changes,
-and clamped on every key and every frame. A `Page.Fallback` is decided from the
-page body size, by the same arithmetic the renderer uses, so the key handler and
-the renderer always agree on whether options are on screen.
+and clamped on every key and every frame. A body that `Update` had to build, to
+clamp a scroll key or to hold a `Tail` view's place, is what is drawn until the
+next message, so a message and its frame build it once; `Update` starts by
+dropping it, because the message may change what `Body` returns. A
+`Page.Fallback` is decided from the page body size, by the same arithmetic the
+renderer uses, so the key handler and the renderer always agree on whether
+options are on screen.
 
 ## Settings
 
@@ -182,7 +199,10 @@ Theme, spacing, refresh rate and display mode are changeable at run time and
 saved in the `Store` under `dashygotui.*` keys. Pickers **preview without
 saving** (`PreviewPalette`, `PreviewSpacing`, `PreviewGlyphMode`) and save only
 on confirm, so a cursor move
-never writes the settings file. The JSON file store writes atomically
+never writes the settings file. The badges of `stdaddons.Toggle`, `Number`, `Pick`
+and `Text` read the `Store` once per refresh tick, and again after a change made
+from a row, because a frame is drawn after every message and a `Store` may parse a
+file on every `Get`. The JSON file store writes atomically
 (temp file and rename) with mode 0600, and moves an unreadable file aside
 rather than overwriting it.
 

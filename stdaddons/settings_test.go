@@ -3,6 +3,7 @@ package stdaddons_test
 import (
 	"context"
 	"errors"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -242,4 +243,159 @@ func TestASettingWithoutAKeyIsAnError(t *testing.T) {
 			}
 		})
 	}
+}
+
+// countingStore counts how often each key is read.
+type countingStore struct {
+	*store.Memory
+	gets map[string]int
+}
+
+func (s *countingStore) Get(key string, dst any) (bool, error) {
+	s.gets[key]++
+	return s.Memory.Get(key, dst)
+}
+
+// fourSettings is a dashboard with one setting of each kind, on a Store that
+// counts its reads. OnChange of the toggle also changes the number.
+func fourSettings(t *testing.T) (*dashtest.Driver, *countingStore) {
+	t.Helper()
+	st := &countingStore{Memory: store.NewMemory(), gets: map[string]int{}}
+	d := settingsApp(t, st,
+		stdaddons.Toggle[state]{Key: "notify", Label: "Notifications", Default: true,
+			OnChange: func(c *ctx, _ bool) tea.Cmd { _ = c.Store().Set("limit", 60); return nil }},
+		stdaddons.Number[state]{Key: "limit", Label: "Storage Limit", Unit: "GB", Min: 1, Max: 1000, Default: 50},
+		stdaddons.Pick[state]{Key: "region", Label: "Region", Items: []modal.Item{{Label: "us-east"}, {Label: "eu-west"}}},
+		stdaddons.Text[state]{Key: "host", Label: "Hostname", Default: "example.local"},
+	)
+	return d, st
+}
+
+// A Store may read and parse a file on every Get, and a frame is drawn after every
+// message, so drawing a setting reads it at most once per refresh tick.
+func TestASettingIsReadOncePerTick(t *testing.T) {
+	d, st := fourSettings(t)
+	frames := func(when string) {
+		t.Helper()
+		clear(st.gets)
+		d.Tick()
+		for range 5 {
+			d.Screen()
+			d.Press("down")
+		}
+		for _, key := range []string{"notify", "limit", "region", "host"} {
+			if n := st.gets[key]; n != 1 {
+				t.Errorf("%s: %q was read %d times in one tick, want once", when, key, n)
+			}
+		}
+	}
+	d.RequireContains("ON", "[50 GB]", "[us-east]", "[example.local]")
+	frames("on the page")
+	d.Press("3", "enter")
+	d.RequireContains("now us-east", "[current]")
+	frames("under the open pop-up")
+}
+
+func TestASettingChangedElsewhereShowsByTheNextTick(t *testing.T) {
+	d, st := fourSettings(t)
+	d.RequireContains("ON", "[50 GB]", "[us-east]", "[example.local]")
+	for key, v := range map[string]any{"notify": false, "limit": 75, "region": "eu-west", "host": "box.lan"} {
+		if err := st.Set(key, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d.Tick()
+	d.RequireContains("OFF", "[75 GB]", "[eu-west]", "[box.lan]")
+}
+
+// A badge may lag behind the Store by a tick. A pop-up shows, highlights and edits
+// what is in the Store, and the badge behind it then agrees.
+func TestASettingsPopupReadsTheStore(t *testing.T) {
+	d, st := fourSettings(t)
+	d.RequireContains("ON", "[50 GB]", "[us-east]", "[example.local]")
+	for key, v := range map[string]any{"notify": false, "limit": 75, "region": "eu-west", "host": "box.lan"} {
+		if err := st.Set(key, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d.Press("2", "enter")
+	d.RequireContains("Current: 75 GB", "[75 GB]")
+	d.Press("esc", "3", "enter")
+	d.RequireContains("now eu-west") // the marked item agrees with the highlighted one
+	d.Press("enter")
+	d.RequireContains("Region set to eu-west.")
+	d.Press("4", "enter")
+	d.RequireContains("Current: box.lan", "[box.lan]")
+	d.Press("enter") // the text the editor starts with
+	var host string
+	if _, err := st.Get("host", &host); err != nil || host != "box.lan" {
+		t.Errorf("host = %q, %v: accepting the editor as it opened must change nothing", host, err)
+	}
+}
+
+// Pressing a row does what the row says: one that shows OFF turns on, also when
+// something else has turned the setting on since it was drawn.
+func TestAToggleFlipsWhatItShows(t *testing.T) {
+	for _, shown := range []bool{true, false} {
+		st := store.NewMemory()
+		d := settingsApp(t, st, stdaddons.Toggle[state]{Key: "k", Label: "Flag", Default: shown})
+		d.Screen()
+		if err := st.Set("k", !shown); err != nil {
+			t.Fatal(err)
+		}
+		d.Press("enter")
+		d.RequireContains(map[bool]string{true: "Flag off.", false: "Flag on."}[shown])
+		var on bool
+		if _, err := st.Get("k", &on); err != nil || on == shown {
+			t.Errorf("shown %v, pressed: stored %v, %v", shown, on, err)
+		}
+		d.Press("enter") // and back
+		d.RequireContains(map[bool]string{true: "Flag on.", false: "Flag off."}[shown])
+	}
+}
+
+// What OnChange does to another setting shows at once, like the change itself.
+func TestAChangeFromARowRedrawsTheOthers(t *testing.T) {
+	d, _ := fourSettings(t)
+	d.RequireContains("ON", "[50 GB]")
+	d.Press("1", "enter")
+	d.RequireContains("OFF", "[60 GB]")
+}
+
+// Two rows may edit one stored value, each in its own way.
+func TestRowsThatShareAKeyKeepTheirOwnItemsAndDefaults(t *testing.T) {
+	st := store.NewMemory()
+	items := func(labels ...string) []modal.Item {
+		out := make([]modal.Item, len(labels))
+		for i, l := range labels {
+			out[i].Label = l
+		}
+		return out
+	}
+	d := settingsApp(t, st,
+		stdaddons.Pick[state]{Key: "region", Label: "Region", Items: items("us", "eu", "asia"), Default: "eu"},
+		stdaddons.Pick[state]{Key: "region", Label: "Backup", Items: items("asia", "mars")},
+		stdaddons.Text[state]{Key: "region", Label: "Custom", Default: "none"},
+		stdaddons.Text[state]{Key: "region", Label: "Hidden", Secret: true},
+		stdaddons.Number[state]{Key: "n", Label: "Low", Max: 9, Default: 1},
+		stdaddons.Number[state]{Key: "n", Label: "High", Max: 9, Default: 8},
+	)
+	require := func(want map[string]string) {
+		t.Helper()
+		d.Tick()
+		for label, badge := range want {
+			if !regexp.MustCompile(label + `\s+` + regexp.QuoteMeta(badge)).MatchString(d.Screen()) {
+				t.Errorf("%s does not show %s:\n%s", label, badge, d.Screen())
+			}
+		}
+	}
+	require(map[string]string{"Region": "[eu]", "Backup": "[asia]", "Custom": "[none]", "Hidden": "[not set]", "Low": "[1]", "High": "[8]"})
+	for key, v := range map[string]any{"region": "asia", "n": 5} {
+		if err := st.Set(key, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	require(map[string]string{"Region": "[asia]", "Backup": "[asia]", "Custom": "[asia]", "Hidden": "[set]", "Low": "[5]", "High": "[5]"})
+	d.Press("2", "enter")
+	d.RequireContains("now asia")
 }

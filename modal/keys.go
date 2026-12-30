@@ -1,0 +1,153 @@
+package modal
+
+import (
+	"reflect"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"charm.land/bubbles/v2/key"
+	"charm.land/bubbles/v2/textinput"
+
+	"github.com/CeeSmag/dashygotui"
+	"github.com/CeeSmag/dashygotui/internal/keylabel"
+)
+
+// action is what a key does in a pop-up.
+type action int
+
+const (
+	actNone action = iota
+	actAccept
+	actCancel
+	actType // a character for a text field, or an entry's number
+	actUp
+	actDown
+	actFirst
+	actLast
+	actScroll // used by the dashboard before the pop-up sees it
+)
+
+// rule gives some keys an action.
+type rule struct {
+	does action
+	has  func(name string) bool
+}
+
+// rules are what the keys of one pop-up do; the first rule that has a key
+// wins. Each pop-up lists the keys that always mean the same in it, then the
+// dashboard's own bindings, then the spare keys it accepts as well: a rebound
+// key never takes over the pop-up's digits, y, n or text, and is never shadowed
+// by a spare letter.
+type rules []rule
+
+// own is a rule for keys fixed by the pop-up. Capitals count too.
+func own(does action, names ...string) rule {
+	return rule{does, func(name string) bool { return slices.Contains(names, strings.ToLower(name)) }}
+}
+
+// bound is a rule for the keys of a dashboard binding.
+func bound(does action, b key.Binding) rule {
+	return rule{does, func(name string) bool { return slices.Contains(keylabel.Keys(b), name) }}
+}
+
+// action returns what the key called name does.
+func (rs rules) action(name string) action {
+	for _, r := range rs {
+		if r.has(name) {
+			return r.does
+		}
+	}
+	return actNone
+}
+
+// keys returns the keys of b that do what is asked in this pop-up.
+func (rs rules) keys(b key.Binding, does action) []string {
+	return slices.DeleteFunc(keylabel.Keys(b), func(name string) bool { return rs.action(name) != does })
+}
+
+// first returns the first key of b that does what is asked in this pop-up, or
+// def, the pop-up's own key for it.
+func (rs rules) first(b key.Binding, does action, def string) string {
+	return keylabel.First(rs.keys(b, does), def)
+}
+
+// back labels the key that cancels the pop-up.
+func (rs rules) back(k dashygotui.KeyMap) string {
+	return keylabel.Name(rs.first(k.Back, actCancel, "esc"))
+}
+
+// choiceRules are the keys of a [Choice].
+func choiceRules(k dashygotui.KeyMap) rules {
+	return rules{
+		{actType, isDigit}, own(actAccept, "enter"), own(actCancel, "esc"),
+		bound(actUp, k.Up), bound(actDown, k.Down), bound(actFirst, k.Home), bound(actLast, k.End),
+		bound(actAccept, k.Select), bound(actCancel, k.Back),
+		own(actUp, "up", "k"), own(actDown, "down", "j"), own(actFirst, "home"), own(actLast, "end"),
+		own(actAccept, "space"), own(actCancel, "q"),
+	}
+}
+
+// confirmRules are the keys of a [Confirm]. Select is not among them: what a
+// confirmation guards takes a deliberate Enter or y.
+func confirmRules(k dashygotui.KeyMap) rules {
+	return rules{own(actAccept, "enter", "y"), own(actCancel, "esc", "n"), bound(actCancel, k.Back), own(actCancel, "q")}
+}
+
+// sliderRules are the keys of a [Slider]; up is more and down is less.
+func sliderRules(k dashygotui.KeyMap) rules {
+	return rules{
+		own(actAccept, "enter"), own(actCancel, "esc"), own(actUp, "+", "="), own(actDown, "-"),
+		bound(actDown, k.Left), bound(actUp, k.Right), bound(actDown, k.Down), bound(actUp, k.Up),
+		bound(actFirst, k.Home), bound(actLast, k.End), bound(actCancel, k.Back),
+		own(actDown, "left", "down", "h"), own(actUp, "right", "up", "l"), own(actFirst, "home"), own(actLast, "end"),
+		own(actCancel, "q"),
+	}
+}
+
+// noticeRules are the keys of a [Notice]. Except for Esc, a scroll key never
+// closes it.
+func noticeRules(k dashygotui.KeyMap) rules {
+	return rules{
+		own(actCancel, "esc"),
+		bound(actScroll, k.Up), bound(actScroll, k.Down), bound(actScroll, k.PageUp), bound(actScroll, k.PageDown),
+		bound(actScroll, k.Home), bound(actScroll, k.End),
+		own(actCancel, "enter", "space", "b", "q"), bound(actCancel, k.Select), bound(actCancel, k.Back),
+	}
+}
+
+// editRules are the keys of an [Edit].
+func editRules(k dashygotui.KeyMap) rules { return fieldRules(k, "esc", "ctrl+b") }
+
+// typedRules are the keys of a [Typed].
+func typedRules(k dashygotui.KeyMap) rules { return fieldRules(k, "esc") }
+
+// fieldRules are the keys of a pop-up with a text field: a key that types or
+// edits always does that, whatever it is bound to. closers are the pop-up's
+// own cancel keys.
+func fieldRules(k dashygotui.KeyMap, closers ...string) rules {
+	return rules{own(actAccept, "enter"), own(actCancel, closers...), {actType, isFieldKey}, bound(actCancel, k.Back)}
+}
+
+func isDigit(name string) bool { return len(name) == 1 && name[0] >= '0' && name[0] <= '9' }
+
+// isFieldKey reports whether the key called name belongs to a text field: it
+// types a character, the field binds it, or it is an editing key with a
+// modifier the field makes nothing of ("shift+backspace").
+func isFieldKey(name string) bool {
+	if utf8.RuneCountInString(name) == 1 {
+		return true
+	}
+	// Every binding of the field's key map, whatever a new version adds.
+	km := reflect.ValueOf(textinput.DefaultKeyMap())
+	for i := range km.NumField() {
+		if !km.Field(i).CanInterface() {
+			continue
+		}
+		if b, ok := km.Field(i).Interface().(key.Binding); ok && slices.Contains(b.Keys(), name) {
+			return true
+		}
+	}
+	base := name[strings.LastIndex(name, "+")+1:]
+	return slices.Contains([]string{"backspace", "delete", "left", "right", "up", "down", "home", "end", "space"}, base)
+}

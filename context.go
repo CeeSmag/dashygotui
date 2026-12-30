@@ -39,6 +39,11 @@ func (c *Context[S]) Size() Size { return Size{Cols: c.m.cols, Rows: c.m.rows} }
 // and panel helpers.
 func (c *Context[S]) Theme() *theme.Theme { return c.m.th }
 
+// Keys returns the active key bindings: [Config.Keys] with the defaults filled
+// in. Match a key press against them (key.Matches) in a pop-up or view of your
+// own, so it obeys the application's bindings.
+func (c *Context[S]) Keys() KeyMap { return c.m.d.keys }
+
 // Now returns the current time from the configured clock.
 func (c *Context[S]) Now() time.Time { return c.m.now() }
 
@@ -64,6 +69,7 @@ func (c *Context[S]) FlashResult(msg string, err error) { c.m.flashResult(msg, e
 
 // OpenModal shows modal over the current page, replacing any open one.
 func (c *Context[S]) OpenModal(mod Modal[S]) {
+	c.m.release()
 	c.m.modal = mod
 	c.m.modalScroll = 0
 }
@@ -119,6 +125,14 @@ func (c *Context[S]) Quit(reason, message string) tea.Cmd {
 // [Hook] Result functions, the open modal, or, by default, the
 // footer. pending, if not empty, is shown in the footer meanwhile. fn must
 // return when ctx is cancelled.
+//
+// A row whose own Run calls RunTask or [Context.Exec] shows a spinner and
+// cannot be run again until the task ends. A task that a Result hook starts
+// when that one's result arrives counts as the same row's; a task started from
+// a pop-up or a view does not. A row whose Run also opens a pop-up, or leaves the
+// page or view the row is on, is never held by its tasks, so that running it again
+// can show their progress again. Always return the command: an action that drops it
+// leaves its row held until the garbage collector notices.
 func (c *Context[S]) RunTask(tag, pending string, fn func(ctx context.Context) (string, error)) tea.Cmd {
 	return c.m.runTask(tag, pending, fn)
 }

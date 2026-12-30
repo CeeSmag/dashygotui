@@ -6,20 +6,29 @@
 // Run it with the version of the library the application uses, so the rules
 // match the API it compiles against:
 //
-//	go run github.com/CeeSmag/dashygotui/cmd/dashygotui@v0.5.0 rules
+//	go tool dashygotui rules
+//
+// which needs a tool directive in the application's go.mod, added with
+//
+//	go get -tool github.com/CeeSmag/dashygotui/cmd/dashygotui@<version>
+//
+// or, without one, go run github.com/CeeSmag/dashygotui/cmd/dashygotui@<version> rules.
 //
 // Usage:
 //
 //	dashygotui rules [topic]            print the design rules (design, app-rules, cookbook, addons, reference, architecture)
 //	dashygotui check [-changed] [dir]   lint the addons under dir (default .); exits 1 on findings; -changed also applies the one-file rule to the git change set
-//	dashygotui new <kind> <name>        write addons/<name>_<kind>.go from a template (opt, widget, view, page, modal, shortcut, hook)
-//	dashygotui init [-claude]           write AGENTS.md, CLAUDE.md and GAPS.md for the application; -claude adds a Claude Code skill and a check-after-edit hook
+//	dashygotui new <kind> <name>        write addons/<name>_<kind>.go from a template
+//	                                    (opt, widget, view, page, modal, shortcut, hook, subpage, subopt, subwidget, subview, submodal, map)
+//	dashygotui init [-claude]           write AGENTS.md, CLAUDE.md and GAPS.md for the application; -claude adds a Claude Code skill and a check-after-edit hook;
+//	                                    run again after an upgrade, it updates the command in the files that exist and nothing else
 package main
 
 import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 )
 
 func main() {
@@ -33,23 +42,27 @@ const (
 	exitUsage    = 2
 )
 
-const usage = `usage: dashygotui <command> [arguments]
+// usage is the help text.
+func usage() string {
+	return `usage: dashygotui <command> [arguments]
 
 commands:
   rules [topic]          print the design rules; topics: design, app-rules, cookbook, addons, reference, architecture
   check [-changed] [dir] lint the addons under dir (default "."); exit 1 when a rule is broken;
                          -changed also checks the git change set (adding an addon edits no other file)
   new <kind> <name>      write a new feature file from a template and say where it goes in the map;
-                         kinds: opt, widget, view, page, modal, shortcut, hook
-  init [-claude]         write AGENTS.md, CLAUDE.md and GAPS.md; -claude adds a Claude Code skill and hook
+                         kinds: ` + strings.Join(kinds(), ", ") + `
+  init [-claude]         write AGENTS.md, CLAUDE.md and GAPS.md; -claude adds a Claude Code skill and hook;
+                         run it again after an upgrade to update the command in them
 
 Run a command with -h for its flags.
 `
+}
 
 // run executes one command and returns the process exit code.
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprint(stderr, usage)
+		fmt.Fprint(stderr, usage())
 		return exitUsage
 	}
 	switch cmd, rest := args[0], args[1:]; cmd {
@@ -62,10 +75,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "init":
 		return initCmd(rest, stdout, stderr)
 	case "help", "-h", "--help":
-		fmt.Fprint(stdout, usage)
+		fmt.Fprint(stdout, usage())
 		return exitOK
 	default:
-		fmt.Fprintf(stderr, "dashygotui: unknown command %q\n\n%s", cmd, usage)
+		fmt.Fprintf(stderr, "dashygotui: unknown command %q\n\n%s", cmd, usage())
 		return exitUsage
 	}
 }

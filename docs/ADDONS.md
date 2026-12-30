@@ -149,6 +149,10 @@ var storageLimitSetting = stdaddons.Number[dashboard.State]{
 }
 ```
 
+The badge reads the `Store` at most once per refresh tick, so a value changed by
+something other than its row shows by the next tick. Pressing a `Toggle` flips what
+its row shows; a pop-up opens on what is stored.
+
 A setting that makes no sense (an empty number range, a `Pick` with no items or
 duplicate labels, a `Key` starting with `dashygotui.`, which the library keeps for its
 own settings, or no `Key` at all) is a startup error naming its place in the map,
@@ -198,6 +202,7 @@ callback**: do not keep it or use it from another goroutine.
 | colours | `c.Theme()` (pass to `panel`, `chart`) |
 | a footer message | `c.Flash`, `c.FlashError`, `c.FlashResult(msg, err)` |
 | a pop-up | `c.OpenModal(m)`, `c.CloseModal()` |
+| the bound keys | `c.Keys()` (match with `key.Matches` in a pop-up or view of your own) |
 | another screen | `c.OpenView(id)`, `c.Back()`, `c.GotoPage(id)` |
 | work that takes time | `c.RunTask(tag, pending, fn)` |
 | fresh data now | `c.Refresh()` (from outside the UI: `Dashboard.Notify()`) |
@@ -217,6 +222,15 @@ return c.RunTask("backup", "Backing up…", func(ctx context.Context) (string, e
 	return "done", st.Set("backup.last", time.Now())
 })
 ```
+
+While a task that a row's own `Run` started is running, the row shows a spinner
+and pressing it again only says so, so Enter twice on "Restart" restarts once. The
+same goes for `c.Exec`, and for a task your `Result` hook starts when that one's
+result arrives. A task started from a pop-up or a view does not block the row that
+opened it. Nor does a task block a row whose `Run` also opens a pop-up or moves to
+another page or view, such as one that shows the task's progress: the user can close
+it and open it again from the row. Such a row starts its task again each time, unless
+its `Run` checks first.
 
 To handle results yourself, declare a `Hook` with a `Result` function and return
 `handled == true` for your task's tag.
@@ -279,7 +293,7 @@ opened from a row, use a subpage instead (a `Page` placed as a row).
 - **`Tail: true`** (with `Scroll`) is for a body that grows at the bottom, like
   `tail -f`: the view starts at the newest rows, Up goes back in time, End returns
   to live, and a view scrolled back **holds its place** while rows are appended.
-  A `Body` that is called on every message in this mode should be cheap.
+  `Body` runs on every message in this mode, so it should be cheap.
 - **`OnEnter` / `OnLeave`** run when the view becomes visible and when it stops
   being: opened, left with Back, covered by another view, uncovered again, or
   abandoned by `GotoPage`. They return a `tea.Cmd`, so a view can start a probe
@@ -412,6 +426,12 @@ say. `Choice` takes a `Badge` for the top border, an `Intro` for live lines abov
 the list, `Rows` (instead of `Items`) to recompute the entries on every frame, and
 `FooterSelect` / `FooterCancel` to reword the footer.
 
+The ready-made pop-ups obey the dashboard's key bindings (`Config.Keys`) and name
+them in their last line: Back cancels, Up, Down, Home and End move, Left and Right
+adjust, Select picks. A few keys never change: Esc closes, Enter accepts, a digit
+jumps in a `Choice`, `y` and `n` answer a `Confirm`, and in a text field a key that
+types or edits does just that, even when it is bound to Back.
+
 A custom modal implements `Modal[S]` (`HandleKey`, `Render`). Its state lives in
 the modal value, never in a package variable. Return only the box from `Render`;
 the dashboard centres and clips it.
@@ -422,7 +442,7 @@ Three kinds of key, from narrow to wide:
 
 | | Use it for | Where it works |
 | --- | --- | --- |
-| a number | jumping to a row | every page (typed digits, then Enter) |
+| a number | jumping to a row | every page (typed digits, then Enter); in a window, only that window's rows |
 | a `Hotkey` in the map | running one row directly | every page; in a window, only that window's rows |
 | a `Shortcut` | anything that is not a menu row | its `Scope` |
 
@@ -450,9 +470,12 @@ force-quit keys (`ctrl+q`, `ctrl+c`); if you do, keep a way out.
 
 To keep the default quit but intercept it, set `Config.OnForceQuit` (for
 instance to open a "Stop and exit?" confirmation). Rebind the built-in keys with
-`Config.Keys`. To flash a footer hint when a key nothing handles is pressed, set
+`Config.Keys`; the tab bar, the footer and the ready-made pop-ups then show the
+keys you bound. To flash a footer hint when a key nothing handles is pressed, set
 `Config.OnUnboundKey`. On a view or subpage, `q` backs out like Esc; it only
-quits from a dashboard tab page.
+quits from a dashboard tab page. While the terminal is too small to draw the
+dashboard, `q` and the force-quit keys quit from anywhere (without calling
+`OnForceQuit`, whose pop-up nobody could see) and no other key does anything.
 
 ## Logs
 
@@ -636,6 +659,9 @@ if got := d.Execs(); len(got) != 1 || got[0] != "vi notes.txt" {
 d.FinishExec(nil)                     // the editor exited cleanly
 d.RequireContains("Notes saved.")
 ```
+
+A test that changes the application's data itself calls `d.Tick()` before it reads the
+screen: a setting's badge and the body of a scrolling view may be kept until then.
 
 Match menu rows with a whitespace-tolerant pattern such as `\[10\]\s+Storage`:
 the number column widens when another addon adds a longer number, and your test

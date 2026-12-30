@@ -7,8 +7,10 @@ import (
 	"os"
 	osexec "os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 // runCLI runs the command in the current directory and returns its output.
@@ -501,4 +503,252 @@ func TestInitClaudeCreatesSettingsAndNeverOverwritesBrokenOnes(t *testing.T) {
 			t.Errorf("code %d, stderr %q", code, errOut)
 		}
 	})
+}
+
+// goMod is an application's go.mod that requires the library at version, with
+// more directives after it.
+func goMod(version, more string) string {
+	return "module example.com/app\n\ngo 1.27\n\nrequire github.com/CeeSmag/dashygotui " + version + "\n\n" + more
+}
+
+func read(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+const (
+	skillFile    = ".claude/skills/dashygotui/SKILL.md"
+	settingsFile = ".claude/settings.json"
+	toolLine     = "tool github.com/CeeSmag/dashygotui/cmd/dashygotui\n"
+)
+
+func TestInitUsesTheToolDirective(t *testing.T) {
+	for name, tc := range map[string]struct {
+		directive string
+		tool      bool
+	}{
+		"single line":           {toolLine, true},
+		"with a comment":        {"tool github.com/CeeSmag/dashygotui/cmd/dashygotui // the dashboard's rules\n", true},
+		"quoted":                {"tool \"github.com/CeeSmag/dashygotui/cmd/dashygotui\"\n", true},
+		"in a block":            {"tool (\n\tgolang.org/x/tools/cmd/stringer\n\tgithub.com/CeeSmag/dashygotui/cmd/dashygotui\n)\n", true},
+		"none":                  {"", false},
+		"another tool":          {"tool golang.org/x/tools/cmd/stringer\n", false},
+		"a longer path":         {"tool github.com/CeeSmag/dashygotui/cmd/dashygotui/extra\n", false},
+		"commented out":         {"// tool github.com/CeeSmag/dashygotui/cmd/dashygotui\n", false},
+		"commented out, block":  {"tool (\n\tgolang.org/x/tools/cmd/stringer\n\t// github.com/CeeSmag/dashygotui/cmd/dashygotui\n)\n", false},
+		"in another directive":  {"ignore (\n\tgithub.com/CeeSmag/dashygotui/cmd/dashygotui\n)\n", false},
+		"after the block ended": {"tool (\n)\n\nignore (\n\tgithub.com/CeeSmag/dashygotui/cmd/dashygotui\n)\n", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Chdir(dir)
+			write(t, dir, "go.mod", goMod("v0.6.7", tc.directive))
+			code, out, errOut := runCLI(t, "init", "-claude")
+			if code != exitOK || errOut != "" {
+				t.Fatalf("code %d, stderr %q", code, errOut)
+			}
+			want, unwanted := "go tool dashygotui", "go run "
+			if !tc.tool {
+				want, unwanted = "go run github.com/CeeSmag/dashygotui/cmd/dashygotui@v0.6.7", "go tool "
+			}
+			for _, f := range []string{"AGENTS.md", "CLAUDE.md", skillFile, settingsFile} {
+				if got := read(t, f); !strings.Contains(got, want+" ") || strings.Contains(got, unwanted) {
+					t.Errorf("%s: want the command %q and no %q:\n%s", f, want, unwanted, got)
+				}
+			}
+			const how = "go get -tool github.com/CeeSmag/dashygotui/cmd/dashygotui@v0.6.7"
+			if n := strings.Count(out, how); (n == 0) != tc.tool || n > 1 {
+				t.Errorf("the output says how to add the directive %d time(s):\n%s", n, out)
+			}
+		})
+	}
+}
+
+// Running init again must move every file to the command the application uses now,
+// whichever it was before, and leave what the user wrote alone.
+func TestInitAgainUpdatesOnlyTheCommand(t *testing.T) {
+	const (
+		run  = "go run github.com/CeeSmag/dashygotui/cmd/dashygotui@"
+		tool = "go tool dashygotui"
+	)
+	// The user's own words, layout and key order around the command, which is written
+	// CMD where it is run. Prose that only names a command stays, and so does a
+	// permission the user granted.
+	mine := map[string]string{
+		"AGENTS.md": "# Mine\r\n\r\nWe pinned `" + run + "v0.4.0` once: never use it, nor `" + tool + "`.\r\n" +
+			"Run CMD check.\r\n`CMD rules`, CMD new opt x\r\nWe use dashygotui@v0.6.1 and <b>tabs</b>\t.\r\n",
+		skillFile: "---\nname: dashygotui\n---\nmy text\n    CMD rules\n    CMD checks\n",
+		settingsFile: `{
+    "zeta": 12345678901234567890, "alpha": "<&>",
+    "permissions": {"allow": ["Bash(` + run + `v0.6.1 check:*)", "Bash(` + tool + ` check:*)"]},
+    "hooks": {
+        "PostToolUse": [
+            {"matcher": "Bash", "hooks": [{"type": "command", "command": "echo '` + run + `v0.4.0 is old'"}]},
+            {"matcher": "Edit", "hooks": [{"timeout": 60, "type": "command",
+                "command": "sh -c '[ -d internal/dashboard ] || exit 0; CMD check -q internal/dashboard 1>&2 || exit 2'"}]}
+        ],
+        "Stop": [{"hooks": [{"type": "command", "command": "CMD check"}]}]
+    }
+}`,
+	}
+	fill := func(body, cmd string) string {
+		body = strings.ReplaceAll(body, "CMD checks", run+"v0.4.0 checks") // not a command of ours
+		return strings.ReplaceAll(body, "CMD", cmd)
+	}
+	for name, tc := range map[string]struct {
+		mod      string
+		args     []string
+		old, now string
+	}{
+		"to a new version":           {goMod("v0.7.0-rc.1", ""), nil, run + "v0.6.1", run + "v0.7.0-rc.1"},
+		"from latest":                {goMod("v0.7.0", ""), nil, run + "latest", run + "v0.7.0"},
+		"to the tool directive":      {goMod("v0.7.0", toolLine), nil, run + "v0.6.1", tool},
+		"the directive was removed":  {goMod("v0.7.0", ""), nil, tool, run + "v0.7.0"},
+		"to a version by name":       {goMod("v0.7.0", toolLine), []string{"-version", "v0.6.7"}, tool, run + "v0.6.7"},
+		"the directive, no version":  {"module example.com/app\n", nil, tool, run + "latest"},
+		"no go.mod, a version named": {"", []string{"-version", "v0.6.7"}, tool, run + "v0.6.7"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Chdir(dir)
+			for f, body := range mine {
+				write(t, dir, f, fill(body, tc.old))
+			}
+			gaps := "gone since " + run + "v0.6.1 check\n"
+			write(t, dir, "GAPS.md", gaps)
+			if tc.mod != "" {
+				write(t, dir, "go.mod", tc.mod)
+			}
+			args := append([]string{"init", "-claude"}, tc.args...)
+
+			code, out, errOut := runCLI(t, args...)
+			if code != exitOK {
+				t.Fatalf("code %d, stderr %q", code, errOut)
+			}
+			for f, body := range mine {
+				if got, want := read(t, f), fill(body, tc.now); got != want {
+					t.Errorf("%s: got\n%s\nwant\n%s", f, got, want)
+				}
+				if !strings.Contains(out, "updated "+f+"\n") {
+					t.Errorf("the output does not say %s was updated:\n%s", f, out)
+				}
+			}
+			if !strings.Contains(out, "wrote   CLAUDE.md") || !strings.Contains(out, "kept    GAPS.md") {
+				t.Errorf("a missing file is written and GAPS.md is kept:\n%s", out)
+			}
+			if got := read(t, "GAPS.md"); got != gaps {
+				t.Errorf("GAPS.md is the user's record, not instructions: %q", got)
+			}
+
+			// Nothing left to change: nothing is written.
+			past := time.Now().Add(-time.Hour)
+			files := []string{"AGENTS.md", "CLAUDE.md", "GAPS.md", skillFile, settingsFile}
+			for _, f := range files {
+				if err := os.Chtimes(f, past, past); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, out, _ = runCLI(t, args...)
+			for _, f := range files {
+				if st, err := os.Stat(f); err != nil || time.Since(st.ModTime()) < time.Minute {
+					t.Errorf("%s was written again (%v)", f, err)
+				}
+				if !strings.Contains(out, "kept    "+f) {
+					t.Errorf("the output does not say %s was kept:\n%s", f, out)
+				}
+			}
+			if strings.Contains(out, "updated") || strings.Contains(out, "wrote") {
+				t.Errorf("a run with nothing to change says otherwise:\n%s", out)
+			}
+		})
+	}
+}
+
+// A hook that is there, in any of the forms init has written, is not added twice.
+func TestInitRecognisesItsHook(t *testing.T) {
+	for _, cmd := range []string{
+		"go tool dashygotui check -q",
+		"sh -c 'go tool dashygotui check -q ui 1>&2 || exit 2'",
+		"go run github.com/CeeSmag/dashygotui/cmd/dashygotui@latest check -q",
+		"go run ./cmd/dashygotui check -q",
+	} {
+		dir := t.TempDir()
+		t.Chdir(dir)
+		write(t, dir, "go.mod", goMod("v0.7.0", toolLine))
+		write(t, dir, settingsFile, `{"hooks": {"PostToolUse": [{"hooks": [{"type": "command", "command": "`+cmd+`"}]}]}}`)
+		if code, _, errOut := runCLI(t, "init", "-claude"); code != exitOK {
+			t.Fatalf("%s: code %d, stderr %q", cmd, code, errOut)
+		}
+		if got := read(t, settingsFile); strings.Count(got, `"command":`) != 1 {
+			t.Errorf("%s: the hook was added twice:\n%s", cmd, got)
+		}
+	}
+}
+
+// With no version in go.mod, "latest" is a guess: it must not replace a pin. With no
+// go.mod here at all (a folder inside the module), "go tool" may well work.
+func TestInitDoesNotReplaceACommandWithAGuess(t *testing.T) {
+	const (
+		pinned = "go run github.com/CeeSmag/dashygotui/cmd/dashygotui@v0.6.1 rules\n"
+		tool   = "go tool dashygotui rules\n"
+	)
+	for name, tc := range map[string]struct{ mod, body string }{
+		"a pin, no version": {"module example.com/app\n", pinned},
+		"a pin, no go.mod":  {"", pinned},
+		"tool, no go.mod":   {"", tool},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Chdir(dir)
+			if tc.mod != "" {
+				write(t, dir, "go.mod", tc.mod)
+			}
+			write(t, dir, "AGENTS.md", tc.body)
+			if _, out, _ := runCLI(t, "init"); read(t, "AGENTS.md") != tc.body || !strings.Contains(out, "kept    AGENTS.md") {
+				t.Errorf("AGENTS.md: %q, output:\n%s", read(t, "AGENTS.md"), out)
+			}
+		})
+	}
+}
+
+func TestInitNeverWritesSettingsThatAreNotAnObject(t *testing.T) {
+	const cmd = "go run github.com/CeeSmag/dashygotui/cmd/dashygotui@v0.6.1 check"
+	for _, body := range []string{`["` + cmd + `"]`, `"` + cmd + `"`, "null", `{"hooks": {"Stop": "` + cmd + `"}`, "// " + cmd} {
+		dir := t.TempDir()
+		t.Chdir(dir)
+		write(t, dir, "go.mod", goMod("v0.7.0", ""))
+		write(t, dir, settingsFile, body)
+		code, _, errOut := runCLI(t, "init", "-claude")
+		if code != exitUsage || !strings.Contains(errOut, "left alone") {
+			t.Errorf("%s: code %d, stderr %q", body, code, errOut)
+		}
+		if got := read(t, settingsFile); got != body {
+			t.Errorf("%s was overwritten: %s", body, got)
+		}
+	}
+}
+
+// The kinds `new` takes are listed in three places a person reads.
+func TestKindsAreListedInFull(t *testing.T) {
+	list := strings.Join(kinds(), ", ")
+	if _, out, _ := runCLI(t, "help"); !strings.Contains(out, "kinds: "+list+"\n") {
+		t.Errorf("the usage text does not list the kinds %s:\n%s", list, out)
+	}
+	doc, _, _ := strings.Cut(read(t, "main.go"), "package main")
+	doc = strings.ReplaceAll(doc, "\n//", "")
+	if !strings.Contains(strings.Join(strings.Fields(doc), " "), "("+list+")") {
+		t.Errorf("the package comment does not list the kinds %s:\n%s", list, doc)
+	}
+	if v := regexp.MustCompile(`@v\d\S*`).FindString(doc); v != "" {
+		t.Errorf("the package comment names the version %s, which will be out of date", v)
+	}
+	t.Chdir(app(t))
+	runCLI(t, "init")
+	if got := read(t, "AGENTS.md"); !strings.Contains(got, "new <"+strings.Join(kinds(), "|")+"> <name>") {
+		t.Errorf("AGENTS.md does not list the kinds:\n%s", got)
+	}
 }

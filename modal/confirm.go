@@ -1,14 +1,13 @@
 package modal
 
 import (
-	"strings"
-
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/CeeSmag/dashygotui"
 )
 
-// Confirm is a yes/no confirmation. Enter or y accepts; Esc, n or q cancels.
+// Confirm is a yes/no confirmation. Enter or y accepts; Esc, n, q or the
+// dashboard's Back key cancels.
 type Confirm[S any] struct {
 	// Title is shown in the pop-up's top border.
 	Title string
@@ -27,14 +26,14 @@ type Confirm[S any] struct {
 
 // HandleKey implements dashygotui.Modal.
 func (c *Confirm[S]) HandleKey(ctx *dashygotui.Context[S], msg tea.KeyPressMsg) tea.Cmd {
-	switch strings.ToLower(msg.String()) {
-	case "enter", "y":
+	switch confirmRules(ctx.Keys()).action(msg.String()) {
+	case actAccept:
 		action := c.OnAccept
 		ctx.CloseModal()
 		if action != nil {
 			return action(ctx)
 		}
-	case "esc", "n", "q":
+	case actCancel:
 		cancel := c.OnCancel
 		ctx.CloseModal()
 		if cancel != nil {
@@ -57,10 +56,12 @@ func (c *Confirm[S]) Render(ctx *dashygotui.Context[S], size dashygotui.Size) []
 	if c.OnCancel != nil {
 		cancel = "Back"
 	}
+	k := ctx.Keys()
+	back := confirmRules(k).back(k)
 	if accept == "Back" {
-		body = append(body, "", th.Muted.Render("Enter")+"/"+th.Muted.Render("Esc")+" Back")
+		body = append(body, "", th.Muted.Render("Enter")+"/"+th.Muted.Render(back)+" Back")
 	} else {
-		body = append(body, "", keys(th, "Enter", accept, "Esc", cancel))
+		body = append(body, "", keys(th, "Enter", accept, back, cancel))
 	}
 	return popup(th, c.Title, "", w, size.Rows, body)
 }

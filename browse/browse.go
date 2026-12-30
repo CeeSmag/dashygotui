@@ -2,14 +2,19 @@
 // folder, jump by letter, filter by name, walk parent directories, and gather
 // per-directory size and file counts. [stdaddons.DirBrowser] wires it into a
 // full-screen view.
+//
+// [New] counts every directory before it returns a listing. A host that must not
+// wait for the disk uses [NewUncounted] and [Navigator.NextCount] instead.
 package browse
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -20,8 +25,11 @@ type Entry struct {
 	Name    string
 	Path    string
 	ModTime time.Time
-	Files   int64 // recursive regular-file count; -1 when unknown
+	Files   int64 // recursive regular-file count, cut off in a huge tree; -1 when unknown
 	Bytes   int64 // recursive size of those files; -1 when unknown
+
+	pending bool // not counted yet
+	more    bool // the count was cut off: there is at least this much
 }
 
 // Action is what [Navigator.HandleKey] asks the host to do beyond updating the
@@ -50,16 +58,44 @@ type Navigator struct {
 	cache      map[string]dirStats
 	dirsOnly   bool
 	showHidden bool // when false, names starting with '.' are omitted
+
+	listing  int    // counts the listings: it changes whenever entries does
+	vis      []int  // what visible returned last; nil before the first time
+	visKey   visKey // what vis was made for
+	listRows int    // the height of the list when it was last drawn
+
+	uncounted bool               // the host counts, with NextCount
+	walk      walkFunc           // counts one directory; nil is walkStats
+	now       func() time.Time   // times a batch of them; nil is time.Now
+	walking   bool               // a walk NextCount returned has not been applied
+	stop      context.CancelFunc // ends that walk; nil before the first
+}
+
+// visKey is all that decides which entries are visible.
+type visKey struct {
+	listing    int
+	filter     string
+	showHidden bool
 }
 
 // New returns a navigator rooted at start (or the user home when start is
-// empty), listing directories only.
-func New(start string) *Navigator {
+// empty), listing directories only. Every listing is counted before it is
+// returned, which can take long in a large tree; see [NewUncounted].
+func New(start string) *Navigator { return newNavigator(start, false) }
+
+// NewUncounted is [New] for a host that must not wait for the disk, such as an
+// interactive view. A directory is listed at once, with the counts that are not
+// known yet at -1 (drawn as "..."); the host fills them in with
+// [Navigator.NextCount].
+func NewUncounted(start string) *Navigator { return newNavigator(start, true) }
+
+func newNavigator(start string, uncounted bool) *Navigator {
 	home, _ := os.UserHomeDir()
 	n := &Navigator{
-		home:     home,
-		cache:    map[string]dirStats{},
-		dirsOnly: true,
+		home:      home,
+		cache:     map[string]dirStats{},
+		dirsOnly:  true,
+		uncounted: uncounted,
 	}
 	if start == "" {
 		start = home
@@ -108,27 +144,43 @@ func (n *Navigator) Home() string { return n.home }
 
 // Visible returns the listing after hidden-name and search filters.
 func (n *Navigator) Visible() []Entry {
-	q := strings.ToLower(n.filter)
 	var out []Entry
-	for _, e := range n.entries {
+	for _, i := range n.visible() {
+		out = append(out, n.entries[i])
+	}
+	return out
+}
+
+// visible returns the places in entries of what [Navigator.Visible] lists. Every
+// key and every frame asks for it, so it is worked out once for each listing and
+// filter. The caller must not change it.
+func (n *Navigator) visible() []int {
+	key := visKey{listing: n.listing, filter: n.filter, showHidden: n.showHidden}
+	if n.vis != nil && n.visKey == key {
+		return n.vis
+	}
+	q := strings.ToLower(n.filter)
+	vis := make([]int, 0, len(n.entries))
+	for i, e := range n.entries {
 		if !n.showHidden && strings.HasPrefix(e.Name, ".") {
 			continue
 		}
 		if q != "" && !strings.Contains(strings.ToLower(e.Name), q) {
 			continue
 		}
-		out = append(out, e)
+		vis = append(vis, i)
 	}
-	return out
+	n.vis, n.visKey = vis, key
+	return vis
 }
 
 // Selected is the highlighted entry, or false when the list is empty.
 func (n *Navigator) Selected() (Entry, bool) {
-	vis := n.Visible()
-	if len(vis) == 0 || n.cursor < 0 || n.cursor >= len(vis) {
+	vis := n.visible()
+	if n.cursor < 0 || n.cursor >= len(vis) {
 		return Entry{}, false
 	}
-	return vis[n.cursor], true
+	return n.entries[vis[n.cursor]], true
 }
 
 // SelectedPath is the absolute path of the highlighted directory, or false
@@ -152,9 +204,8 @@ func (n *Navigator) Reload() {
 
 // Focus moves the cursor to the entry named name when it is visible.
 func (n *Navigator) Focus(name string) {
-	vis := n.Visible()
-	for i, e := range vis {
-		if e.Name == name {
+	for i, at := range n.visible() {
+		if n.entries[at].Name == name {
 			n.cursor = i
 			return
 		}
@@ -247,6 +298,78 @@ func (n *Navigator) DisplayPath(path string) string {
 	return path
 }
 
+// NextCount returns the work of counting the next directories of a
+// [NewUncounted] listing, those on screen first, or nil when every visible one is
+// counted or an earlier walk is still out: there is never more than one.
+//
+// Call walk away from the update loop: it reads the disk and nothing of the
+// navigator. It counts directories for about a tenth of a second, and at least
+// one, so a host draws the results a few times a second however many there are.
+// It ends early when ctx is cancelled or the navigator opens another directory.
+// Then always call the apply it returns, once, on the update loop: it fills in
+// the entries, unless they are stale, and allows the next walk.
+func (n *Navigator) NextCount(ctx context.Context) (walk func() (apply func())) {
+	if n.walking {
+		return nil
+	}
+	dirs := n.nextDirs()
+	if len(dirs) == 0 {
+		return nil
+	}
+	ctx, stop := context.WithCancel(ctx)
+	n.walking, n.stop = true, stop
+	listing, count, now := n.listing, n.counter(), n.now
+	if now == nil {
+		now = time.Now
+	}
+	return func() func() {
+		found := countBatch(ctx, dirs, count, now)
+		return func() {
+			stop()
+			n.walking = false
+			if listing != n.listing {
+				return
+			}
+			for i, st := range found {
+				e := &n.entries[dirs[i].at] // entries keep their places within a listing
+				n.cache[statsKey(e.Path, e.ModTime)] = st
+				e.count(st)
+			}
+		}
+	}
+}
+
+// nextDirs returns the visible directories to count next, starting with the
+// first one on screen and going round to the ones above it.
+func (n *Navigator) nextDirs() []uncountedDir {
+	vis := n.visible()
+	first := n.firstRow(n.listRows)
+	var dirs []uncountedDir
+	for i := range vis {
+		at := vis[(first+i)%len(vis)]
+		if e := &n.entries[at]; e.pending {
+			dirs = append(dirs, uncountedDir{at: at, path: e.Path})
+			if len(dirs) == batchDirs {
+				break
+			}
+		}
+	}
+	return dirs
+}
+
+// counter is what counts one directory.
+func (n *Navigator) counter() walkFunc {
+	if n.walk != nil {
+		return n.walk
+	}
+	return walkStats
+}
+
+// count fills in what a walk found.
+func (e *Entry) count(st dirStats) {
+	e.Files, e.Bytes, e.more, e.pending = st.files, st.bytes, st.more, false
+}
+
 func (n *Navigator) open(dir, focus string) {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
@@ -254,6 +377,10 @@ func (n *Navigator) open(dir, focus string) {
 		return
 	}
 	abs = filepath.Clean(abs)
+	n.listing++
+	if n.stop != nil {
+		n.stop()
+	}
 	ents, err := os.ReadDir(abs)
 	if err != nil {
 		n.err = err.Error()
@@ -275,14 +402,17 @@ func (n *Navigator) open(dir, focus string) {
 			mod = info.ModTime()
 		}
 		path := filepath.Join(abs, e.Name())
-		st := n.statsFor(path, mod)
-		n.entries = append(n.entries, Entry{
-			Name:    e.Name(),
-			Path:    path,
-			ModTime: mod,
-			Files:   st.files,
-			Bytes:   st.bytes,
-		})
+		entry := Entry{Name: e.Name(), Path: path, ModTime: mod, Files: -1, Bytes: -1, pending: true}
+		key := statsKey(path, mod)
+		st, known := n.cache[key]
+		if !known && !n.uncounted {
+			st, known = n.counter()(context.Background(), path)
+			n.cache[key] = st
+		}
+		if known {
+			entry.count(st)
+		}
+		n.entries = append(n.entries, entry)
 	}
 	sortEntries(n.entries)
 	n.cursor = 0
@@ -293,39 +423,26 @@ func (n *Navigator) open(dir, focus string) {
 }
 
 func (n *Navigator) clampCursor() {
-	vis := n.Visible()
-	if len(vis) == 0 {
-		n.cursor = 0
-		return
-	}
-	if n.cursor >= len(vis) {
-		n.cursor = len(vis) - 1
-	}
-	if n.cursor < 0 {
-		n.cursor = 0
-	}
+	n.cursor = max(min(n.cursor, len(n.visible())-1), 0)
 }
 
+// sortEntries orders ents by name, whatever the case.
 func sortEntries(ents []Entry) {
-	for i := 1; i < len(ents); i++ {
-		j := i
-		for j > 0 && lessName(ents[j].Name, ents[j-1].Name) {
-			ents[j], ents[j-1] = ents[j-1], ents[j]
-			j--
-		}
-	}
-}
-
-func lessName(a, b string) bool {
-	return strings.ToLower(a) < strings.ToLower(b)
+	slices.SortStableFunc(ents, func(a, b Entry) int {
+		return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
+	})
 }
 
 // HandleKey updates the navigator for key. bodyRows is the visible list height
 // for page scrolling. The returned Action is ActionNone when the host need not
-// do more; handled is true when the key was consumed.
+// do more; handled is true when the key was consumed. Outside search "q" is not:
+// it is the host's key for closing.
 func (n *Navigator) HandleKey(key string, bodyRows int) (action Action, handled bool) {
 	if n.search {
 		return n.searchKey(key)
+	}
+	if key == "q" {
+		return ActionNone, false
 	}
 	key = strings.ToLower(key)
 	switch key {
@@ -345,14 +462,12 @@ func (n *Navigator) HandleKey(key string, bodyRows int) (action Action, handled 
 		n.cursor = 0
 		return ActionNone, true
 	case "end":
-		if vis := n.Visible(); len(vis) > 0 {
-			n.cursor = len(vis) - 1
-		}
+		n.cursor = max(len(n.visible())-1, 0)
 		return ActionNone, true
 	case "enter", "right":
 		n.Open("")
 		return ActionNone, true
-	case "ctrl+enter":
+	case "space", "ctrl+enter": // many terminals send Ctrl+Enter as Enter
 		if _, ok := n.Selected(); !ok {
 			return ActionNone, true
 		}
@@ -421,10 +536,10 @@ func (n *Navigator) searchKey(key string) (Action, bool) {
 			n.search = false
 		}
 		return ActionNone, true
-	case "up", "k", "ctrl+p":
+	case "up", "ctrl+p":
 		n.move(-1)
 		return ActionNone, true
-	case "down", "j", "ctrl+n":
+	case "down", "ctrl+n":
 		n.move(1)
 		return ActionNone, true
 	case "space":
@@ -437,7 +552,7 @@ func (n *Navigator) searchKey(key string) (Action, bool) {
 		low == "home" || low == "end" {
 		return ActionNone, false
 	}
-	if rs := []rune(key); len(rs) == 1 && !strings.Contains(key, "+") {
+	if rs := []rune(key); len(rs) == 1 {
 		n.filter += string(rs)
 		n.clampCursor()
 		return ActionNone, true
@@ -446,22 +561,12 @@ func (n *Navigator) searchKey(key string) (Action, bool) {
 }
 
 func (n *Navigator) move(delta int) {
-	vis := n.Visible()
-	if len(vis) == 0 {
-		n.cursor = 0
-		return
-	}
 	n.cursor += delta
-	if n.cursor < 0 {
-		n.cursor = 0
-	}
-	if n.cursor >= len(vis) {
-		n.cursor = len(vis) - 1
-	}
+	n.clampCursor()
 }
 
 func (n *Navigator) jumpTo(r rune) {
-	vis := n.Visible()
+	vis := n.visible()
 	if len(vis) == 0 {
 		return
 	}
@@ -473,7 +578,7 @@ func (n *Navigator) jumpTo(r rune) {
 	n.jump = r
 	for i := 0; i < len(vis); i++ {
 		idx := (start + i) % len(vis)
-		name := []rune(strings.ToLower(vis[idx].Name))
+		name := []rune(strings.ToLower(n.entries[vis[idx]].Name))
 		if len(name) > 0 && name[0] == r {
 			n.cursor = idx
 			return

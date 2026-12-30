@@ -81,7 +81,11 @@ change description, or run with `-strict` to make it fail.
 what loop to follow, and merges a `PostToolUse` hook into `.claude/settings.json` that
 runs `dashygotui check -q` after every edit and hands the findings back to the agent.
 Your other settings and hooks are kept; a settings file that is not a JSON object is
-never overwritten.
+never overwritten. The command is `go tool dashygotui` when go.mod has the tool
+directive for it, which always matches the library version in use; otherwise it pins the
+version. Running the same `init` again, after an upgrade or after adding or removing the
+directive, updates the command where those files run it (`check`, `rules`, `new` or `init`
+follows it), hook included, and changes nothing else.
 
 Two more checks come with the same command: **G1** (a `//dashygotui:gap` marker
 must say where the gap is recorded) and **X1** (an allow comment needs a reason).

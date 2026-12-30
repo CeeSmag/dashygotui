@@ -151,7 +151,8 @@ const (
 	ScopePages Scope = iota
 	// ScopeEverywhere makes the shortcut work on pages, in views and over
 	// pop-ups, taking precedence over everything else, including the force-quit
-	// keys.
+	// keys. Like every key but those that quit, it does nothing while the
+	// terminal is too small to draw the dashboard.
 	ScopeEverywhere
 )
 
