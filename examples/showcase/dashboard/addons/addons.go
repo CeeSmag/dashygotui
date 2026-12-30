@@ -11,7 +11,7 @@ import "github.com/CeeSmag/dashygotui/examples/showcase/dashboard"
 func Map() dashboard.Map {
 	return dashboard.Map{
 		Shortcuts: []dashboard.Shortcut{refreshShortcut, stopShortcut, clearlogsShortcut, helpShortcut},
-		Hooks:     []dashboard.Hook{alertHook, exportResult, execResult, streamTick},
+		Hooks:     []dashboard.Hook{alertHook, streamTick},
 		Pages:     []dashboard.Page{monitorPage(), chartsPage(), actionsPage(), popupsPage(), viewsPage(), themePage()},
 	}
 }

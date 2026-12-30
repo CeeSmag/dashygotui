@@ -22,8 +22,8 @@ func Example() {
 	}
 	orders := dashygotui.Widget[shop]{
 		Title: "Orders",
-		Render: func(c *dashygotui.Context[shop], _ dashygotui.Size) []string {
-			return []string{panel.Row(c.Theme(), "Open", fmt.Sprint(c.State().Orders))}
+		Fields: func(c *dashygotui.Context[shop]) []panel.Field {
+			return []panel.Field{{Label: "Open", Value: fmt.Sprint(c.State().Orders)}}
 		},
 	}
 

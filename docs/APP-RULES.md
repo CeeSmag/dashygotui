@@ -40,9 +40,9 @@ reviewer sees it. An allow comment with no reason is itself an error (X1).
 
 | ID | Rule | Instead |
 | --- | --- | --- |
-| A1 | Feature files are named `<name>_<kind>.go`, the kind one of `opt`, `widget`, `view`, `page`, `modal`, `shortcut`, `hook`, `subpage`, `subopt`, `subwidget`, `subview`, `submodal`; the map is `addons.go` and any `<name>_map.go` files. There is no `doc.go` or `addons_gen.go`. | Rename the file; put the package comment in `addons.go`. |
-| A2 | A feature uses nothing of a sibling feature file, no other application package, and of the `dashboard` package only its types. | A method of `State`; a library feature (record a gap); or repeat the few lines. |
-| A3 | A package-level variable in a feature file is an addon: one unexported name, initialised with a composite literal, and never assigned to. The map files declare no package-level variables. | `dashygotui.Local` for state of the dashboard, the `Store` for saved settings. |
+| A1 | Feature files are named `<name>_<kind>.go`, the kind one of `opt`, `widget`, `view`, `page`, `modal`, `shortcut`, `hook`, `subpage`, `subopt`, `subwidget`, `subview`, `submodal`; the map is `addons.go` and any `<name>_map.go` files. There is no `doc.go` or `addons_gen.go`. | Rename the file; put the package comment in `addons.go`. A job and a setting are rows, so their file is `<name>_opt.go`. |
+| A2 | A feature uses nothing of a sibling feature file, no other application package, and of the `dashboard` package only its types. | A method of `State`; a library feature (record a gap); or repeat the few lines. A short type name that the `dashboard` package lacks (`View = dashygotui.View[State]`) is added there. |
+| A3 | A package-level variable in a feature file is an addon: one unexported name, initialised with a composite literal, and never assigned to. The map files declare no package-level variables. A list of steps is a piece of the map, so it is not a variable. | `func setupSteps() dashboard.Steps { return ... }` in the map for a list of steps, `dashygotui.Local` for state of the dashboard, the `Store` for saved settings. |
 | A4 | No `go` statement, `time.Sleep`, `os.Exit`, `fmt.Print*`, `log.Fatal*`, `panic`, or use of `os.Stdout`, `os.Stderr` or `os.Stdin`. | `Context.RunTask`, `Context.Quit`, `Context.Flash`, `Context.FlashError`. |
 | A5 | No `lipgloss.NewStyle`, `lipgloss.Color`, `lipgloss.Style{}` literal (also when dot-imported), and in an addon no colour literal such as `"#38BDF8"`. | `Context.Theme()` styles, or a `Tone`. |
 | A6 | Text an addon writes is plain ASCII (`...`, not an ellipsis; no tick or cross characters) with no control or escape characters. | `Context.Theme().G` symbols; styling is the theme's job. |
@@ -52,6 +52,7 @@ reviewer sees it. An allow comment with no reason is itself an error (X1).
 | A12 | No `init()` in an addons package. | Declare the addon as a value and place it in the map. |
 | A13 | The addons package has a map, `addons.go`, and every addon declared in a feature file is placed in the map (`addons.go` and the `<name>_map.go` files) exactly once. | Add it to a panel, `Shortcuts`, `Hooks` or `Views` in `addons.go`, or delete the file. A second way into a view is an option with `Opens`. |
 | A14 | A window opens from a subpage: the `Row` of a `Page` placed as a row is the option of a `<name>_subpage.go`. An element of a subpage is named `<name>_<element>_sub<kind>.go` after it, and the map places it inside that subpage's window; nothing else is placed there. | Rename the file after its subpage, or move its line in the map into, or out of, the window. |
+| A15 | A row named in a text with `Context.RowRef`, or run with `Context.RunRow`, is one that something has the ID of: an option, a setting, a view, a page or a list of steps. | Write that `ID` in the row it means, or correct the name. |
 
 (A10, a variable captured in `init` and changed by a callback, was retired in v0.4.0:
 A12 forbids `init` altogether, and A3 forbids assigning to an addon value. A11, a
@@ -59,9 +60,18 @@ stale generated addon list, was retired in v0.5.0 with the list: the map replace
 it.)
 
 **Where they apply.** A1 to A4, A6, A9 and A12 to A14 apply to files in a directory named
-`addons`. A5 (raw styles), A7 and A8 apply to **every file that imports the
+`addons`. A5 (raw styles), A7, A8 and A15 apply to **every file that imports the
 library**, because a workaround is as likely to sit in the `dashboard` package as in
-an addon (a wrapper type around a library modal there is still a wrapper).
+an addon (a wrapper type around a library modal there is still a wrapper), and so is a
+mistyped name.
+
+A15 reads IDs and names that are written as text or as a constant. When a row gets an ID
+that is worked out while the program runs, any name may be that one, and A15 reports
+nothing in that application.
+
+**A list of steps** (`steps.List`) is written in a function of the map, and that function
+places its steps: features of their own, `<name>_opt.go` and the like. They keep those names
+when the list stands inside a subpage's window; A14 is about what the window itself places.
 
 **What the check is.** It reads the syntax; it is not a proof. It catches the usual
 ways around a rule (aliased and dot imports, literals, `os.Stdout`) but a determined
@@ -92,7 +102,9 @@ must say where the gap is recorded) and **X1** (an allow comment needs a reason)
 
 ## Where an addon keeps its state
 
-- **Saved between runs:** the `Store` (settings; `stdaddons.Toggle` and friends do it).
+- **Saved between runs:** the `Store` (settings; `stdaddons.Toggle` and friends do it), or
+  the application itself, behind methods of its `State` (the same settings, with a `Get`
+  and a `Save`).
 - **Alive while the dashboard runs** (a history it samples, a selection, a counter):
   `dashygotui.Local[T](c, "key")`, which gives the addon a value that belongs to
   *this dashboard*. Do not keep it in a package-level variable: that is shared by

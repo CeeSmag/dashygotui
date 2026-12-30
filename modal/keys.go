@@ -25,7 +25,8 @@ const (
 	actDown
 	actFirst
 	actLast
-	actScroll // used by the dashboard before the pop-up sees it
+	actTaken // used by the dashboard before the pop-up sees it
+	actOwn   // one of the application's keys, see [Notice.Keys]
 )
 
 // rule gives some keys an action.
@@ -105,15 +106,25 @@ func sliderRules(k dashygotui.KeyMap) rules {
 	}
 }
 
-// noticeRules are the keys of a [Notice]. Except for Esc, a scroll key never
-// closes it.
-func noticeRules(k dashygotui.KeyMap) rules {
-	return rules{
-		own(actCancel, "esc"),
-		bound(actScroll, k.Up), bound(actScroll, k.Down), bound(actScroll, k.PageUp), bound(actScroll, k.PageDown),
-		bound(actScroll, k.Home), bound(actScroll, k.End),
-		own(actCancel, "enter", "space", "b", "q"), bound(actCancel, k.Select), bound(actCancel, k.Back),
+// takenRules are the keys that the application cannot have for a [Notice]: Esc, and
+// those the dashboard uses before the pop-up sees them.
+func takenRules(k dashygotui.KeyMap) rules {
+	rs := rules{own(actCancel, "esc")}
+	for _, b := range []key.Binding{k.Up, k.Down, k.PageUp, k.PageDown, k.Home, k.End, k.Force} {
+		rs = append(rs, bound(actTaken, b))
 	}
+	return rs
+}
+
+// noticeRules are the keys of a [Notice]. Except for Esc, a scroll key never
+// closes it, and neither does any of keys, the application's own. A live one, with
+// such keys or something to do on closing, is not closed by a stray Enter or Space.
+func noticeRules(k dashygotui.KeyMap, live bool, keys ...string) rules {
+	rs := append(takenRules(k), own(actOwn, keys...))
+	if live {
+		return append(rs, own(actCancel, "q"), bound(actCancel, k.Back))
+	}
+	return append(rs, own(actCancel, "enter", "space", "b", "q"), bound(actCancel, k.Select), bound(actCancel, k.Back))
 }
 
 // editRules are the keys of an [Edit].

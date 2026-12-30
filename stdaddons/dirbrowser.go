@@ -11,6 +11,7 @@ import (
 
 	"github.com/CeeSmag/dashygotui"
 	"github.com/CeeSmag/dashygotui/browse"
+	"github.com/CeeSmag/dashygotui/internal/pasted"
 	"github.com/CeeSmag/dashygotui/modal"
 	"github.com/CeeSmag/dashygotui/panel"
 	"github.com/CeeSmag/dashygotui/text"
@@ -59,10 +60,14 @@ type DirBrowser[S any] struct {
 	Label string
 	// Title is the view title. It defaults to Label.
 	Title string
-	// ID names the view for Opens. It defaults to "stdaddons.dirbrowser".
+	// ID names the view for Opens, and with it the row, as [dashygotui.Option.ID]
+	// does. It defaults to "stdaddons.dirbrowser"; a second DirBrowser needs one.
 	ID string
-	// Badge is the row badge. Optional.
-	Badge func(*dashygotui.Context[S]) string
+	// Badge, Status and Help are those of the row, as on [dashygotui.Option]: Status
+	// says how the choice stands, such as the folder that is chosen. Optional.
+	Badge  func(*dashygotui.Context[S]) string
+	Status func(s S) dashygotui.Status
+	Help   string
 	// Start returns the directory to open when the view is entered. Empty or
 	// unset uses the user home directory.
 	Start func(*dashygotui.Context[S]) string
@@ -99,6 +104,20 @@ func (p *dirPicker) ignores(key string, now time.Time) bool {
 	}
 	p.spaceAt = time.Time{}
 	return false
+}
+
+// search types pasted text into the search bar, up to the longest name there can be.
+func (p *dirPicker) search(text string) {
+	const longest = 255
+	line, _ := pasted.Line(text, false)
+	letters := []rune(line)
+	for _, r := range letters[:min(len(letters), longest)] {
+		name := string(r)
+		if r == ' ' {
+			name = "space"
+		}
+		p.nav.HandleKey(name, 1)
+	}
 }
 
 // dirCounted brings a finished walk back to the update loop. Every DirBrowser
@@ -251,18 +270,30 @@ func (a DirBrowser[S]) Addons() []dashygotui.Addon[S] {
 	}
 	counted := dashygotui.Hook[S]{
 		Msg: func(ctx *dashygotui.Context[S], msg tea.Msg) tea.Cmd {
-			m, ok := msg.(dirCounted)
-			if !ok || m.from != pickerOf(ctx) {
+			p := pickerOf(ctx)
+			switch msg := msg.(type) {
+			case dirCounted:
+				if msg.from != p {
+					return nil
+				}
+				msg.apply()
+			case tea.PasteMsg:
+				if !p.open || !p.nav.Searching() || ctx.ModalDepth() > 0 {
+					return nil
+				}
+				p.search(msg.Content)
+			default:
 				return nil
 			}
-			m.apply()
 			return count(ctx)
 		},
 	}
 	option := dashygotui.Option[S]{
-		Label: a.Label,
-		Badge: a.Badge,
-		Opens: viewID,
+		Label:  a.Label,
+		Badge:  a.Badge,
+		Status: a.Status,
+		Help:   a.Help,
+		Opens:  viewID,
 	}
 	return []dashygotui.Addon[S]{view, counted, option}
 }

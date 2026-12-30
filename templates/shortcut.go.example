@@ -1,49 +1,16 @@
 package addons
 
-// TEMPLATE: a shortcut, a key that does something without being a row.
-//
-// To use it:
-//  1. Copy this file to your addons directory as <name>_shortcut.go, or run
-//     dashygotui new shortcut <name>.
-//  2. Change the import path of the dashboard package to your own.
-//  3. Place it in addons.go, in Map.Shortcuts: myFeatureShortcut
-//  4. Pick a key that is not a navigation key, a digit, or another shortcut or
-//     row hotkey (a clash is a startup error that names both places).
-//
-// What the key does is exactly one of Do (an action), Opens (a view by ID),
-// Modal (a pop-up) or Run (when you must return a command).
-//
-// Scope decides where the key works:
-//   - dashygotui.ScopePages (default): on the dashboard pages only.
-//   - dashygotui.ScopeEverywhere: on pages, in views and over pop-ups. This is
-//     the scope for a "stop everything" key. It may even take over a force-quit
-//     key such as ctrl+q, replacing the default quit. Make sure the app still
-//     has a way out.
-//
-// For a key that opens one particular row, set Hotkey on the row instead.
+import "example.com/yourapp/dashboard"
 
-import (
-	tea "charm.land/bubbletea/v2"
-
-	"example.com/yourapp/dashboard"
-	"github.com/CeeSmag/dashygotui"
-	"github.com/CeeSmag/dashygotui/modal"
-)
-
+// A key that does something without a row. What it does is exactly one of Do, Run,
+// Opens and Modal, as for an option. For a key that opens a row, use the map instead:
+// dashboard.Hotkey{Key: "x", Item: ...}.
+//
+// It works on the pages; with Scope: dashygotui.ScopeEverywhere also in views and over
+// pop-ups.
 var myFeatureShortcut = dashboard.Shortcut{
-	Key:     "ctrl+k",              // as Bubble Tea names it: "ctrl+r", "f5", "d", ...
-	Display: "Ctrl+K",              // how the key is written in the footer
-	Label:   "Kill",                // shown in the footer; leave empty for no hint
-	Tone:    dashygotui.ToneDanger, // colours the hint from the theme
-	Prio:    25,                    // lower is dropped first on narrow terminals
-	Scope:   dashygotui.ScopeEverywhere,
-	Modal: func(*dashboard.Ctx) dashboard.Modal {
-		return &modal.Confirm[dashboard.State]{
-			Title:  "Kill everything?",
-			Lines:  []string{"Everything is shut down."},
-			Accept: "Kill",
-			// Quit ends the dashboard; main reads the reason from ExitInfo.
-			OnAccept: func(c *dashboard.Ctx) tea.Cmd { return c.Quit("kill", "Killed.") },
-		}
-	},
+	Key:     "ctrl+k", // or "f5", "x", ...: a key that is taken is an error at the start
+	Display: "Ctrl+K", // the key as the footer writes it
+	Label:   "My Feature",
+	Do:      func(c *dashboard.Ctx) { c.Flash("My Feature ran") },
 }

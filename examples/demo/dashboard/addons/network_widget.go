@@ -50,23 +50,25 @@ func networkTick(c *dashboard.Ctx, now time.Time) tea.Cmd {
 var networkWidget = dashboard.Widget{
 	Title: "Network", Subtitle: "last 2 minutes, by the clock",
 	Tick: networkTick,
-	Render: func(c *dashboard.Ctx, size dashygotui.Size) []string {
-		th, s, tr := c.Theme(), c.State(), networkHistory(c)
-		rows := []string{
-			panel.Row(th, "In", th.Green.Render(th.G.Down+" ")+text.Rate(s.NetIn)),
-			panel.Row(th, "Out", th.Cyan.Render(th.G.Up+" ")+text.Rate(s.NetOut)),
+	Fields: func(c *dashboard.Ctx) []panel.Field {
+		th, s := c.Theme(), c.State()
+		return []panel.Field{
+			{Label: "In", Value: th.Green.Render(th.G.Down+" ") + text.Rate(s.NetIn)},
+			{Label: "Out", Value: th.Cyan.Render(th.G.Up+" ") + text.Rate(s.NetOut)},
 		}
-		// A mirrored wave wants an odd height, so the axis sits in the middle.
-		h := chart.GraphRows(size.Cols, size.Rows-len(rows))
-		if h%2 == 0 {
+	},
+	Render: func(c *dashboard.Ctx, size dashygotui.Size) []string { // below the fields
+		h := chart.GraphRows(size.Cols, size.Rows)
+		if h%2 == 0 { // a mirrored wave wants an odd height, so the axis sits in the middle
 			h--
 		}
 		if h < 3 {
-			return rows
+			return nil
 		}
 		// Download grows upward from the axis, upload downward.
+		tr := networkHistory(c)
 		recv := chart.Resample(tr.in.Samples(), c.Now(), networkWindow, chart.DefaultHold, 2*size.Cols)
 		sent := chart.Resample(tr.out.Samples(), c.Now(), networkWindow, chart.DefaultHold, 2*size.Cols)
-		return append(rows, chart.DualWave(th, recv, sent, tr.scaler.Scale(), size.Cols, h)...)
+		return chart.DualWave(c.Theme(), recv, sent, tr.scaler.Scale(), size.Cols, h)
 	},
 }

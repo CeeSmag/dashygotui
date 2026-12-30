@@ -8,7 +8,7 @@ GOIMPORTS     := golang.org/x/tools/cmd/goimports@v0.52.0
 
 .PHONY: help check fmt fmt-check vet staticcheck lint vuln test race deletion-test template-test consumer-test app-check api-check tidy-check example examples run run-tty run-demo dist clean
 
-# The example apps: showcase uses every feature; demo is the small quickstart.
+# The example apps: showcase uses every feature; demo is a small one; starter is what `dashygotui new app` copies.
 BIN       := bin
 PLATFORMS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64
 
@@ -63,7 +63,7 @@ consumer-test:
 
 ## app-check: the example applications must pass the application rules (dashygotui check).
 app-check:
-	@for d in examples/showcase examples/demo examples/buildwatch; do go run ./cmd/dashygotui check -q $$d || exit 1; done
+	@for d in examples/showcase examples/demo examples/buildwatch examples/starter; do go run ./cmd/dashygotui check -q $$d || exit 1; done
 
 ## api-check: a change to the exported API (api/) must come with a CHANGELOG.md change.
 api-check:

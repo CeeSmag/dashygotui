@@ -5,59 +5,39 @@ import (
 	"math/rand/v2"
 	"strings"
 
-	tea "charm.land/bubbletea/v2"
-
-	"github.com/CeeSmag/dashygotui"
 	"github.com/CeeSmag/dashygotui/examples/showcase/dashboard"
+	"github.com/CeeSmag/dashygotui/modal"
 	"github.com/CeeSmag/dashygotui/panel"
 )
 
-// Dice: a custom pop-up that implements dashygotui.Modal itself. All of its
-// state lives in the modal value, never in a package variable.
-
-type diceModal struct{ history []int }
-
-// HandleKey rolls on Space or Enter, clears on r, and closes on Esc or q.
-func (d *diceModal) HandleKey(c *dashboard.Ctx, msg tea.KeyPressMsg) tea.Cmd {
-	switch strings.ToLower(msg.String()) {
-	case "space", " ", "enter":
-		d.history = append(d.history, rand.IntN(6)+1)
-		if len(d.history) > 10 {
-			d.history = d.history[1:]
-		}
-	case "r":
-		d.history = nil
-	case "esc", "q":
-		c.CloseModal()
-	}
-	return nil
-}
-
-// Render draws the box only; the dashboard centres and clips it.
-func (d *diceModal) Render(c *dashboard.Ctx, size dashygotui.Size) []string {
-	th := c.Theme()
-	last := th.Muted.Render("press space")
-	if n := len(d.history); n > 0 {
-		last = th.White.Render(fmt.Sprintf("[ %d ]", d.history[n-1]))
-	}
-	rolls := th.Muted.Render("no rolls yet")
-	if len(d.history) > 0 {
-		parts := make([]string, len(d.history))
-		for i, h := range d.history {
-			parts[i] = fmt.Sprint(h)
-		}
-		rolls = strings.Join(parts, " ")
-	}
-	body := []string{
-		"Roll", "", "  " + last, "", panel.Row(th, "History", rolls), "",
-		th.Muted.Render("Space") + " roll    " + th.Muted.Render("r") + " clear    " + th.Muted.Render("Esc") + " close",
-	}
-	return panel.Panel(th, "Dice", "", "", min(48, max(size.Cols, 1)), len(body)+2, body)
-}
+// Dice: a modal.Notice with keys of its own, named in its bottom border. Clear is
+// offered only when there is something to clear. The rolls belong to the open
+// pop-up, never to a package variable.
 
 var diceOption = dashboard.Option{
 	Label: "Dice Roller",
-	Modal: func(c *dashboard.Ctx) dashboard.Modal {
-		return &diceModal{}
+	Modal: func(*dashboard.Ctx) dashboard.Modal {
+		var rolls []string
+		return &modal.Notice[dashboard.State]{
+			Width: 48,
+			Content: func(c *dashboard.Ctx, _ int) (string, string, []string) {
+				th := c.Theme()
+				last, all := th.Muted.Render("press Space"), th.Muted.Render("no rolls yet")
+				if n := len(rolls); n > 0 {
+					last, all = th.White.Render("[ "+rolls[n-1]+" ]"), strings.Join(rolls, " ")
+				}
+				return "Dice", "", []string{"Roll", "", "  " + last, "", panel.Row(th, "History", all)}
+			},
+			Keys: func(*dashboard.Ctx) []dashboard.Shortcut {
+				keys := []dashboard.Shortcut{{Key: "space", Label: "Roll", Do: func(*dashboard.Ctx) {
+					rolls = append(rolls, fmt.Sprint(rand.IntN(6)+1))
+					rolls = rolls[max(len(rolls)-10, 0):]
+				}}}
+				if len(rolls) > 0 {
+					keys = append(keys, dashboard.Shortcut{Key: "r", Label: "Clear", Do: func(*dashboard.Ctx) { rolls = nil }})
+				}
+				return keys
+			},
+		}
 	},
 }

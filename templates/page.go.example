@@ -1,28 +1,25 @@
 package addons
 
-// TEMPLATE: what a tab does apart from its panels.
-//
-// A tab is written in the map: its title, layout and panels. Some tabs also
-// need behaviour: a badge on the tab, a compact version for small terminals, a
-// session that runs while the tab is on screen. That goes here, in
-// <name>_page.go, and the map refers to it:
+import "example.com/yourapp/dashboard"
+
+// What a tab does apart from its panels. The map gives it to the tab:
 //
 //	{Title: "My Feature", Badge: myFeatureTabBadge, Session: myFeatureTabSession, Panels: ...}
 //
-// For a window opened from a row, use a subpage instead (dashygotui new subpage
-// <name>). To use this file, run dashygotui new page <name>, or copy it as
-// <name>_page.go and change the import path of the dashboard package.
+// Fallback, a small version of the page for a small terminal, goes here too. Delete
+// what the tab does not need. For a window opened from a row, use a subpage:
+// dashygotui new subpage <name>.
 
-import (
-	"example.com/yourapp/dashboard"
-)
-
+// myFeatureTabBadge is the text beside the tab's title, "" for none.
 func myFeatureTabBadge(c *dashboard.Ctx) string {
-	return c.Theme().Muted.Render("live")
+	if c.Ready() {
+		return ""
+	}
+	return c.Theme().Muted.Render("loading")
 }
 
-// myFeatureTabSession starts work that only matters while the tab is on
-// screen, and returns what stops it.
-func myFeatureTabSession(*dashboard.Ctx) func() {
+// myFeatureTabSession starts work that only matters while the tab is on screen, and
+// returns what stops it.
+func myFeatureTabSession(*dashboard.Ctx) (stop func()) {
 	return func() {}
 }

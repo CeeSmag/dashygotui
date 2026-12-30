@@ -1,0 +1,19 @@
+package addons
+
+import (
+	"github.com/CeeSmag/dashygotui/steps"
+
+	"example.com/yourapp/dashboard"
+)
+
+// Things to be done in order, and a window that leads the user through them. A step is a
+// job, a setting, or any other row with a Status. The list places the rows of its steps, so
+// the map does not place them again.
+//
+// An option with Opens: "my_feature" opens the window. The Badge of the page can be
+// myFeatureSteps().Badge, which says how many are done.
+func myFeatureSteps() steps.List[dashboard.State] {
+	return steps.List[dashboard.State]{ID: "my_feature", Title: "My Feature", Items: []dashboard.Addon{
+		// the steps, in the order they are done
+	}}
+}

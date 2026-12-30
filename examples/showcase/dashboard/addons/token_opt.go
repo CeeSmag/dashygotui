@@ -1,38 +1,32 @@
 package addons
 
 import (
-	"fmt"
+	"context"
 
-	tea "charm.land/bubbletea/v2"
-
+	"github.com/CeeSmag/dashygotui"
 	"github.com/CeeSmag/dashygotui/examples/showcase/dashboard"
 	"github.com/CeeSmag/dashygotui/modal"
+	"github.com/CeeSmag/dashygotui/stdaddons"
 )
 
-// API Token: a masked modal.Edit (Secret) that hands the value to Submit.
-// The token itself is never stored or shown, only that one was set.
+// API Token: a setting that the application keeps, and that nobody gets to see. Secret
+// masks it, Status says how it stands in place of the value, Ask puts a question before
+// one that is there is replaced, and Save is where the application checks and stores it.
 
-const setKey = "token.length"
-
-var tokenOption = dashboard.Option{
-	Label: "API Token",
-	Badge: func(c *dashboard.Ctx) string {
-		var n int
-		if ok, _ := c.Store().Get(setKey, &n); !ok {
-			return c.Badge("not set")
+var tokenSetting = stdaddons.Text[dashboard.State]{
+	Label: "API Token", Secret: true, Limit: 64,
+	Help: "Paste the token. It is hidden as you type and is never stored by this demo.",
+	Status: func(s dashboard.State) dashygotui.Status {
+		if s.HasToken {
+			return dashygotui.Status{Tone: dashygotui.ToneGood, Text: "Set"}
 		}
-		return c.Badge(fmt.Sprintf("%d characters", n))
+		return dashygotui.Status{Tone: dashygotui.ToneMuted, Text: "Not set"}
 	},
-	Modal: func(c *dashboard.Ctx) dashboard.Modal {
-		return &modal.Edit[dashboard.State]{
-			Title:  "API Token",
-			Help:   "Paste the token. It is hidden as you type and is never stored by this demo.",
-			Secret: true,
-			Limit:  64,
-			Submit: func(c *dashboard.Ctx, value string) tea.Cmd {
-				c.FlashResult("Token accepted.", c.Store().Set(setKey, len(value)))
-				return nil
-			},
+	Ask: func(c *dashboard.Ctx, _ string) dashboard.Modal {
+		if !c.State().HasToken {
+			return nil
 		}
+		return &modal.Confirm[dashboard.State]{Title: "Replace the token?", Lines: []string{"The one that is set now is gone for good."}, Accept: "Replace"}
 	},
+	Save: func(_ context.Context, s dashboard.State, token string) (string, error) { return s.SetToken(token) },
 }

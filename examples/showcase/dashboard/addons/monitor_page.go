@@ -1,10 +1,7 @@
 package addons
 
 import (
-	"fmt"
-
 	"github.com/CeeSmag/dashygotui"
-	"github.com/CeeSmag/dashygotui/chart"
 	"github.com/CeeSmag/dashygotui/examples/showcase/dashboard"
 	"github.com/CeeSmag/dashygotui/panel"
 	"github.com/CeeSmag/dashygotui/text"
@@ -24,13 +21,11 @@ func monitorBadge(c *dashboard.Ctx) string {
 
 func monitorSummary(c *dashboard.Ctx, size dashygotui.Size) []string {
 	th, s := c.Theme(), c.State()
-	w := chart.MeterWidth(size.Cols)
-	meter := func(pct float64) string { return fmt.Sprintf("%s %5.1f%%", chart.Meter(th, pct, w), pct) }
-	rows := []string{
-		panel.Row(th, "CPU", meter(s.CPU)),
-		panel.Row(th, "Memory", meter(s.Mem)),
-		panel.Row(th, "Disk", meter(s.Disk)),
-		panel.Row(th, "Traffic", text.Rate(s.NetIn)+" in, "+text.Rate(s.NetOut)+" out"),
-	}
+	rows := panel.Fields(th, size.Cols,
+		panel.Field{Label: "CPU", Meter: &s.CPU},
+		panel.Field{Label: "Memory", Meter: &s.Mem},
+		panel.Field{Label: "Disk", Meter: &s.Disk},
+		panel.Field{Label: "Traffic", Value: text.Rate(s.NetIn) + " in, " + text.Rate(s.NetOut) + " out"},
+	)
 	return append(rows, th.Muted.Render("compact view: make the window larger for the full page"))
 }

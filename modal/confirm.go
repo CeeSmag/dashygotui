@@ -15,9 +15,13 @@ type Confirm[S any] struct {
 	Lines []string
 	// Accept labels the accepting key, e.g. "Delete". Default "Confirm". The
 	// special label "Back" makes the modal an acknowledgement: Enter and Esc
-	// both just close it.
+	// both just leave it.
 	Accept string
-	// OnAccept runs, with the modal already closed, when the user accepts.
+	// OnAccept runs, with the modal already closed, when the user accepts. A question
+	// needs none: accepting it carries on with whatever asked it, such as the Run of
+	// the option whose Ask this is (see [dashygotui.Context.Ask]). To show how the work
+	// goes, use OpenModal: Esc in a pop-up opened with PushModal comes back to this
+	// question, where Enter would do it all again.
 	OnAccept func(ctx *dashygotui.Context[S]) tea.Cmd
 	// OnCancel runs, with the modal already closed, when the user cancels.
 	// Optional.
@@ -28,16 +32,20 @@ type Confirm[S any] struct {
 func (c *Confirm[S]) HandleKey(ctx *dashygotui.Context[S], msg tea.KeyPressMsg) tea.Cmd {
 	switch confirmRules(ctx.Keys()).action(msg.String()) {
 	case actAccept:
-		action := c.OnAccept
-		ctx.CloseModal()
-		if action != nil {
-			return action(ctx)
+		var asked tea.Cmd
+		if c.Accept == "Back" { // it acknowledges; it accepts nothing
+			ctx.PopModal()
+		} else {
+			asked = accept(ctx)
 		}
+		if c.OnAccept != nil {
+			return tea.Batch(c.OnAccept(ctx), asked)
+		}
+		return asked
 	case actCancel:
-		cancel := c.OnCancel
-		ctx.CloseModal()
-		if cancel != nil {
-			return cancel(ctx)
+		ctx.PopModal()
+		if c.OnCancel != nil {
+			return c.OnCancel(ctx)
 		}
 	}
 	return nil
@@ -52,7 +60,7 @@ func (c *Confirm[S]) Render(ctx *dashygotui.Context[S], size dashygotui.Size) []
 	if accept == "" {
 		accept = "Confirm"
 	}
-	cancel := "Cancel"
+	cancel := cancelWord(ctx)
 	if c.OnCancel != nil {
 		cancel = "Back"
 	}

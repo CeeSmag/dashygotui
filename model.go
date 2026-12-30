@@ -5,14 +5,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 	"weak"
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/CeeSmag/dashygotui/internal/polls"
+	"github.com/CeeSmag/dashygotui/internal/toosmall"
+	"github.com/CeeSmag/dashygotui/internal/views"
 	"github.com/CeeSmag/dashygotui/layout"
 	"github.com/CeeSmag/dashygotui/panel"
 	"github.com/CeeSmag/dashygotui/text"
@@ -27,11 +30,6 @@ type (
 	stateMsg[S any] struct {
 		state S
 		err   error
-	}
-	taskMsg struct {
-		task *task
-		text string
-		err  error
 	}
 	// notifyMsg is what [Dashboard.Notify] sends: the world changed, refresh.
 	notifyMsg struct{}
@@ -91,18 +89,26 @@ type model[S any] struct {
 	cur     []int   // cursor row per menu
 	digits  string  // the number typed so far
 
-	modal       Modal[S]
-	modalScroll int
+	popups   []*popup[S]  // the open pop-ups, each opened over the one before; the last is on screen
+	callback *callback[S] // the pop-up callback that is running, if any
+	keys     int          // how many keys the user has pressed
+	key      string       // the last one, or "" after a paste
+	keyAt    time.Time    // when that was
 
 	flash      string
 	flashBad   bool
 	flashUntil time.Time
-	flashRow   rowID         // the row the message says is still running, if it says that
-	pending    []pendingTask // the footer messages of the tasks in flight, oldest first
+	flashRow   rowID // the row the message says is still running, if it says that
 
-	actor    rowID           // the row whose action is running now, if any
-	actorAt  int             // the token count when that action began: later tasks are its own
-	rowTasks map[int]rowTask // the tasks in flight that rows started, by token
+	tasks   []weak.Pointer[task] // those that have not ended, oldest first; see task and underWay
+	ended   []endedTask          // the last one of each tag, the one that ended last at the end; see remember
+	after   *aftermath           // while the end of a task is seen to, what that is
+	token   int                  // that of the newest task
+	actor   rowID                // the row whose action is running now, if any
+	actorAt int                  // the token when that action began: later tasks are its own
+	opening []rowID              // the rows whose actions are running now, each run by the one before
+	frame   atomic.Uint64        // counts the Updates, each of which draws one; see follow
+	working workers              // the functions of tasks that are running now
 
 	// queue holds commands that code running inside Update produced without
 	// being able to return them (view hooks, for one). Update sends them on.
@@ -121,7 +127,6 @@ type model[S any] struct {
 
 	built *builtBody // the open view's body, built by this Update for the frame after it; see buildBody
 
-	token    int
 	quitting bool
 	exit     ExitInfo
 }
@@ -139,9 +144,12 @@ func newModel[S any](run context.Context, d *Dashboard[S]) *model[S] {
 		palette:  theme.DefaultID,
 		pageOn:   -1,
 		state:    d.cfg.Initial,
-		rowTasks: map[int]rowTask{},
 	}
 	m.ctx = &Context[S]{m: m}
+	*Local[views.Where](m.ctx, "") = views.Where{
+		In:  func(id string) bool { return id == m.view || slices.Contains(m.stack, id) },
+		Way: func(id string) string { return d.ref(id, "?") }, // no view has that ID and a row in it
+	}
 	if d.cfg.Spacing != nil {
 		m.spacing = d.cfg.Spacing.Clamp()
 	}
@@ -274,6 +282,7 @@ func (m *model[S]) pollCmd() tea.Cmd {
 		return nil
 	}
 	m.polling = true
+	Local[polls.Count](m.ctx, "").Last++
 	run, limit := m.run, m.d.cfg.PollTimeout
 	return func() tea.Msg {
 		if limit < 0 {
@@ -310,6 +319,8 @@ func pollWithin[S any](run context.Context, limit time.Duration, poll func(conte
 // refresh polls now. A poll already in flight may have read the data before
 // whatever prompted this, so it is repeated once when it ends.
 func (m *model[S]) refresh() tea.Cmd {
+	n := Local[polls.Count](m.ctx, "")
+	n.Next = n.Last + 1
 	if m.d.cfg.Poll == nil {
 		return nil
 	}
@@ -334,7 +345,9 @@ func (m *model[S]) scheduleDue() tea.Cmd {
 func (m *model[S]) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	m.built = nil // handling msg may change what the view's Body returns
 	next, cmd := m.update(msg)
+	m.holdPopup()
 	m.holdTail()
+	m.later(m.follow())
 	if len(m.queue) > 0 {
 		cmd = tea.Batch(append([]tea.Cmd{cmd}, m.queue...)...)
 		m.queue = nil
@@ -370,6 +383,8 @@ func (m *model[S]) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.stateErr = msg.err
 		} else {
 			m.state, m.stateErr, m.ready = msg.state, nil, true
+			n := Local[polls.Count](m.ctx, "")
+			n.Seen = n.Last
 		}
 		if m.repoll { // a refresh was asked for mid-poll: the answer may already be stale
 			m.repoll = false
@@ -379,9 +394,17 @@ func (m *model[S]) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case notifyMsg:
 		return m, m.refresh()
 	case taskMsg:
-		return m, m.onResult(TaskResult{Token: msg.task.token, Tag: msg.task.tag, Text: msg.text, Err: msg.err})
+		return m, m.onTask(msg)
+	case firstDoneMsg:
+		return m, m.afterFirst(msg)
+	case redrawMsg:
+		return m, nil // Bubble Tea draws after every message
 	case tea.KeyPressMsg:
 		return m, m.onKey(msg)
+	case tea.PasteMsg:
+		if cmd, taken := m.paste(msg.Content); taken {
+			return m, cmd
+		}
 	}
 	// Every hook sees every message: hooks run in registration order, which no
 	// addon may rely on, so one hook must not be able to hide a message from another.
@@ -410,143 +433,6 @@ func (m *model[S]) onTick(now time.Time) tea.Cmd {
 		}
 	}
 	return tea.Batch(cmds...)
-}
-
-// onResult routes a finished task: the open modal first, then the registered
-// hooks, then the footer.
-func (m *model[S]) onResult(res TaskResult) tea.Cmd {
-	row := m.rowTasks[res.Token].row
-	delete(m.rowTasks, res.Token)
-	// A task is over: take its "working..." message off the footer, or that its
-	// row is still running, whoever handles the result, and show the next task
-	// still running. A handler that has something to say replaces it.
-	showing := row != (rowID{}) && m.flashRow == row && !m.busy(row)
-	m.pending = slices.DeleteFunc(m.pending, func(p pendingTask) bool {
-		if p.token != res.Token {
-			return false
-		}
-		showing = showing || (m.flash == p.text && !m.flashBad)
-		return true
-	})
-	if showing {
-		m.flash, m.flashBad = "", false
-		m.showPending()
-	}
-	if rm, ok := m.modal.(ResultModal[S]); ok {
-		if handled, cmd := rm.OnResult(m.ctx, res); handled {
-			return cmd
-		}
-	}
-	defer m.actFor(row)() // a task a hook starts now carries on the row's work
-	for _, hook := range m.d.reg.onResult {
-		if handled, cmd := hook(m.ctx, res); handled {
-			return cmd
-		}
-	}
-	m.flashResult(res.Text, res.Err)
-	if res.Err == nil {
-		return m.refresh() // the task changed something: a poll already in flight may predate it
-	}
-	return nil
-}
-
-// pendingTask is the footer message of one task in flight.
-type pendingTask struct {
-	token int
-	text  string
-}
-
-// pendingFlash is how long a task's message stays up before the next tick
-// puts it back; it is shown for as long as the task runs.
-const pendingFlash = 30 * time.Second
-
-// showingPending reports whether the footer shows a running task's message.
-func (m *model[S]) showingPending() bool {
-	return !m.flashBad && slices.ContainsFunc(m.pending, func(p pendingTask) bool { return p.text == m.flash })
-}
-
-// showPending puts the message of the newest task still running in the footer.
-func (m *model[S]) showPending() {
-	if n := len(m.pending); n > 0 {
-		m.setFlash(m.pending[n-1].text, false, pendingFlash)
-	}
-}
-
-// rowID names a row: the window it is in ("" for a tab page) and its number,
-// which is unique there and never 0. The zero rowID is no row.
-type rowID struct {
-	view   string
-	number int
-}
-
-// rowOf names a row of the page or window on screen.
-func (m *model[S]) rowOf(o Option[S]) rowID { return rowID{view: m.view, number: o.number} }
-
-// task is one run of [Context.RunTask] or [Context.Exec]. Only its command holds
-// it, and then the message with its result.
-type task struct {
-	token int
-	tag   string
-}
-
-// rowTask is a task that a row's own action started and that has no result yet.
-// The pointer is weak because an action may drop a command instead of returning
-// it: that task never ends, but it is garbage collected, while one that waits
-// its turn in a tea.Sequence is not.
-type rowTask struct {
-	row  rowID
-	task weak.Pointer[task]
-}
-
-// busy reports whether a task holds row: one it started is yet to end.
-func (m *model[S]) busy(row rowID) bool {
-	for _, t := range m.rowTasks {
-		if t.row == row && t.task.Value() != nil {
-			return true
-		}
-	}
-	return false
-}
-
-// actFor makes the tasks started from now on row's, until the returned function
-// is called.
-func (m *model[S]) actFor(row rowID) (done func()) {
-	prev, prevAt := m.actor, m.actorAt
-	m.actor, m.actorAt = row, m.token
-	return func() { m.actor, m.actorAt = prev, prevAt }
-}
-
-// release frees the row whose action is running from that action's tasks, those it
-// has started and those it is yet to start. It is called when the action opens a
-// pop-up or leaves the page or view: that already keeps a second press from the
-// row, which must be able to show its task's progress again. A task from before,
-// which a Result hook finds still running, keeps its row busy.
-func (m *model[S]) release() {
-	maps.DeleteFunc(m.rowTasks, func(token int, t rowTask) bool { return t.row == m.actor && token > m.actorAt })
-	m.actor = rowID{}
-}
-
-// newTask makes a task and records the row that is starting it, if one is.
-func (m *model[S]) newTask(tag string) *task {
-	m.token++
-	t := &task{token: m.token, tag: tag}
-	if m.actor != (rowID{}) {
-		m.rowTasks[t.token] = rowTask{row: m.actor, task: weak.Make(t)}
-	}
-	return t
-}
-
-// runTask starts fn in the background and reports its result as a taskMsg.
-func (m *model[S]) runTask(tag, pending string, fn func(context.Context) (string, error)) tea.Cmd {
-	t, run := m.newTask(tag), m.run
-	if pending != "" {
-		m.pending = append(m.pending, pendingTask{token: t.token, text: pending})
-		m.showPending()
-	}
-	return func() tea.Msg {
-		out, err := fn(run)
-		return taskMsg{task: t, text: out, err: err}
-	}
 }
 
 // setFlash shows a message in the footer for d.
@@ -614,7 +500,7 @@ func (m *model[S]) render(cols, rows int) string {
 func (m *model[S]) screen(cols, rows int) []string {
 	if cols < layout.MinCols || rows < layout.MinRows {
 		quit := cmp.Or(m.keyLabel(m.d.keys.Quit), m.keyLabel(m.d.keys.Force))
-		return panel.TooSmallFor(m.th, cols, rows, layout.MinCols, layout.MinRows, quit)
+		return toosmall.Notice(m.th, cols, rows, layout.MinCols, layout.MinRows, quit)
 	}
 	var s []string
 	if m.view != "" {
@@ -622,8 +508,8 @@ func (m *model[S]) screen(cols, rows int) []string {
 	} else {
 		s = m.dashScreen(cols, rows)
 	}
-	if m.modal != nil {
-		box := m.modal.Render(m.ctx, Size{Cols: cols, Rows: rows})
+	if top := m.topPopup(); top != nil {
+		box := top.modal.Render(m.ctx, Size{Cols: cols, Rows: rows})
 		return panel.Overlay(panel.Frame(s, cols, rows), box, cols, rows)
 	}
 	return s

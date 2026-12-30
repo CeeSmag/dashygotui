@@ -6,16 +6,19 @@ only what they do. The **map**, `addons/addons.go`, places them: it is the only 
 that says where anything goes. Adding a feature is its file and its line in the
 map; no other file is edited.
 
-`dashygotui new <kind> <name>` writes a starter from [`templates/`](../templates/)
-and prints the line to add to the map. The [`examples/showcase`](../examples/showcase/)
-app shows every kind and every feature ([`examples/README.md`](../examples/README.md)
-maps each to its file); [`examples/demo`](../examples/demo/) is the small
-quickstart.
+`dashygotui new app` writes a small dashboard to start from, a copy of
+[`examples/starter`](../examples/starter/) (see the [README](../README.md#start)), and
+`dashygotui new <kind> <name>` adds a feature to one: it writes the file from
+[`templates/`](../templates/) and prints the line to add to the map. The
+[`examples/showcase`](../examples/showcase/) app shows every kind and every feature
+([`examples/README.md`](../examples/README.md) maps each to its file).
 
 | You want | File | Declare | Place it in the map |
 | --- | --- | --- | --- |
 | a numbered row | `<name>_opt.go` | an `Option` | in a panel's `Items` |
-| a saved setting | `<name>_opt.go` | a `stdaddons.Toggle`, `Number`, `Pick` or `Text` | in a panel's `Items` |
+| a saved setting (`new setting`) | `<name>_opt.go` | a `stdaddons.Toggle`, `Number`, `Pick` or `Text` | in a panel's `Items` |
+| work that takes a while (`new job`) | `<name>_opt.go` | a `stdaddons.Job` | in a panel's `Items` |
+| things to be done in order (`new steps`) | `<name>_map.go` | a function returning a `steps.List` | in a panel's `Items`: `setupSteps()` |
 | a read-only panel | `<name>_widget.go` | a `Widget` | as a panel: `{Widget: x}` |
 | a full-screen view | `<name>_view.go` | a `View` | in a panel's `Items` (the row opens it), or `Map.Views` |
 | a window: panels opened from a row | `<name>_subpage.go` | the `Option` that opens it (no action, no hotkey), and its `Session` and `Badge` | a `Page` with that `Row`, in a panel's `Items`, with its `Panels` |
@@ -28,7 +31,8 @@ quickstart.
 
 Declare each as `var <name> = <literal>` at the top of the file, one addon per
 `var`, with an unexported name (`backupOpt`, `systemWidget`). Before writing
-anything, check `COOKBOOK.md`: most features are a few lines.
+anything, check `COOKBOOK.md`: it begins with a table that says which of these you want, and
+most features are a few lines.
 
 Helpers a file needs (a function, a constant, a type) are package-level too, so
 they share one namespace with every other feature file: name them after the file
@@ -80,7 +84,7 @@ func Map() dashboard.Map {
   of a window), shown as `Label (d)`. `Display` writes the key (`"Ctrl+O"`), `Tone`
   colours it and `Hint` lists it in the footer. A feature never has a hotkey.
 - A **`View`** placed as a row is opened by that row; its `Row` (an `Option` with no
-  action) says how the row reads (`Label`, `Note`, `Badge`).
+  action) says how the row reads (`Label`, `Status`, `Badge`, `Note`).
 - A **`Page`** placed as a row is a **window**, opened from a **subpage**: the row
   opens it full-screen with panels of its own, numbered from 1, and Back returns.
   Its `Row` is the subpage's option, a plain option in `<name>_subpage.go`; its
@@ -113,6 +117,11 @@ var storageOpt = dashboard.Option{
 
 - `Badge` runs on every frame; keep it cheap. Helpers: `c.OnOff(bool)`,
   `c.Badge(text)`, `c.Count(n, "files")`.
+- `Status` says how what the row is about stands: a tone and a few words, read from the
+  state. It is drawn as the badge, and a list of steps goes by it too. See "How a row
+  stands".
+- `Help` says what the row is for, in a sentence or two. A list of steps shows it.
+- `ID` is the name other features use for the row. See "One row names another".
 - Its number and its hotkey are the map's (`dashboard.Hotkey{Key: "s", Item:
   storageOpt}`). A hotkey may not be a navigation key, a digit, or the same as a
   shortcut or another row's hotkey; a clash is a startup error naming both places.
@@ -129,7 +138,84 @@ An option and a shortcut say what happens when they are used by setting
 | `Modal func(*Ctx) Modal` | opening a pop-up |
 | `Run func(*Ctx) tea.Cmd` | when you must return a command |
 
+`Ask` beside a `Run` or `Do` puts a question first. It returns the pop-up to show, or
+`nil` when there is nothing to ask this time:
+
+```go
+var restartOpt = dashboard.Option{
+	Label: "Restart Service",
+	Ask: func(c *dashboard.Ctx) dashboard.Modal {
+		return &modal.Confirm[dashboard.State]{Title: "Restart the service?", Accept: "Restart"}
+	},
+	Run: func(c *dashboard.Ctx) tea.Cmd { return c.RunTask("restart", "Restarting...", c.State().Restart) },
+}
+```
+
+The question is asked however the row is reached: Enter, its number, its hotkey or
+`c.RunRow`. Once it is accepted the row is busy with the task, as if it had not asked.
+
 `Note: "text"` draws fixed muted text where a badge would go.
+
+### How a row stands
+
+```go
+var passwordOpt = dashboard.Option{
+	Label: "Password",
+	Status: func(s dashboard.State) dashygotui.Status {
+		if s.HasPassword {
+			return dashygotui.Status{Tone: dashygotui.ToneGood, Text: "Set"}
+		}
+		return dashygotui.Status{Tone: dashygotui.ToneDanger, Text: "Not set"}
+	},
+	Modal: passwordEditor,
+}
+```
+
+| Tone | Means | Drawn |
+| --- | --- | --- |
+| `ToneGood` | needs nothing more | `[✓ Set]` |
+| `ToneWarn` | done, but something is off | `[! Set, not applied]` |
+| `ToneDanger` | still to be done, or failed | `[✗ Not set]` |
+| `ToneMuted` | deliberately not used, which is fine | `[- Off]` |
+| `ToneDefault`, `ToneInfo` | just a value | `[main]` |
+
+The zero `Status` is "not known yet" and draws nothing. Nor does any other before the first
+poll has succeeded: your function is given `Config.Initial` until then. The marks are the
+theme's, so the text is only words. On a narrow panel a long text is cut short; the mark
+stays.
+
+A row shows one thing after its label: how far its own task is while that is running and
+says so (`[63%]`), else its `Badge`, else its `Status`, else its `Note`. One that is set
+decides, also when it draws nothing.
+
+`c.StatusBadge(st)` draws the same badge for a page, a panel or a widget.
+
+### One row names another
+
+A row's number is the map's, so a text never has one typed in it. Give the row an `ID`
+and name it with `c.RowRef`:
+
+```go
+var restartOpt = dashboard.Option{ID: "restart", Label: "Restart Server", Run: restartRun}
+```
+
+```go
+// in another file:
+c.Flash("Saved. To apply it: " + c.RowRef("restart")) // "Saved. To apply it: [8] Restart Server"
+```
+
+Where the number does not work, the text says how to get there: `[6] Network > [2]
+Address` from a tab, `Setup > [8] Restart Server` from a window. A row that opens a view
+or a window goes by that one's ID. A tab, or a view that no row opens, is named by its title.
+
+`return c.RunRow("restart")` runs the row as if the user had opened it: it asks its own
+question, shows the spinner, and does not run twice. It works from a row, a pop-up, a
+`then` function and a hook. Do not ask before it. With the ID of a tab or a view it goes
+there.
+
+Two rows with one ID, or a row and a view, are a startup error. A name that nothing has
+is not: the text shows the name, `RunRow` says so in the footer, and `dashygotui check`
+reports it (rule A15).
 
 Anything that implements `Addon` (an `Addons()` method returning some) is an
 addon too: the ready-made settings in `stdaddons` are written that way, and a file
@@ -138,9 +224,9 @@ them (see `goto_opt.go` in the showcase).
 
 ## Ready-made settings
 
-`stdaddons.Toggle`, `Number`, `Pick` and `Text` are options that edit one value,
-remembered in the `Store` under their `Key`, with a badge, a pop-up, validation and
-a confirmation; `OnChange` runs after a change is saved:
+`stdaddons.Toggle`, `Number`, `Pick` and `Text` are options that edit one value, with a
+badge, a pop-up, validation and a confirmation. One with a `Key` is remembered in the
+`Store`:
 
 ```go
 var storageLimitSetting = stdaddons.Number[dashboard.State]{
@@ -149,16 +235,84 @@ var storageLimitSetting = stdaddons.Number[dashboard.State]{
 }
 ```
 
-The badge reads the `Store` at most once per refresh tick, so a value changed by
-something other than its row shows by the next tick. Pressing a `Toggle` flips what
-its row shows; a pop-up opens on what is stored.
+One that the application keeps itself has a `Get` and a `Save` instead:
 
-A setting that makes no sense (an empty number range, a `Pick` with no items or
-duplicate labels, a `Key` starting with `dashygotui.`, which the library keeps for its
-own settings, or no `Key` at all) is a startup error naming its place in the map,
-like any other mistake.
+```go
+var portSetting = stdaddons.Number[dashboard.State]{
+	Label: "Port", Min: 1024, Max: 65535,
+	Get:  func(s dashboard.State) int { return s.Port },
+	Save: func(ctx context.Context, s dashboard.State, n int) (string, error) { return s.Server.SetPort(ctx, n) },
+}
+```
+
+A new value goes the same way in all four, wherever it is kept:
+
+1. `Ask`, if there is one, returns a question, or nil for a value that needs none. After
+   a "no" the user is back in the pop-up, with what was typed or chosen.
+2. It is saved, once, in the background (a `Toggle` in the `Store` at once). `Save` gets
+   the state that `Ask` saw. Esc tells it to stop and waits for its end, as in any pop-up;
+   the row of a `Toggle` is busy meanwhile, so a second press does nothing.
+3. An error is shown in the pop-up, beside the value, which can be corrected or tried
+   again. A `Toggle` has no pop-up, so its error is in the footer.
+4. The footer shows the message that `Save` returned, or else a sentence such as "Port set
+   to 8080." Then `OnChange` runs, once, with the new value.
+
+What the row shows:
+
+- **A `Status`**, if there is one, and otherwise the value: the `Label` of a `Pick`'s item,
+  `[not set]` for an empty one. With `Rows` it is the saved value itself, because the
+  choices are known only while the pop-up is open.
+- **After a change, the new value** in the next frame. With a `Get` that is the one that
+  was saved, until a poll that began after the save is in: from then on it is what `Get`
+  says, also where the application has made something else of it. A `Status` is read from
+  the state, so it follows with that poll. So does `c.State()` in `OnChange`: use the value
+  that it is given.
+- **A value changed by something other than the row** shows by the next tick from the
+  `Store`, which is read at most once per tick, and by the next poll from a `Get`.
+- **A `Secret`** never. The badge says `[set]`, the editor starts empty, and where the
+  application names the value in a message or an error, `***` stands there.
+
+Hidden is not encrypted. A `Secret` with a `Key` is written to the settings file as it was
+typed; the file can be read by its owner only (mode 0600), and by whatever backs it up. Give a
+password or a token a `Save` instead, which puts it where it belongs: a hash, the system's
+keyring, the service that it is for.
+
+A `Pick` with an `Own` takes any text for the user's own value. What is typed is checked by
+`Save`, whose error is shown beside it, so one that needs a check has a `Get` and a `Save`, not a
+`Key`.
+
+A setting that makes no sense is a startup error naming its place in the map, like any
+other mistake: neither a `Key` nor a `Save`, a `Key` with a `Get` or a `Save`, one of those
+two without the other (a `Secret` needs no `Get`), a `Default` with a `Get`, an empty
+number range, a `Pick` with no items or with two of the same label or value, a `Key`
+starting with `dashygotui.`, which the library keeps for its own settings.
 
 ## Widgets
+
+A panel of labelled numbers is its `Fields`:
+
+```go
+var machineWidget = dashboard.Widget{
+	Title: "Machine",
+	Fields: func(c *dashboard.Ctx) []panel.Field {
+		s := c.State()
+		return []panel.Field{
+			{Label: "CPU", Meter: &s.CPU},
+			{Label: "Memory", Meter: &s.Mem, Note: "(16 GB)"},
+			{Label: "Disk", Value: "210 GB used", More: []string{"99 GB free"}},
+		}
+	},
+}
+```
+
+The labels share a column and the meters are equally wide. On a narrow panel the note
+goes first, then the last of `More`, then the meters, each whole; only a `Value` that is
+too wide on its own is cut. The panel is as tall as its fields (`MinHeight` sets another
+height), so return the same fields whatever the numbers are: one that comes and goes
+moves the panels below it. `panel.Fields(c.Theme(), size.Cols, ...)` draws the same rows
+in a view, a pop-up or a `Fallback`.
+
+Anything else is a `Render`:
 
 ```go
 var cpuWidget = dashboard.Widget{
@@ -168,7 +322,8 @@ var cpuWidget = dashboard.Widget{
 ```
 
 `Render` returns the **body rows** for the inner size and runs on every frame,
-so read from `c.State()`. The map places it as a panel, `{Widget: cpuWidget}`,
+so read from `c.State()`. With both, `Render` draws below the fields, a graph say, in the
+rows they leave. The map places the widget as a panel, `{Widget: cpuWidget}`,
 among the page's other panels in the order written.
 
 A widget that **samples over time** keeps its history with `dashygotui.Local` (state
@@ -201,12 +356,15 @@ callback**: do not keep it or use it from another goroutine.
 | the data | `c.State()`, `c.Ready()`, `c.Err()` |
 | colours | `c.Theme()` (pass to `panel`, `chart`) |
 | a footer message | `c.Flash`, `c.FlashError`, `c.FlashResult(msg, err)` |
-| a pop-up | `c.OpenModal(m)`, `c.CloseModal()` |
+| a pop-up | `c.OpenModal(m)`, `c.CloseModal()`; over the open one: `c.PushModal(m)`, `c.PopModal()` |
+| a question first | `c.Ask(question, yes)` |
 | the bound keys | `c.Keys()` (match with `key.Matches` in a pop-up or view of your own) |
 | another screen | `c.OpenView(id)`, `c.Back()`, `c.GotoPage(id)` |
-| work that takes time | `c.RunTask(tag, pending, fn)` |
+| another row | `c.RowRef(id)` names it in a text, `c.RunRow(id)` runs it |
+| work that takes time | `c.RunTask(tag, pending, fn)`, and what comes next as a fourth argument |
+| how that work stands, and an end to it | `c.Task(tag)`, `c.StopTask(tag)`; a row that shows and does all of it: a [job](#jobs) |
 | fresh data now | `c.Refresh()` (from outside the UI: `Dashboard.Notify()`) |
-| a terminal program | `c.Exec(cmd, tag)` |
+| a terminal program | `c.Exec(cmd, tag)`, and what comes next as a third argument |
 | saved settings | `c.Store().Get/Set` (namespace with your `Key`) |
 | end the program | `c.Quit(reason, message)` |
 
@@ -223,17 +381,110 @@ return c.RunTask("backup", "Backing up…", func(ctx context.Context) (string, e
 })
 ```
 
-While a task that a row's own `Run` started is running, the row shows a spinner
-and pressing it again only says so, so Enter twice on "Restart" restarts once. The
-same goes for `c.Exec`, and for a task your `Result` hook starts when that one's
-result arrives. A task started from a pop-up or a view does not block the row that
-opened it. Nor does a task block a row whose `Run` also opens a pop-up or moves to
-another page or view, such as one that shows the task's progress: the user can close
-it and open it again from the row. Such a row starts its task again each time, unless
-its `Run` checks first.
+**What comes next** is a function after `fn`. It is called once the task has ended, well
+or badly, with the footer already showing the message or the error, so a failure needs no
+words of its own:
 
-To handle results yourself, declare a `Hook` with a `Result` function and return
-`handled == true` for your task's tag.
+```go
+return c.RunTask("build", "Building...", s.Build, func(c *dashboard.Ctx, res dashygotui.TaskResult) tea.Cmd {
+	if res.Err != nil {
+		return nil
+	}
+	return c.RunTask("deploy", "Deploying...", s.Deploy)
+})
+```
+
+The result goes there and nowhere else. The new state is not in yet, so do not look for
+the change in `c.State()`. The text a task returns is for the footer; what it finds out for
+the next step goes in a variable of the `Run` that starts both.
+
+A task without a next step offers its result to the open pop-ups and then to the `Result`
+function of every `Hook`, before the footer shows it. Return `handled == true` for a tag
+that you take care of. A hook is the way to notice the tasks of another feature.
+
+**A busy row.** While a task that a row's own `Run` started is running, the row shows a
+spinner and pressing it again only says so, so Enter twice on "Restart" restarts once.
+The same goes for `c.Exec`, and for a chain: the row is busy until its last task ends, and
+free again when one fails. A task started from a pop-up or a view does not block the row
+that opened it. Nor does a task block a row whose `Run` also opens a pop-up or moves to
+another page or view, such as one that shows the task's progress: the user can close it
+and open it again from the row. Such a row starts its task again each time, unless its
+`Run` checks `c.Task(tag).Running()` first.
+
+**A command that must come first**, to ask for a password or a login, is an error that
+`fn` returns: a `*dashygotui.RunFirst`. The dashboard gives the command the terminal and
+then runs `fn` again, or the `Then` of the `RunFirst`. When the command fails, the footer
+says `Refused`. This works in a chain and in a pop-up's `Save` too. `fn` runs in the
+background, so it can take its time to find out whether the password is needed.
+
+**What a task writes** to `logs.TaskOutput(ctx)` can be seen while it runs and
+afterwards. That is an `io.Writer`, for a command's output; it keeps the newest 5000 lines
+and drops colours and every other escape sequence. Its `Progress(done, total)` says how
+far the work is, which the task's row shows as `[63%]`. `c.Task(tag)` returns when the task
+began and ended, why it failed, and its `Output`; ask again on every frame.
+
+**Stopping.** `c.StopTask(tag)` cancels the `ctx` of `fn`, as quitting does. The task ends
+when `fn` returns, not before, so pass `ctx` on to everything that waits. Its error is then
+`dashygotui.ErrStopped`, unless it was done all the same. To stop a command together with
+what it has started, see the [cookbook](COOKBOOK.md#stop-a-command-and-what-it-has-started).
+
+**Quitting** while a task runs cancels its `ctx` too. `Run` then waits for the tasks that
+are under way, for a second at most and with the terminal back to normal, so that a command
+gets its signal before the program ends. What needs longer than that is on its own.
+
+### Jobs
+
+Work that takes a while should be seen and can be stopped. `stdaddons.Job` is a row that
+does all of that, so the feature holds only the work:
+
+```go
+var runnerJob = stdaddons.Job[dashboard.State]{
+	Label: "Install the Runner",
+	Help:  "The program that does the builds on this computer.",
+	Status: func(s dashboard.State) dashygotui.Status {
+		if s.Runner == "" {
+			return dashygotui.Status{Tone: dashygotui.ToneDanger, Text: "Missing"}
+		}
+		return dashygotui.Status{Tone: dashygotui.ToneGood, Text: s.Runner}
+	},
+	Changes: func(dashboard.State) []string { return []string{"Installs the package runner (94 MB)."} },
+	Work:    func(ctx context.Context, s dashboard.State) (string, error) { return s.InstallRunner(ctx) },
+}
+```
+
+Only `Label` and `Work` are required. `Work` is the function of a `RunTask`: it writes what
+the user should see to `logs.TaskOutput(ctx)`, and returns when `ctx` is cancelled. A
+message that it returns with an error is not shown.
+
+| The row shows | when |
+| --- | --- |
+| `[63% 0:42]` or `[0:42]` | the work is under way, and until the state has been polled after it |
+| `[! stopping]` | the user has stopped it and it has not returned yet |
+| `[✗ failed]` | it failed, and `Status` does not say that all is well meanwhile |
+| its `Status` | otherwise; without one `[✓ done]` or `[- stopped]`, once it has run |
+
+| Opening the row | when |
+| --- | --- |
+| shows the work in a pop-up: x stops it, r does it again, y copies what it wrote | it is under way, or failed and nobody has seen why |
+| runs `WhenDone`, or says that there is nothing to do | `Status` says `ToneGood` |
+| asks about the `Changes`, gets the `Rights` and starts the work | otherwise |
+
+- **It is done when `Status` says so**, not when `Work` returned. Without a `Status` it is
+  never done, and opening the row does the work each time.
+- **The pop-up can be closed**; the work goes on. When the work fails, the pop-up opens by
+  itself. While the user is in another one it does not: the footer and the row say it.
+- **`Changes`** is asked wherever the job is started from: a hotkey, `c.RunRow` and the r of
+  the pop-up too. It is asked each time, with the state of that moment.
+- **`Rights`** comes before `Work`, once: nil, a `RunFirst` with the command that asks for
+  the password, or another reason why not. When the user refuses, nothing has been changed,
+  so the job has not failed. Nor has one that the user stopped.
+- **Two jobs with one `Label`** need an `ID` each; without it that is a startup error.
+- **To show or stop a job elsewhere**, give it an `ID`. Its task goes by `"job."` and that:
+  `c.Task("job.backup")` and `c.StopTask("job.backup")` for `ID: "backup"`.
+- No `Hook` is offered the result of a job.
+
+For work of a second or two that says nothing, an option with a `RunTask` is enough: its
+row shows a spinner and the footer the result.
 
 ### Updates from outside the UI
 
@@ -411,7 +662,8 @@ when the dashboard quits.
 ## Modals
 
 Ready-made in [`modal`](../modal/): `Edit` (with `Validate`, `Submit` or a
-background `Save`), `Confirm`, `Typed`, `Notice`, `Choice`, `Slider`.
+background `Save`), `Confirm`, `Typed`, `Notice`, `Choice` (with `OnSelect` or a
+background `Save`), `Slider`.
 
 ```go
 c.OpenModal(&modal.Confirm[dashboard.State]{
@@ -420,21 +672,153 @@ c.OpenModal(&modal.Confirm[dashboard.State]{
 })
 ```
 
-`Edit.OnSaved(c, message)` runs, with the pop-up closed, after a background `Save`
-succeeded, and returns the next command: restart a server with the new setting,
-say. `Choice` takes a `Badge` for the top border, an `Intro` for live lines above
-the list, `Rows` (instead of `Items`) to recompute the entries on every frame, and
-`FooterSelect` / `FooterCancel` to reword the footer.
+`OnSaved(c, message)` of an `Edit` or a `Choice` runs, with the pop-up closed, after a
+background `Save` succeeded, and returns the next command: restart a server with the
+new setting, say. `Choice` takes a `Badge` for the top border, an `Intro` for live
+lines above the list, `Rows` (instead of `Items`) to recompute the entries on every
+frame, and `FooterSelect` / `FooterCancel` to reword the footer.
 
-The ready-made pop-ups obey the dashboard's key bindings (`Config.Keys`) and name
-them in their last line: Back cancels, Up, Down, Home and End move, Left and Right
-adjust, Select picks. A few keys never change: Esc closes, Enter accepts, a digit
-jumps in a `Choice`, `y` and `n` answer a `Confirm`, and in a text field a key that
-types or edits does just that, even when it is bound to Back.
+### What every key does
 
-A custom modal implements `Modal[S]` (`HandleKey`, `Render`). Its state lives in
-the modal value, never in a package variable. Return only the box from `Render`;
-the dashboard centres and clips it.
+"Out" closes the pop-up, or goes back to the one it was opened over.
+
+| | Esc | b, q | Enter | Space |
+| --- | --- | --- | --- | --- |
+| `Confirm`, `Slider` | out | out | accepts, closes all | nothing |
+| `Confirm` with `Accept: "Back"` | out | out | out | nothing |
+| `Typed` | out | types | accepts, closes all | types |
+| `Choice` | out | out | accepts, closes all | the same as Enter |
+| `Edit` | out | types | accepts, closes all | types |
+| `Notice` | out | out | out | out |
+| `Notice` with `Keys` or `OnClose` | out, then `OnClose` | the same | nothing | nothing |
+| any of them as a question | back to what it was asked over | the same | closes the question only, then goes on | as above |
+
+- These are the default keys. With `Config.Keys` the keys bound to Back, Select, Up,
+  Down, Left, Right, Home and End do in a pop-up what they do elsewhere, and its last
+  line names them.
+- Some keys never change. Esc leads out of every pop-up, whatever it is bound to.
+  Enter accepts, a digit jumps in a `Choice`, and `y` and `n` answer a `Confirm`. In a
+  text field a key that types or edits does just that, even when it is bound to Back.
+  Select does not accept a `Confirm` or a `Slider`: that takes a deliberate Enter.
+- A pop-up with a `Save` stays open while it saves, and closes all once it has saved.
+- **Esc during a save** tells the save to stop, by its `ctx`, and waits. When it
+  stopped, the text is still there. When it finished after all, that is a save like any
+  other: the pop-up closes and `OnSaved` runs. A second Esc leaves at once; the footer
+  then says how the save ended. When it ended well `OnSaved` runs all the same, as it does
+  when another pop-up has taken the editor's place meanwhile.
+- Enter on an empty `Edit` or a `Typed` with an `OnEmpty` accepts nothing, so it goes
+  back like Esc.
+- **An `Edit` with `Repeat`** asks twice: the first Enter leads to "Type it once more", and
+  Esc there goes back to the first time, with its text. When the two differ both are typed
+  again. Once they were the same, a "no" or a failed save does not ask for it again.
+
+### Pasting
+
+What the user pastes with the terminal's own key goes into the field of an `Edit` or a
+`Typed`, at the cursor, and into the search of a `DirBrowser`. Anywhere else a paste does
+nothing, and nowhere is it taken as keys: it cannot accept, cancel or choose.
+
+- It becomes one line. A line break at its end is dropped, one inside is a space, and
+  characters that nobody can see are left out.
+- When it does not fit the `Limit`, the pop-up says how much of it did. A `Secret` also
+  says when there was something in it that cannot be seen.
+- Ctrl+V in a field reads the clipboard of the computer the program runs on, which over
+  ssh is not the user's. It needs `wl-clipboard`, `xclip` or `xsel` on Linux; the footer
+  says so when there is none.
+- A terminal that does not mark a paste as one ("bracketed paste") sends it as typed keys,
+  and a line break in it is Enter. Nearly all of them do mark it.
+
+### Pop-ups over pop-ups
+
+`c.OpenModal` replaces what is open. `c.PushModal` opens over it: the pop-up beneath
+keeps its text, its highlighted entry and its place, and Esc comes back to it.
+
+- **The steps of a flow** are pushed from the callback for Enter (`OnSelect`, `Submit`,
+  `OnAccept`...). The pop-up has closed by then, but Esc in the next one still comes
+  back to it. Accepting the last step closes them all. Once `OnAccept` has started the
+  work, use `OpenModal`: Esc would come back to the question, and Enter would do it again.
+- After a save it is over: what `OnSaved` opens does not lead back to the editor.
+- `c.PopModal()` goes back one: call it in `OnSaved` or `OnDone` to return to the list
+  the pop-up was opened from. `c.CloseModal()` closes them all.
+- **A task that ends while the user is typing** (a `Hook`, or the function after a
+  `RunTask`) should use `PushModal`, not `OpenModal`, which takes the text away. When
+  the news can wait, do nothing while `c.ModalDepth() > 0`.
+- A result is offered to the pop-up on top, then to those beneath it. An editor whose
+  save ends under another pop-up shows its error or closes; the other one stays. The
+  pop-up that started the task comes first, and gets the result also when it has been
+  closed.
+- **No key answers a pop-up that the user has not seen.** The key that opened it does
+  nothing in it for 0.7 seconds, or while it is held down; any other key pressed in it ends
+  that. One that a task opens at its end takes only Esc when the user was typing, until they
+  have paused for a second. The footer says so when a key is not taken. A test
+  whose clock stands still never meets the first; `d.Advance(time.Second)` is the pause.
+- A row whose `Run` opens or pushes a pop-up is not held by its tasks. A question does
+  not free its row.
+
+### Questions
+
+A question is a pop-up with no callback of its own for Enter: a `Confirm` with no
+`OnAccept`, a `Typed` with no `OnConfirm`. Give it to an `Ask`: of an option or a
+shortcut before its `Run`, of an `Edit` or a `Choice` before its value is saved, of a
+notice's key. Or ask in the middle of something with `c.Ask(question, yes)`.
+
+```go
+&modal.Edit[dashboard.State]{
+	Title: "Listen on",
+	Ask: func(c *dashboard.Ctx, addr string) dashboard.Modal {
+		if strings.HasPrefix(addr, "127.") {
+			return nil // nothing to ask
+		}
+		return &modal.Confirm[dashboard.State]{Title: "Let other machines in?", Accept: "Yes"}
+	},
+	Save: c.State().SetAddress,
+}
+```
+
+"No" comes back to the editor with what was typed. After "yes" the editor saves, and an
+error is shown in it, beside the text.
+
+### Live pop-ups
+
+A `Notice` with a `Content` function shows live state. `Keys` gives it keys of its own,
+`OnClose` runs when the user closes it, and `Tail` keeps it at its last line until the
+user scrolls up.
+
+```go
+&modal.Notice[dashboard.State]{
+	Tail:    true,
+	Content: func(c *dashboard.Ctx, inner int) (string, string, []string) { return "Backup", "", c.State().BackupLog },
+	Keys: func(c *dashboard.Ctx) []dashboard.Shortcut {
+		if !c.State().BackingUp {
+			return nil
+		}
+		return []dashboard.Shortcut{{Key: "x", Label: "Stop", Tone: dashygotui.ToneDanger, Do: func(c *dashboard.Ctx) { c.StopTask("backup") }}}
+	},
+}
+```
+
+- `Keys` is asked on every frame and key press, so a key can come and go. The bottom
+  border names those with a `Label`; on a narrow terminal their words go first.
+- A key leaves the notice open. Its `Ask` and its `Modal` open over the notice; `Opens`
+  closes it, runs `OnClose` and opens the view.
+- Esc, the keys bound to moving and the force-quit keys keep their meaning, so they
+  cannot be among `Keys`. `b`, `q`, Enter and Space can.
+- What the pop-up shows belongs in `State` or `dashygotui.Local`, not in the pop-up, when
+  the user should be able to leave it and find it again.
+
+### A pop-up of your own
+
+It implements `Modal[S]` (`HandleKey`, `Render`). Its state lives in the modal value,
+never in a package variable. Return only the box from `Render`; the dashboard centres
+and clips it.
+
+- Close it with `c.PopModal()` on Esc and with `c.CloseModal()` when the work is done.
+  One that only knows `CloseModal` still works, but closes those beneath it too.
+- As a question it calls `c.Accept()` when the user says yes.
+- `ScrollableModal` (`ScrollMax`) scrolls it with the movement keys, and `ResultModal`
+  (`OnResult`) lets it take the result of its own tasks.
+- `PasteModal` (`HandlePaste`) gives it what the user pastes, as it was copied. With a
+  `textinput` of your own: `m.input, cmd = m.input.Update(tea.PasteMsg{Content: text})`.
 
 ## Keys
 
@@ -454,9 +838,14 @@ right scope for a "stop everything" key:
 ```go
 var stopShortcut = dashygotui.Shortcut[dashboard.State]{
 	Key: "ctrl+q", Label: "Stop", Scope: dashygotui.ScopeEverywhere,
+	Ask: func(*dashboard.Ctx) dashboard.Modal { return &modal.Confirm[dashboard.State]{Title: "Stop?", Accept: "Stop"} },
 	Run: func(c *dashboard.Ctx) tea.Cmd { return c.Quit("stop", "Stopped.") },
 }
 ```
+
+Its `Ask` or `Modal` opens over an open pop-up, which keeps what was typed into it.
+Pressed again while that is up, the key does nothing. A shortcut with only a `Run` or
+`Do` is called every time.
 
 A shortcut's footer hint can be worded and coloured: `Display: "Ctrl+Q"` writes
 the key as people say it, and `Tone` (`ToneDanger`, `ToneWarn`, `ToneInfo`,
@@ -469,7 +858,8 @@ navigation key or a digit. Only an `ScopeEverywhere` shortcut may take over the
 force-quit keys (`ctrl+q`, `ctrl+c`); if you do, keep a way out.
 
 To keep the default quit but intercept it, set `Config.OnForceQuit` (for
-instance to open a "Stop and exit?" confirmation). Rebind the built-in keys with
+instance to open a "Stop and exit?" confirmation, with `c.PushModal`, so that what the user
+is typing stays). Rebind the built-in keys with
 `Config.Keys`; the tab bar, the footer and the ready-made pop-ups then show the
 keys you bound. To flash a footer hint when a key nothing handles is pressed, set
 `Config.OnUnboundKey`. On a view or subpage, `q` backs out like Esc; it only
@@ -609,11 +999,125 @@ Feed them from a history kept with `dashygotui.Local` and filled by the widget's
 `Tick` (see `waves_widget.go` and `network_widget.go` in the demo). `chart.WaveScaler` keeps the scale steady with
 hysteresis; `chart.Resample` maps timestamped samples onto columns.
 
+## Things to be done in order
+
+Setting a machine up is a list: choose this, install that, start it. `steps.List`, in the
+package [`steps`](../steps/), places the rows of such a list in a panel, and a window that
+leads the user through them. It is a function in the map, once, and used for the rows, the
+window and the badge. As a variable in a feature file it would use other features, which only
+the map does (rule A3 says so). `dashygotui new steps setup` writes one:
+
+```go
+// setup_map.go
+func setupPage() dashboard.Page {
+	return dashboard.Page{Title: "Setup", Badge: setupSteps().Badge, Panels: []dashboard.Panel{
+		{Title: "Start Here", Items: []dashboard.Addon{setupOpt}},
+		{Title: "The Steps", Items: []dashboard.Addon{setupSteps()}},
+	}}
+}
+
+func setupSteps() dashboard.Steps { // Steps = steps.List[State]
+	return dashboard.Steps{ID: "setup", Title: "Set Up", Next: setupNext, Items: []dashboard.Addon{
+		passwordSetting, folderPick, toolsJob, serverJob, accessPage(),
+	}}
+}
+```
+
+```go
+// setup_opt.go
+var setupOpt = dashboard.Option{Label: "Lead Me Through It", Opens: "setup"}
+
+func setupNext(s dashboard.State) []string { return []string{"Everything runs. Open:", "", "  " + s.Address} }
+```
+
+**What can be a step.** The window asks each step's `Status` how it stands, and shows its
+`Help`:
+
+| A step is | In the window |
+| --- | --- |
+| a `stdaddons.Job` | the window does its work, in view. Its `Changes` are read before starting |
+| any row with a `Status` that shows something when it is opened: a pop-up, a question (`Ask`), a setting with an editor or a choice, a `DirBrowser`, a view, a page | it asks the user: it is opened when its turn comes |
+| any row with a `Status` that does something at once: a `Toggle`, an option with a `Do` or `Run` and no `Ask` | the user does it: the list stops there, says so, and waits for Enter on it. Once it is done, Enter does nothing |
+
+The label of a step says what to do: "Name the Server". For a setting, return a message from
+`Save` then, such as "The server is called attic." Without one the footer says "Name the Server
+saved."
+
+So the list does nothing on its own but the work of jobs, which the user has read about on
+the first line. To have a step asked about rather than pressed, give the option an `Ask`.
+
+| `Status` says | The step |
+| --- | --- |
+| `ToneGood` | is done |
+| `ToneDanger`, `ToneWarn` | is left to do |
+| `ToneMuted` | is optional: left out unless the user includes it |
+| `ToneInfo`, `ToneDefault`, with a text | is only a value, such as the name of a branch: nothing is left to do |
+| the zero `Status` | is left to do, and shown as "not known yet" |
+
+A job without a `Status` is done when it has run, until the program ends.
+
+**What the user can do.** The first line stands for everything that is left, the others for
+one step each:
+
+| Key | On the first line | On a step |
+| --- | --- | --- |
+| Enter | does everything that is left | does or opens that one |
+| Space | says how to leave a step out | leaves it out, or includes it |
+| x | stops what is under way | the same |
+| o | | shows all that the job wrote, in its pop-up: y copies it there |
+| y | copies what to do next, when all is done | |
+| PgUp, PgDn | scroll the text beside or below the list | the same |
+| Esc, b, q | leave; the work goes on | the same |
+
+What the user has said with Space holds until the step is done. If it is undone later, it
+is a step like the others again, so that a check-up does not miss it.
+
+**How a run goes.**
+
+- Rights are asked for once, at the start, so that the user can walk away. A job whose turn
+  comes when they have run out asks again. If they are refused at the start, nothing begins.
+- A step is done when its `Status` says so, not when its `Work` returned. The status has ten
+  seconds to follow; after that the step has failed, with the words of the status. The list
+  moves on with the refresh, so give a setup an `Interval` of a second or so.
+- A failure ends the run. The window shows the error and the last lines the step wrote.
+  Enter tries again and goes on with the rest. If the user was somewhere else, the job's own
+  row says why as well, before it does the work again.
+- When the user is in another window or pop-up, nothing opens and nothing moves: the footer
+  and `Badge` ("3/7 ready, 1 failed", "3/7 ready, needs you") say it.
+- Once a step that asked the user is done, the run goes on wherever they are by then, as soon
+  as no pop-up is open and they have left the page or view that the step opened.
+- The numbers count what is done and what will be. A step that is left out is in neither, so
+  a list begins at "0/6 ready" and ends at "6/6 ready".
+- Nothing is saved. After a restart each step says how it stands, and what is done is done.
+  So `Work` must be able to run twice: after a failure in the middle it does.
+
+**The first thing a new user sees** is set where the configuration is made, in
+`dashboard.Config`. It is before the first poll, so ask the application itself:
+
+```go
+cfg := dashygotui.Config[State]{...}
+if !srv.IsSetUp() { // the service that State carries
+	cfg.StartView = []string{"setup"}
+}
+return cfg
+```
+
+**Later the same list is a check-up.** Its statuses come from `Poll`, so a server that has
+stopped is a step that is left to do, and Enter mends it. Keep the row that opens the window,
+or give it a hotkey. For checks that are of no use in a setup, write a second list.
+
+**Where the library stops.** It knows order, state, questions, output, stopping and trying
+again. It does not know packages, files, templates, operating systems, undo, variables, other
+machines, two steps at a time, or which step needs which. The test for a wish is: *does the
+library have to know what the step does?* Then it belongs to the application. A step is a Go
+function, a method of `State`, and the library never looks inside. A step that comes too
+early returns an error that says so, and one that must be undone has a row of its own for that.
+
 ## Ready-made addons
 
 [`stdaddons`](../stdaddons/) provides a theme picker, the four spacing sliders, a
 refresh-rate picker, a display-mode picker, the background and transparency
-switches, the log view, and the settings above. Each is placed in the map as a row,
+switches, the log view, the settings above and `Job`. Each is placed in the map as a row,
 directly; a hotkey is the map's, as for any row:
 
 ```go
@@ -636,7 +1140,7 @@ timers, so a test never sleeps.
 
 ```go
 func TestStorage(t *testing.T) {
-	d := dashtest.New(t, dashboard.Config(store.NewMemory()), 140, 40)
+	d := dashtest.New(t, dashboard.Config(store.NewMemory(), addons.Map()), 140, 40)
 	d.Type("10")        // jump to [10]
 	d.Press("enter")    // open it
 	d.Type("75")
@@ -660,6 +1164,25 @@ d.FinishExec(nil)                     // the editor exited cleanly
 d.RequireContains("Notes saved.")
 ```
 
+The command of a `RunFirst` waits in the same way: `d.FinishExec(nil)` lets the task go on,
+and an error refuses it.
+
+A task runs on the test's own goroutine, inside the `Press` that starts it, and is over
+when that returns. To see the dashboard while it runs, let the fake that does the work
+look. It may use the same driver:
+
+```go
+fake.BackUp = func(ctx context.Context) (string, error) {
+	fmt.Fprintln(logs.TaskOutput(ctx), "copying photos")
+	logs.TaskOutput(ctx).Progress(1, 4)
+	d.RequireContains("copying photos", "[25%]")
+	d.Press("x") // the key that stops it
+	return "", ctx.Err()
+}
+d.Press("a")
+d.RequireContains("stopped before it was done")
+```
+
 A test that changes the application's data itself calls `d.Tick()` before it reads the
 screen: a setting's badge and the body of a scrolling view may be kept until then.
 
@@ -675,4 +1198,5 @@ start.
 
 Add one `dashtest.Audit(t, cfg)` test per application: it draws every page and view at
 ten terminal sizes (exact frames, no panic) and in TTY mode (only console-safe
-characters), and with `dashtest.WalkOptions()` opens every option too.
+characters). `new app` writes it. With `dashtest.WalkOptions()` it opens every option
+too, which runs the real actions: use that only where all of them may run in a test.

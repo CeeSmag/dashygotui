@@ -2,27 +2,32 @@ package addons
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"time"
 
-	tea "charm.land/bubbletea/v2"
-
 	"github.com/CeeSmag/dashygotui/examples/showcase/dashboard"
+	"github.com/CeeSmag/dashygotui/logs"
+	"github.com/CeeSmag/dashygotui/stdaddons"
 )
 
-// Run Self-Test, a row of the Diagnostics subpage.
+// Run Self-Test, a row of the Diagnostics subpage: a job. The row shows how far it is;
+// opened again it shows the checks as they pass, and x stops it.
 
-var diagnosticsSelfTestOpt = dashboard.Option{
+var diagnosticsSelfTestOpt = stdaddons.Job[dashboard.State]{
 	Label: "Run Self-Test",
-	Run: func(c *dashboard.Ctx) tea.Cmd {
-		return c.RunTask("selftest", "Testing...", func(ctx context.Context) (string, error) {
+	Work: func(ctx context.Context, _ dashboard.State) (string, error) {
+		out := logs.TaskOutput(ctx)
+		for i := range 12 {
 			select {
-			case <-time.After(600 * time.Millisecond):
+			case <-time.After(50 * time.Millisecond):
 			case <-ctx.Done():
 				return "", ctx.Err()
 			}
-			log.Print("[INFO] self-test passed")
-			return "Self-test passed: 12 of 12 checks.", nil
-		})
+			fmt.Fprintf(out, "check %d passed\n", i+1)
+			out.Progress(int64(i+1), 12)
+		}
+		log.Print("[INFO] self-test passed")
+		return "Self-test passed: 12 of 12 checks.", nil
 	},
 }

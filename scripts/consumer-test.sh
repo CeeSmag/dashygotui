@@ -8,6 +8,10 @@
 #   3. the app must build and `dashygotui check` must pass
 #   4. a deliberately bad feature per rule (A1..A9, A12, A13, A14, G1) must make `check`
 #      fail with exactly that rule
+#   5. a newcomer's whole way in, with the commands the README prints: an empty folder,
+#      `new app`, its checks, then features added and placed in the map, and the checks again
+#   6. the same application gets a service of its own and a setup of two steps, a setting it
+#      keeps itself and a job, with the code the cookbook prints, and the checks again
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -137,5 +141,169 @@ printf 'package dashboard\nimport "github.com/CeeSmag/dashygotui/modal"\ntype Se
 printf 'package addons\nimport "time"\nfunc pause() {\n\ttime.Sleep(1) //dashygotui:allow A4 a pause the demo needs\n}\n' >"$dir/bad_opt.go"
 if "$cli" check . >"$scratch/out" 2>&1 && grep -q "a pause the demo needs" "$scratch/out"; then step "allow comment excuses and is listed"; else bad "allow: $(cat "$scratch/out")"; fi
 reset
+
+# 5. the whole way in. `go run <library>@latest` needs a module proxy that has the library:
+# one in the scratch directory serves this tree, and the modules it needs come from the
+# download cache, or else from the usual proxy.
+python3 - "$root" "$scratch/proxy" <<'PY'
+import os, subprocess, sys, zipfile
+root, proxy = sys.argv[1:]
+module, version = "github.com/CeeSmag/dashygotui", "v0.999.0"
+out = os.path.join(proxy, "github.com/!cee!smag/dashygotui/@v")
+os.makedirs(out)
+ls = ["git", "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"]
+files = sorted(set(subprocess.run(ls, capture_output=True, check=True, text=True).stdout.split("\0")))
+with zipfile.ZipFile(os.path.join(out, version + ".zip"), "w", zipfile.ZIP_DEFLATED) as z:
+    for f in files:
+        if os.path.isfile(os.path.join(root, f)):
+            z.write(os.path.join(root, f), f"{module}@{version}/{f}")
+for name, text in {
+    version + ".mod": open(os.path.join(root, "go.mod")).read(),
+    version + ".info": '{"Version": "%s"}' % version,
+    "list": version + "\n",
+}.items():
+    open(os.path.join(out, name), "w").write(text)
+PY
+GOPROXY="file://$scratch/proxy,file://$(go env GOMODCACHE)/cache/download,$(go env GOPROXY)"
+export GOPROXY GOSUMDB=off GOWORK=off GOMODCACHE="$scratch/modules"
+# writable, so that the trap can delete the modules; trimpath, so that they are compiled once
+export GOFLAGS="${GOFLAGS:-} -modcacherw -trimpath"
+
+mkdir "$scratch/statusboard"
+cd "$scratch/statusboard"
+readme() { # run a command that the README prints
+	if ! grep -qF -- "$1" "$root/README.md"; then
+		bad "the README does not print: $1"
+	elif bash -c "$1" >"$scratch/out" 2>&1; then
+		step "$1"
+	else
+		bad "$1: $(cat "$scratch/out")"
+	fi
+}
+holds() { # the application is whole: it builds, and passes what the README runs before a commit
+	if go build ./... 2>"$scratch/err" && [ -z "$(gofmt -l .)" ]; then step "$1 builds"; else bad "$1: $(gofmt -l .) $(cat "$scratch/err")"; fi
+	readme "go tool dashygotui check && go test ./..."
+}
+readme "go run github.com/CeeSmag/dashygotui/cmd/dashygotui@latest new app"
+holds "the new application"
+git init -q && git add -A && git -c user.name=t -c user.email=t@example.com commit -q -m base
+for feature in "opt restart" "job backup" "setting notify" "widget network" "view history" "subpage tools"; do
+	readme "go tool dashygotui new $feature"
+	# shellcheck disable=SC2086 # the kind and the name
+	python3 "$root/scripts/place-in-map.py" dashboard/addons/addons.go $feature
+done
+gofmt -w dashboard/addons/addons.go
+holds "the application with six more features"
+if go tool dashygotui check -changed -strict >"$scratch/out" 2>&1 && go mod tidy -diff >>"$scratch/out" 2>&1; then
+	step "the features changed nothing but the map, and go.mod is tidy"
+else
+	bad "after the features: $(cat "$scratch/out")"
+fi
+
+# 6. a service and a setup, as the cookbook has them
+sample() { # <first words of a sample in the cookbook> <file to write> <import>...
+	local words="$1" file="$2"
+	shift 2
+	{
+		echo "package $(basename "$(dirname "$file")")"
+		printf 'import %s\n' "$@"
+		awk -v words="$words" '/^```/ { on = 0 } on { print } index($0, words) == 1 { on = 1; found = 1 } END { exit !found }' "$root/docs/COOKBOOK.md"
+	} >"$file" || bad "the cookbook has no sample that begins: $words"
+	gofmt -w "$file" || bad "$file"
+}
+lib="github.com/CeeSmag/dashygotui"
+sed -n '/^\/\/ Short names/,$p' dashboard/dashboard.go >"$scratch/names"
+sample "// dashboard/dashboard.go: the service" dashboard/dashboard.go '"context"' "\"$lib\"" "\"$lib/stdaddons\"" "\"$lib/steps\"" '"statusboard/server"'
+cat "$scratch/names" >>dashboard/dashboard.go
+sample "// dashboard/setup.go: " dashboard/setup.go '"context"' '"os/exec"' "\"$lib\""
+mkdir server
+cat >server/server.go <<'GO'
+// Package server stands for what an application controls.
+package server
+
+import (
+	"context"
+	"sync"
+)
+
+// Info is how the server stands.
+type Info struct{ Name, Tools string }
+
+// Server is a server that is only made up.
+type Server struct {
+	mu  sync.Mutex
+	now Info
+}
+
+func (s *Server) Read(context.Context) (Info, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.now, nil
+}
+
+func (s *Server) change(fn func(*Info)) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	fn(&s.now)
+	return nil
+}
+
+func (s *Server) SetName(_ context.Context, name string) error {
+	return s.change(func(now *Info) { now.Name = name })
+}
+
+func (s *Server) InstallTools(context.Context) error {
+	return s.change(func(now *Info) { now.Tools = "2.4" })
+}
+GO
+sed -i 's#"statusboard/dashboard"#"statusboard/dashboard"\n\t"statusboard/server"#; s#Run(context.Background(), #&\&server.Server{}, #' main.go
+cat >dashboard/dashboard_test.go <<'GO'
+package dashboard_test
+
+import (
+	"testing"
+
+	"github.com/CeeSmag/dashygotui/dashtest"
+	"github.com/CeeSmag/dashygotui/store"
+
+	"statusboard/dashboard"
+	"statusboard/dashboard/addons"
+	"statusboard/server"
+)
+
+func TestAudit(t *testing.T) {
+	dashtest.Audit(t, dashboard.Config(&server.Server{}, store.NewMemory(), addons.Map()))
+}
+
+func TestSetup(t *testing.T) {
+	cfg := dashboard.Config(&server.Server{}, store.NewMemory(), addons.Map())
+	if cfg.Initial.Server == nil {
+		t.Error("the state has no server before the first poll")
+	}
+	cfg.StartView = []string{"setup"}
+	d := dashtest.New(t, cfg, 110, 34)
+	d.RequireContains("0/2 ready", "Name the Server", "Install the Tools")
+	d.Press("down", "enter")
+	d.Type("attic")
+	d.Press("enter")
+	d.RequireContains("The server is called attic.")
+	d.Tick()
+	d.RequireContains("1/2 ready")
+}
+GO
+# the starter's own setting and widget go: the state is another one now
+rm dashboard/addons/name_opt.go dashboard/addons/process_widget.go
+sed -i '/nameSetting,/d; /processWidget/d' dashboard/addons/addons.go
+for feature in "setting name" "job tools" "steps setup" "opt setup"; do
+	# shellcheck disable=SC2086 # the kind and the name
+	go tool dashygotui new $feature >"$scratch/out" 2>&1 || bad "new $feature: $(cat "$scratch/out")"
+done
+sample "// name_opt.go: " dashboard/addons/name_opt.go '"context"' "\"$lib\"" "\"$lib/stdaddons\"" '"statusboard/dashboard"'
+sample "// tools_opt.go: " dashboard/addons/tools_opt.go '"context"' "\"$lib\"" '"statusboard/dashboard"'
+sample "// setup_opt.go: " dashboard/addons/setup_opt.go '"statusboard/dashboard"'
+sample "// setup_map.go: " dashboard/addons/setup_map.go '"statusboard/dashboard"'
+python3 "$root/scripts/place-in-map.py" dashboard/addons/addons.go map setup
+gofmt -w dashboard main.go
+holds "the application with a service and a setup"
 
 exit "$fail"

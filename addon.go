@@ -14,12 +14,25 @@ import (
 type Option[S any] struct {
 	// Label is the row text. Required.
 	Label string
-	// Badge returns the row's current state, already styled, such as "[ON ✓]".
-	// Optional.
+	// ID is the name other features use for the row: in a text with [Context.RowRef],
+	// or to run it with [Context.RunRow]. It is unique among the rows, views and
+	// windows. A row that opens a [View] or [Page] goes by that one's ID and needs
+	// none. Optional.
+	ID string
+	// Badge returns the row's current state, already styled, such as "[ON ✓]". While
+	// a task of the row says how far it is, that is shown instead: "[63%]". Optional.
 	Badge func(*Context[S]) string
+	// Status says how what the row is about stands, read from the state. It is drawn
+	// as the row's badge when Badge is not set, cut short on a narrow panel, and is
+	// what a list of steps (steps.List) goes by. It runs on every frame, and nothing is
+	// drawn until the first poll has succeeded, if there is a [Config.Poll]. Optional.
+	Status func(s S) Status
 	// Note is fixed, muted text shown in place of a badge, drawn "[Note]". It is
-	// ignored when Badge is set. Optional.
+	// ignored when Badge or Status is set. Optional.
 	Note string
+	// Help says in a sentence or two what the row is for. A list of steps shows it.
+	// Optional.
+	Help string
 
 	// What the row does when opened. Set exactly one of Run, Do, Opens and
 	// Modal; anything else is a startup error.
@@ -34,6 +47,10 @@ type Option[S any] struct {
 	Opens string
 	// Modal returns a pop-up to open, such as a [modal.Confirm] or a notice.
 	Modal func(*Context[S]) Modal[S]
+	// Ask returns a question to put before Run or Do: a [modal.Confirm] with no
+	// OnAccept, say, or nil when there is nothing to ask this time. See
+	// [Context.Ask]. Optional.
+	Ask func(*Context[S]) Modal[S]
 
 	// number is the row's number, given by its position in the map, and hot its
 	// hotkey, given by the map with [Hotkey].
@@ -45,7 +62,9 @@ type Option[S any] struct {
 func (o Option[S]) actions() int { return actionCount(o.Run, o.Do, o.Opens, o.Modal) }
 
 // run performs the option's action.
-func (o Option[S]) run(c *Context[S]) tea.Cmd { return runAction(c, o.Run, o.Do, o.Opens, o.Modal) }
+func (o Option[S]) run(c *Context[S]) tea.Cmd {
+	return runAction(c, o.Ask, o.Run, o.Do, o.Opens, o.Modal)
+}
 
 // Widget is a read-only panel: a chart, a gauge, a status readout. The map
 // places it as a panel of a page ([Panel].Widget).
@@ -55,14 +74,22 @@ type Widget[S any] struct {
 	// Subtitle is shown in the panel's bottom border. Optional.
 	Subtitle string
 	// MinHeight is the height in rows, borders included, the widget would like
-	// when panels are stacked. It defaults to 11.
+	// when panels are stacked. It defaults to what Fields need, and with a Render
+	// to 11 or more. It follows the number of fields, not what they say, so give a
+	// field that comes and goes its place all the time.
 	MinHeight int
 	// Badge returns the state shown in the top border, already styled.
 	// Optional.
 	Badge func(*Context[S]) string
+	// Fields are the labelled rows of a status panel: names, values and meters,
+	// lined up and fitted to the panel by [panel.Fields]. It is called once a
+	// frame. A widget needs Fields, Render or both.
+	Fields func(*Context[S]) []panel.Field
 	// Render returns the panel's body rows for the given inner size. Rows wider
 	// than the width are truncated and missing rows are left blank, but
-	// returning exactly the right size is faster and clearer. Required.
+	// returning exactly the right size is faster and clearer. With Fields it draws
+	// below them, a graph say, in the rows they leave, and is not called when they
+	// leave none.
 	Render func(*Context[S], Size) []string
 	// Tick is called on every refresh tick, for a widget that samples data over
 	// time (a graph's history, say): the [Hook] Tick of the widget itself, so the
@@ -102,9 +129,9 @@ type View[S any] struct {
 	// Optional.
 	Tag func(*Context[S]) string
 	// Row is the row that opens the view, when the view is placed as a row of a
-	// panel: its Label (the view's Title by default), Hotkey, HotkeyHint, Badge or
-	// Note. Its action is opening the view, so it sets no Run, Do, Opens or
-	// Modal. Optional.
+	// panel: its Label (the view's Title by default), Status, Badge, Note or Help.
+	// Its action is opening the view, so it sets no Run, Do, Opens or Modal.
+	// Optional.
 	Row Option[S]
 	// Body draws the view. It returns rows for the given body size. Required.
 	Body func(*Context[S], Size) []string
@@ -221,8 +248,8 @@ type Page[S any] struct {
 	Panels []Panel[S]
 	// Row is the row that opens the page when the page is placed as a row of a
 	// panel: a sub-page, a window the row opens. It is an ordinary option, often
-	// declared in a feature file of its own (diag_opt.go), with a Label, Hotkey,
-	// HotkeyHint or Badge; its action is opening the page, so it sets no Run, Do,
+	// declared in a feature file of its own (diag_subpage.go), with a Label, Status,
+	// Badge, Note or Help; its action is opening the page, so it sets no Run, Do,
 	// Opens or Modal. A tab has no row. Optional.
 	Row Option[S]
 }

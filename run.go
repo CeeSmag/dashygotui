@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -14,7 +15,8 @@ import (
 // larger program or driving from tests (see the dashtest package). Most
 // applications call [Dashboard.Run] instead.
 //
-// ctx cancels the dashboard's background work (polls and tasks).
+// ctx cancels the dashboard's background work (polls and tasks). A program that embeds the
+// model decides for itself how long to wait for that when it ends; [Dashboard.Run] waits.
 func (d *Dashboard[S]) Model(ctx context.Context) tea.Model { return newModel(ctx, d) }
 
 // Run shows the dashboard full-screen and blocks until the user quits or ctx is
@@ -23,21 +25,24 @@ func (d *Dashboard[S]) Model(ctx context.Context) tea.Model { return newModel(ct
 // uninstaller once the terminal is back to normal.
 //
 // A quit the user asked for, and a cancelled ctx, are not errors.
-func (d *Dashboard[S]) Run(ctx context.Context) (ExitInfo, error) {
+//
+// Quitting cancels the ctx of every task that is under way. Run then gives them a second to
+// return, with the terminal back to normal already: the program may end right after Run, and
+// a command that a task has started would live on, because nobody had told it to stop. With
+// no task under way Run returns at once.
+func (d *Dashboard[S]) Run(ctx context.Context) (ExitInfo, error) { return d.runWith(ctx) }
+
+// tasksEnd is how long Run waits for the tasks that are under way when the user quits.
+const tasksEnd = time.Second
+
+// runWith is Run with options for Bubble Tea, which a test needs.
+func (d *Dashboard[S]) runWith(ctx context.Context, opts ...tea.ProgramOption) (ExitInfo, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-
-	if d.cfg.AltScroll {
-		restore := enableAltScroll(os.Stdout)
-		defer restore()
-	}
-
 	m := newModel(ctx, d)
-	prog := tea.NewProgram(m, tea.WithContext(ctx))
-	detach := d.Attach(prog)
-	defer detach()
-	final, err := prog.Run()
+	final, err := d.show(m, append(opts, tea.WithContext(ctx)))
 	cancel()
+	m.working.wait(tasksEnd)
 
 	last := m
 	if f, ok := final.(*model[S]); ok && f != nil {
@@ -47,6 +52,17 @@ func (d *Dashboard[S]) Run(ctx context.Context) (ExitInfo, error) {
 		return last.exit, fmt.Errorf("running dashboard: %w", err)
 	}
 	return last.exit, nil
+}
+
+// show runs m in the terminal, which is back to normal when it returns.
+func (d *Dashboard[S]) show(m *model[S], opts []tea.ProgramOption) (tea.Model, error) {
+	if d.cfg.AltScroll {
+		restore := enableAltScroll(os.Stdout)
+		defer restore()
+	}
+	prog := tea.NewProgram(m, opts...)
+	defer d.Attach(prog)()
+	return prog.Run()
 }
 
 // enableAltScroll asks the terminal to translate wheel notches into arrow keys

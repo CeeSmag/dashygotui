@@ -24,6 +24,8 @@ type (
 
 func noop(*ctx) tea.Cmd { return nil }
 
+func noModal(*ctx) dashygotui.Modal[state] { return nil }
+
 // validate builds a dashboard from r on the base pages and returns the error,
 // which reports every mistake in r.
 func validate(r *reg) error {
@@ -104,6 +106,16 @@ func TestNewRejectsMistakesAndNamesThePlace(t *testing.T) {
 			want:     []string{`option "L" needs exactly one of Run, Do, Opens and Modal, has 0`},
 		},
 		{
+			name:     "a question about nothing",
+			register: func(r *reg) { r.Row("actions", option{Label: "L", Opens: "v", Ask: noModal}) },
+			want:     []string{`option "L" has an Ask but no Run or Do to ask about`},
+		},
+		{
+			name:     "a shortcut's question about nothing",
+			register: func(r *reg) { r.Shortcut(dashygotui.Shortcut[state]{Key: "x", Modal: noModal, Ask: noModal}) },
+			want:     []string{`shortcut "x" has an Ask but no Run or Do to ask about`},
+		},
+		{
 			name: "several mistakes are all reported",
 			register: func(r *reg) {
 				r.Row("actions", option{Run: noop})
@@ -139,7 +151,7 @@ func TestNewRejectsMistakesAndNamesThePlace(t *testing.T) {
 				r.View(v)
 				r.View(v)
 			},
-			want: []string{`duplicate view ID "v"`},
+			want: []string{`duplicate view ID "v"`, "give one of them an ID of its own"},
 		},
 		{
 			name:     "reserved shortcut key",

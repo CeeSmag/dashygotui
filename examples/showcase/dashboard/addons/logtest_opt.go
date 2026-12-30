@@ -8,7 +8,8 @@ import (
 
 // Write Log Entries: writes through the standard logger and through slog,
 // at every level, per-subsystem entries in their own categories, plus a long wrapping line and one containing terminal escape
-// sequences, which the log view shows harmlessly. Open Logs (g) to see them.
+// sequences, which the log view shows harmlessly. The message names the row that
+// opens them as it is numbered now (Context.RowRef).
 
 var logtestOption = dashboard.Option{
 	Label: "Write Log Entries",
@@ -32,6 +33,6 @@ var logtestOption = dashboard.Option{
 		s.Logger("disk").Error("write failed", "err", "no space left on device")
 		s.Logger("auth").Info("login", "user", "ada")
 		s.Logger("auth").Warn("failed login", "user", "mallory", "attempts", 3)
-		c.FlashResult("Wrote 16 log entries. Press g to read them, then c to switch tabs.", nil)
+		c.FlashResult("Wrote 16 log entries. Open "+c.RowRef("stdaddons.logs")+" to read them; c switches the tabs there.", nil)
 	},
 }

@@ -1,6 +1,7 @@
 package modal_test
 
 import (
+	"context"
 	"fmt"
 	"reflect"
 	"slices"
@@ -71,6 +72,7 @@ func TestPopupsObeyTheKeyMap(t *testing.T) {
 		{"Back closes", backX, "confirm", "x", "cancel", false},
 		{"Back closes", backX, "slider", "x", "cancel", false},
 		{"Back closes", backX, "notice", "x", "", false},
+		{"a capital closes", dashygotui.KeyMap{Back: bind("G")}, "notice", "g G", "", false},
 		{"Esc still closes", backX, "choice", "esc", "cancel", false},
 		{"Esc still closes", backX, "confirm", "esc", "cancel", false},
 		{"Esc still closes", backX, "slider", "esc", "cancel", false},
@@ -322,5 +324,204 @@ func TestKeyLines(t *testing.T) {
 				d.RequireAbsent(bad)
 			}
 		}
+	})
+}
+
+// What a key does in a pop-up: the table of docs/ADDONS.md.
+const (
+	out     = "out"     // leaves it, for the pop-up it was opened over if there is one
+	accepts = "accepts" // does what it is for, and closes everything; as a question, only itself
+	types   = "types"
+	nothing = "-"
+)
+
+// keyRow is what the keys do in one kind of pop-up.
+type keyRow struct {
+	popup string
+	does  map[string]string // by key
+}
+
+func keyRows(keys, table string) []keyRow {
+	names := strings.Fields(keys)
+	var rows []keyRow
+	for line := range strings.Lines(strings.TrimSpace(table)) {
+		popup, cells, _ := strings.Cut(line, ":")
+		row := keyRow{popup: strings.TrimSpace(popup), does: map[string]string{}}
+		for i, cell := range strings.Fields(cells) {
+			row.does[names[i]] = cell
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+// kinds makes a pop-up of each kind, titled "Popup" and ready for Enter. yes is its
+// callback for being accepted, or nil when it is to be a question.
+func kinds(yes func(*ctx) tea.Cmd) map[string]func() dashygotui.Modal[state] {
+	index := func(c *ctx, _ int) tea.Cmd { return yes(c) }
+	text := func(c *ctx, _ string) tea.Cmd { return yes(c) }
+	if yes == nil {
+		index, text = nil, nil
+	}
+	items := []modal.Item{{Label: "A"}}
+	return map[string]func() dashygotui.Modal[state]{
+		"Confirm": func() dashygotui.Modal[state] {
+			return &modal.Confirm[state]{Title: "Popup", OnAccept: yes}
+		},
+		"Confirm, Back": func() dashygotui.Modal[state] {
+			return &modal.Confirm[state]{Title: "Popup", Accept: "Back"}
+		},
+		"Typed": func() dashygotui.Modal[state] {
+			return &modal.Typed[state]{Title: "Popup", Word: "go", OnConfirm: yes}
+		},
+		"Slider": func() dashygotui.Modal[state] {
+			return &modal.Slider[state]{Title: "Popup", Max: 9, OnDone: index}
+		},
+		"Choice": func() dashygotui.Modal[state] {
+			return &modal.Choice[state]{Title: "Popup", Items: items, OnSelect: index}
+		},
+		"Edit": func() dashygotui.Modal[state] {
+			return &modal.Edit[state]{Title: "Popup", Initial: "go", Submit: text}
+		},
+		"Notice": func() dashygotui.Modal[state] {
+			return &modal.Notice[state]{Title: "Popup", Lines: []string{"text"}}
+		},
+		"Notice, live": func() dashygotui.Modal[state] {
+			return &modal.Notice[state]{Title: "Popup", Lines: []string{"text"}, Keys: func(*ctx) []dashygotui.Shortcut[state] { return nil }}
+		},
+	}
+}
+
+// saving makes the kinds that can save, whose OnSaved is yes.
+func saving(yes func(*ctx) tea.Cmd) map[string]func() dashygotui.Modal[state] {
+	saved := func(c *ctx, _ string) tea.Cmd { return yes(c) }
+	return map[string]func() dashygotui.Modal[state]{
+		"Choice": func() dashygotui.Modal[state] {
+			return &modal.Choice[state]{Title: "Popup", Items: []modal.Item{{Label: "A"}},
+				Save: func(context.Context, int) (string, error) { return "", nil }, OnSaved: saved}
+		},
+		"Edit": func() dashygotui.Modal[state] {
+			return &modal.Edit[state]{Title: "Popup", Initial: "go",
+				Save: func(context.Context, string) (string, error) { return "", nil }, OnSaved: saved}
+		},
+	}
+}
+
+// TestKeyTable presses every key of the table in every kind of pop-up, on its own,
+// pushed over another one, and asked as a question over another one.
+func TestKeyTable(t *testing.T) {
+	maps := []struct {
+		name string
+		keys dashygotui.KeyMap
+		rows []keyRow
+	}{
+		{name: "default", rows: keyRows("esc b q enter space", `
+			Confirm:       out out   out   accepts -
+			Confirm, Back: out out   out   out     -
+			Typed:         out types types accepts types
+			Slider:        out out   out   accepts -
+			Choice:        out out   out   accepts accepts
+			Edit:          out types types accepts types
+			Notice:        out out   out   out     out
+			Notice, live:  out out   out   -       -`)},
+		{name: "rebound", rows: keyRows("esc x f9 b q enter space ctrl+o", `
+			Confirm:       out out   out -     out   accepts -       -
+			Confirm, Back: out out   out -     out   out     -       -
+			Typed:         out types out types types accepts types   -
+			Slider:        out out   out -     out   accepts -       -
+			Choice:        out out   out -     out   accepts accepts accepts
+			Edit:          out types out types types accepts types   -
+			Notice:        out out   out out   out   out     out     out
+			Notice, live:  out out   out -     out   -       -       -`),
+			keys: dashygotui.KeyMap{Back: bind("x", "f9"), Select: bind("ctrl+o"), Up: bind("w"), Down: bind("s"), Home: bind("g"), End: bind("t")}},
+	}
+	for _, m := range maps {
+		for _, row := range m.rows {
+			for name, want := range row.does {
+				t.Run(m.name+"/"+row.popup+"/"+name, func(t *testing.T) {
+					tryKey(t, m.keys, row.popup, name, want)
+				})
+			}
+		}
+	}
+}
+
+func tryKey(t *testing.T, keys dashygotui.KeyMap, popup, name, want string) {
+	t.Helper()
+	const under = "Beneath"
+	var ran int
+	yes := func(*ctx) tea.Cmd { ran++; return nil }
+	place := func(how string, open func(*ctx) tea.Cmd) {
+		t.Helper()
+		ran = 0
+		d := openBy(t, keys, open)
+		if popup == "Typed" {
+			d.Type("go")
+		}
+		before := ""
+		if want == nothing {
+			before = d.Screen()
+		}
+		d.Press(name)
+		after := d.Screen()
+		top, below := strings.Contains(after, "Popup"), strings.Contains(after, under)
+		var ok bool
+		switch want {
+		case out:
+			ok = !top && below == (how != "alone") && ran == 0
+		case accepts:
+			ok = !top && below == (how == "asked") && ran == 1
+		case types:
+			ok = top && ran == 0 && strings.Contains(after, "go"+strings.ReplaceAll(name, "space", " "))
+		case nothing:
+			ok = top && ran == 0 && after == before
+		}
+		if !ok {
+			t.Errorf("%s: %s should be %q; it is open = %v, what is under it = %v, accepted %d times", how, name, want, top, below, ran)
+		}
+	}
+	beneath := func(c *ctx) { c.OpenModal(&modal.Notice[state]{Title: under, Lines: []string{"text"}}) }
+	for _, made := range []map[string]func() dashygotui.Modal[state]{kinds(yes), saving(yes)} {
+		if mod := made[popup]; mod != nil {
+			place("alone", func(c *ctx) tea.Cmd { c.OpenModal(mod()); return nil })
+			place("pushed", func(c *ctx) tea.Cmd { beneath(c); c.PushModal(mod()); return nil })
+		}
+	}
+	place("asked", func(c *ctx) tea.Cmd { beneath(c); return c.Ask(kinds(nil)[popup](), yes) })
+}
+
+// openBy is openWith for a pop-up opened by a function.
+func openBy(t *testing.T, keys dashygotui.KeyMap, open func(*ctx) tea.Cmd) *dashtest.Driver {
+	t.Helper()
+	cfg := harness(nil)
+	cfg.Keys = keys
+	collect.From(cfg).Shortcut(dashygotui.Shortcut[state]{Key: "ctrl+t", Run: open})
+	d := dashtest.New(t, cfg, 60, 16)
+	d.Press("ctrl+t")
+	return d
+}
+
+// Whatever Esc is bound to, it is the way out of every pop-up.
+func TestEscAlwaysLeadsOut(t *testing.T) {
+	fields := reflect.TypeFor[dashygotui.KeyMap]()
+	for i := range fields.NumField() {
+		if fields.Field(i).Name == "Force" { // it quits the dashboard: out as well
+			continue
+		}
+		t.Run(fields.Field(i).Name, func(t *testing.T) {
+			var keys dashygotui.KeyMap
+			reflect.ValueOf(&keys).Elem().Field(i).Set(reflect.ValueOf(bind("esc")))
+			for popup := range kinds(nil) {
+				tryKey(t, keys, popup, "esc", out)
+			}
+		})
+	}
+	t.Run("a notice's own key", func(t *testing.T) {
+		d := open(t, &modal.Notice[state]{Title: "Popup", Keys: func(*ctx) []dashygotui.Shortcut[state] {
+			return []dashygotui.Shortcut[state]{{Key: "esc", Label: "Stay", Do: func(*ctx) { t.Error("Esc ran the key") }}}
+		}})
+		d.RequireAbsent("Stay")
+		d.Press("esc")
+		d.RequireAbsent("Popup")
 	})
 }

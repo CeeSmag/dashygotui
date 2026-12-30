@@ -6,6 +6,31 @@
 // text. Time is fake: the clock only moves when the test says so, and timers
 // (refresh ticks, poll schedules) fire only on [Driver.Tick], so a test never
 // sleeps and never races.
+//
+// # Tasks
+//
+// The function of a Context.RunTask runs on the test's own goroutine, to its end, inside
+// the call that starts it: after d.Press("a") the task that a starts is over and its
+// result is on screen. To see the dashboard while a task runs, give it a function that
+// looks: it may use the Driver as the test does. In an application that function is the
+// fake its State holds in tests.
+//
+//	fake.BackUp = func(ctx context.Context) (string, error) {
+//		fmt.Fprintln(logs.TaskOutput(ctx), "copying photos")
+//		logs.TaskOutput(ctx).Progress(1, 4)
+//		d.RequireContains("copying photos", "[25%]")
+//		d.Press("x") // the key that stops it
+//		return "", ctx.Err()
+//	}
+//	d.Press("a")
+//	d.RequireContains("stopped before it was done")
+//
+// Such a function can press keys too. What the end of the task then opens takes none but Esc
+// until a second has passed, as [Driver.Advance] can make it: the user was at the keys, and
+// has not seen it.
+//
+// A command that a task asks for with a RunFirst waits like any other that gets the
+// terminal: [Driver.FinishExec] with nil lets the task go on, and with an error refuses.
 package dashtest
 
 import (
@@ -82,7 +107,10 @@ func New[S any](tb testing.TB, cfg dashygotui.Config[S], cols, rows int) *Driver
 	return d
 }
 
-// Send delivers msg to the dashboard and executes the commands that come back.
+// Send delivers msg to the dashboard and executes the commands that come back. It is
+// also how a test pastes, as a terminal does it:
+//
+//	d.Send(tea.PasteMsg{Content: "tskey-example\n"})
 func (d *Driver) Send(msg tea.Msg) {
 	d.tb.Helper()
 	switch m := msg.(type) {
@@ -167,8 +195,8 @@ func (d *Driver) Advance(delta time.Duration) {
 	d.Tick()
 }
 
-// Execs returns the commands the dashboard has handed the terminal to with
-// Context.Exec and that have not finished yet, oldest first, each as its
+// Execs returns the commands the dashboard has handed the terminal to, with
+// Context.Exec or for a RunFirst, and that have not finished yet, oldest first, each as its
 // command line (the arguments joined by spaces, such as "vi notes.txt"). Nothing is
 // actually run.
 func (d *Driver) Execs() []string {
@@ -180,13 +208,13 @@ func (d *Driver) Execs() []string {
 }
 
 // FinishExec ends the oldest command in [Driver.Execs] as if it had exited
-// with err (nil for success) and delivers the outcome to the dashboard, as the
-// TaskResult that Context.Exec promises. It fails the test when no command is
-// waiting.
+// with err (nil for success) and delivers the outcome to the dashboard: as the
+// TaskResult that Context.Exec promises, or to the task that asked for it with a
+// RunFirst. It fails the test when no command is waiting.
 func (d *Driver) FinishExec(err error) {
 	d.tb.Helper()
 	if len(d.execs) == 0 {
-		d.tb.Fatalf("dashtest: FinishExec: no command is waiting; the dashboard has not called Context.Exec")
+		d.tb.Fatalf("dashtest: FinishExec: no command is waiting; the dashboard has not called Context.Exec, and no task has asked for a RunFirst")
 		return
 	}
 	e := d.execs[0]

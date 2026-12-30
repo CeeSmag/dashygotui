@@ -15,7 +15,7 @@ import (
 // front of a background task.
 
 var restartOption = dashboard.Option{
-	Label: "Restart Service",
+	ID: "restart", Label: "Restart Service", // other features run it by its ID: retention_opt.go
 	Modal: func(c *dashboard.Ctx) dashboard.Modal {
 		return &modal.Confirm[dashboard.State]{
 			Title:  "Restart the service?",

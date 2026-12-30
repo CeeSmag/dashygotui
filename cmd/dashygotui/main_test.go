@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"go/format"
 	"os"
 	osexec "os/exec"
 	"path/filepath"
@@ -214,19 +215,106 @@ func TestNewWritesEveryKind(t *testing.T) {
 	dir := app(t)
 	t.Chdir(dir)
 	for _, kind := range kinds() { // subpage comes before its elements
-		name := "thing"
-		if strings.HasPrefix(kind, "sub") && kind != "subpage" {
+		name, file := "thing", kind
+		switch {
+		case strings.HasPrefix(kind, "sub") && kind != "subpage":
 			name = "thing_part" // an element of the thing subpage
+		case kind == "setting", kind == "job": // they are rows
+			name, file = "thing_"+kind, "opt"
+		case kind == "steps": // a piece of the map
+			name, file = "thing_steps", "map"
 		}
 		if code, _, errOut := runCLI(t, "new", kind, name); code != exitOK {
 			t.Errorf("%s: code %d, stderr %q", kind, code, errOut)
 		}
-		if _, err := os.Stat(filepath.Join(dir, "internal/ui/addons", name+"_"+kind+".go")); err != nil {
+		if _, err := os.Stat(filepath.Join(dir, "internal/ui/addons", name+"_"+file+".go")); err != nil {
 			t.Errorf("%s: %v", kind, err)
 		}
 	}
 	if b, err := os.ReadFile(filepath.Join(dir, "internal/ui/addons", "thing_part_subopt.go")); err != nil || !strings.Contains(string(b), "var thingPartSubopt =") {
 		t.Errorf("an element of a subpage is named after its kind: %v\n%s", err, b)
+	}
+}
+
+// A new file is ready as it is, in a module of any name: formatted, with nothing left of
+// the template, and it speaks of no other value than the one it declares, which is the one
+// the command says to place.
+func TestNewFilesNeedNoCleaning(t *testing.T) {
+	for _, module := range []string{"statusboard", "example.com/app", "zeta.dev/app"} { // sorts before, in and after the library
+		dir := t.TempDir()
+		t.Chdir(dir)
+		write(t, dir, "go.mod", "module "+module+"\n")
+		write(t, dir, "ui/ui.go", "package screen\n")
+		write(t, dir, "ui/addons/a_test.go", "package addons_test\n")
+		write(t, dir, "ui/addons/addons.go", "package addons\n")
+		runCLI(t, "new", "subpage", "disk")
+		for _, kind := range kinds() {
+			name := "disk_use" + kind // a name of its own: the file of a setting is an option's
+			_, out, errOut := runCLI(t, "new", kind, name)
+			m := regexp.MustCompile(`^wrote (\S+)\nPlace it in \S+, (.*)\n`).FindStringSubmatch(out)
+			if m == nil {
+				t.Fatalf("%s: stdout %q, stderr %q", kind, out, errOut)
+			}
+			src := read(t, m[1])
+			if b, err := format.Source([]byte(src)); err != nil || string(b) != src {
+				t.Errorf("%s in %s is not as gofmt writes it (%v):\n%s", kind, module, err, src)
+			}
+			if left := regexp.MustCompile(`(?i)template|to use it|copy|yourapp|my.?feature`).FindString(src); left != "" {
+				t.Errorf("%s still says %q:\n%s", kind, left, src)
+			}
+			if !strings.HasPrefix(src, "package addons\n") || !strings.Contains(src, `dashboard "`+module+`/ui"`) {
+				t.Errorf("%s is not of the package, or does not import the dashboard, which has another name:\n%s", kind, src)
+			}
+			id := lowerCamel(name)
+			declared := map[string]bool{}
+			for _, d := range regexp.MustCompile(`(?m)^(?:var|type|func) (\w+)`).FindAllStringSubmatch(src, -1) {
+				declared[d[1]] = true
+			}
+			for _, used := range regexp.MustCompile(`\b`+id+`\w*`).FindAllString(src+m[2], -1) {
+				if !declared[used] {
+					t.Errorf("%s names %s and declares only %v:\n%s\n%s", kind, used, declared, src, m[2])
+				}
+			}
+			if !strings.Contains(m[2], id) {
+				t.Errorf("%s: %q does not name what to place", kind, m[2])
+			}
+		}
+	}
+}
+
+// The files call the dashboard package dashboard, which needs saying only when its name
+// or its directory is another one.
+func TestDashboardImport(t *testing.T) {
+	for _, tt := range []struct{ path, pkg, want string }{
+		{"example.com/x/dashboard", "dashboard", `"example.com/x/dashboard"`},
+		{"example.com/x/ui", "ui", `dashboard "example.com/x/ui"`},
+		{"example.com/x/ui", "dashboard", `dashboard "example.com/x/ui"`},
+		{"example.com/x/dashboard", "ui", `dashboard "example.com/x/dashboard"`},
+		{"example.com/x/dashboard", "", `dashboard "example.com/x/dashboard"`}, // not known
+	} {
+		if got := dashboardImport(tt.path, tt.pkg); got != tt.want {
+			t.Errorf("dashboardImport(%q, %q) = %s, want %s", tt.path, tt.pkg, got, tt.want)
+		}
+	}
+}
+
+func TestNewTakesFlagsAfterTheName(t *testing.T) {
+	dir := app(t)
+	t.Chdir(dir)
+	for _, args := range [][]string{
+		{"new", "-dir", "internal/ui/addons", "opt", "one"},
+		{"new", "opt", "-dir", "internal/ui/addons", "two"},
+		{"new", "opt", "three", "-dir", "internal/ui/addons", "-dashboard", "example.com/other/ui"},
+	} {
+		if code, _, errOut := runCLI(t, args...); code != exitOK {
+			t.Errorf("%v: code %d, stderr %q", args, code, errOut)
+		}
+	}
+	if got := read(t, "internal/ui/addons/three_opt.go"); !strings.Contains(got, `"example.com/other/ui"`) {
+		t.Errorf("-dashboard after the name was ignored:\n%s", got)
+	}
+	if code, _, _ := runCLI(t, "new", "opt", "four", "-nope"); code != exitUsage {
+		t.Errorf("an unknown flag after the name: code %d", code)
 	}
 }
 

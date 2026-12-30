@@ -1,11 +1,8 @@
 package addons
 
 import (
-	"fmt"
 	"time"
 
-	"github.com/CeeSmag/dashygotui"
-	"github.com/CeeSmag/dashygotui/chart"
 	"github.com/CeeSmag/dashygotui/examples/demo/dashboard"
 	"github.com/CeeSmag/dashygotui/panel"
 )
@@ -13,7 +10,7 @@ import (
 // System: meters for CPU, memory and disk, read straight from the polled state.
 
 var systemWidget = dashboard.Widget{
-	Title: "System", Subtitle: "synthetic readings", MinHeight: 7,
+	Title: "System", Subtitle: "synthetic readings",
 	Badge: func(c *dashboard.Ctx) string {
 		if !c.Ready() {
 			return c.Badge("starting")
@@ -21,15 +18,13 @@ var systemWidget = dashboard.Widget{
 		th := c.Theme()
 		return th.Green.Render(th.G.Bullet + " LIVE")
 	},
-	Render: func(c *dashboard.Ctx, size dashygotui.Size) []string {
-		th, s := c.Theme(), c.State()
-		w := chart.MeterWidth(size.Cols)
-		meter := func(pct float64) string { return fmt.Sprintf("%s %5.1f%%", chart.Meter(th, pct, w), pct) }
-		return []string{
-			panel.Row(th, "CPU", meter(s.CPU)),
-			panel.Row(th, "Memory", meter(s.Mem)),
-			panel.Row(th, "Disk", meter(s.Disk)),
-			panel.Row(th, "Uptime", s.Uptime.Truncate(time.Second).String()),
+	Fields: func(c *dashboard.Ctx) []panel.Field {
+		s := c.State()
+		return []panel.Field{
+			{Label: "CPU", Meter: &s.CPU},
+			{Label: "Memory", Meter: &s.Mem},
+			{Label: "Disk", Meter: &s.Disk},
+			{Label: "Uptime", Value: s.Uptime.Truncate(time.Second).String()},
 		}
 	},
 }

@@ -138,6 +138,15 @@ func TestTabsAreNotNumbered(t *testing.T) {
 
 // The notice is all there is on a terminal too small for the dashboard, so it
 // must name a key that works.
+// With one page there is no next one, so nothing says how to get there.
+func TestOnePageHasNoNext(t *testing.T) {
+	t.Parallel()
+	one := pageT{Title: "Main", Panels: []panelT{{Title: "Rows", Items: []addonT{option{Label: "One", Run: noop}}}}}
+	two := pageT{Title: "More", Panels: []panelT{{Title: "Rows", Items: []addonT{option{Label: "Two", Run: noop}}}}}
+	dashtest.New(t, cfg{Map: mapT{Pages: []pageT{one}}}, 120, 30).RequireAbsent("[Tab]", "Next Page")
+	dashtest.New(t, cfg{Map: mapT{Pages: []pageT{one, two}}}, 120, 30).RequireContains("[Tab] Next Page")
+}
+
 func TestTooSmallNoticeNamesTheQuitKey(t *testing.T) {
 	off := bind("q")
 	off.SetEnabled(false)

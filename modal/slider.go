@@ -74,17 +74,16 @@ func (s *Slider[S]) HandleKey(ctx *dashygotui.Context[S], msg tea.KeyPressMsg) t
 	case actLast:
 		s.set(ctx, s.Max)
 	case actAccept:
-		v, done := s.Value, s.OnDone
-		ctx.CloseModal()
-		if done != nil {
-			return done(ctx, v)
+		if s.OnDone == nil {
+			return accept(ctx)
 		}
+		ctx.CloseModal()
+		return s.OnDone(ctx, s.Value)
 	case actCancel:
 		s.set(ctx, s.original)
-		cancel := s.OnCancel
-		ctx.CloseModal()
-		if cancel != nil {
-			return cancel(ctx)
+		ctx.PopModal()
+		if s.OnCancel != nil {
+			return s.OnCancel(ctx)
 		}
 	}
 	return nil

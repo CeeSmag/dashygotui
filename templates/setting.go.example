@@ -1,0 +1,19 @@
+package addons
+
+import (
+	"github.com/CeeSmag/dashygotui/stdaddons"
+
+	"example.com/yourapp/dashboard"
+)
+
+// A setting: this one is on or off. Where another type fits better, write that instead:
+//
+//	Toggle   on or off
+//	Number   a whole number, from Min to Max
+//	Pick     one of a few, its Items, or with an Own a value of the user's
+//	Text     something typed; a password has Secret and Repeat too
+//
+// With a Key it is saved between runs in the settings file, and any feature reads it with
+// c.Store().Get("my_feature", &on). One that the application keeps itself, such as a
+// password, has a Get and a Save instead of the Key.
+var myFeatureSetting = stdaddons.Toggle[dashboard.State]{Key: "my_feature", Label: "My Feature"}

@@ -47,7 +47,8 @@ type Hook[S any] struct {
 	// addon can handle the messages of its own commands. Every hook sees every
 	// such message; return nil to ignore one.
 	Msg func(*Context[S], tea.Msg) tea.Cmd
-	// Result sees the result of every background task. Return handled == true
+	// Result sees the result of every background task that was started without a
+	// then of its own (see [Context.RunTask]). Return handled == true
 	// to stop the other result hooks and the default footer message.
 	Result func(*Context[S], TaskResult) (handled bool, cmd tea.Cmd)
 }
@@ -70,24 +71,27 @@ const maxAddonDepth = 8
 // actionCount counts how many of the four ways of acting are set.
 func actionCount[S any](run func(*Context[S]) tea.Cmd, do func(*Context[S]), opens string, modal func(*Context[S]) Modal[S]) int {
 	n := 0
-	if run != nil {
-		n++
-	}
-	if do != nil {
-		n++
-	}
-	if opens != "" {
-		n++
-	}
-	if modal != nil {
-		n++
+	for _, set := range []bool{run != nil, do != nil, opens != "", modal != nil} {
+		if set {
+			n++
+		}
 	}
 	return n
 }
 
-// runAction performs whichever way of acting is set.
-func runAction[S any](c *Context[S], run func(*Context[S]) tea.Cmd, do func(*Context[S]), opens string, modal func(*Context[S]) Modal[S]) tea.Cmd {
+// askProblem says what is wrong with an Ask that has nothing to ask about, or "".
+func askProblem[S any](ask func(*Context[S]) Modal[S], run func(*Context[S]) tea.Cmd, do func(*Context[S])) string {
+	if ask != nil && run == nil && do == nil {
+		return "has an Ask but no Run or Do to ask about"
+	}
+	return ""
+}
+
+// runAction performs whichever way of acting is set, after its question if it has one.
+func runAction[S any](c *Context[S], ask func(*Context[S]) Modal[S], run func(*Context[S]) tea.Cmd, do func(*Context[S]), opens string, modal func(*Context[S]) Modal[S]) tea.Cmd {
 	switch {
+	case ask != nil:
+		return c.Ask(ask(c), func(c *Context[S]) tea.Cmd { return runAction(c, nil, run, do, "", nil) })
 	case run != nil:
 		return run(c)
 	case do != nil:
@@ -97,7 +101,7 @@ func runAction[S any](c *Context[S], run func(*Context[S]) tea.Cmd, do func(*Con
 			c.FlashError(err.Error())
 		}
 	case modal != nil:
-		c.OpenModal(modal(c))
+		c.PushModal(modal(c)) // a key that works everywhere may be pressed over what the user is typing
 	}
 	return nil
 }

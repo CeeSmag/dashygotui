@@ -1,0 +1,12 @@
+// Package views tells the library's own addons where the user is, which a Context does not.
+package views
+
+// Where is kept by each dashboard, as its [dashygotui.Local] of this type with an empty key.
+type Where struct {
+	// In reports whether the view or window with that ID is open: on screen, or beneath one
+	// that was opened from it.
+	In func(id string) bool
+	// Way is Context.RowRef for a text that stays while the user moves on: the whole way to
+	// the row, from the tab.
+	Way func(id string) string
+}

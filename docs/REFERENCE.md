@@ -27,13 +27,13 @@ Config describes a dashboard. Map is required; the rest have sensible defaults.
 | `Background` | `BackgroundMode` | Background says how a palette's background colour reaches the terminal. The default sets the terminal's own colours. It is the mode the dashboard starts in; the user's saved choice (see stdaddons.Background) wins over it. Use [BackgroundOff] to never touch the terminal's colours. |
 | `DetectTTY` | `func() bool` | DetectTTY decides what [GlyphsAuto] means, replacing the built-in check of the environment. Use it for a test the library cannot make for you, such as asking the operating system whether the terminal is a Linux virtual console. Optional. |
 | `Getenv` | `func(string) string` | Getenv reads environment variables for glyph auto-detection. Default [os.Getenv]; tests inject their own. |
-| `OnForceQuit` | `func(*Context[S]) tea.Cmd` | OnForceQuit is called instead of quitting when a force-quit key is pressed (ctrl+q and ctrl+c by default), for example to open a "Stop and exit?" confirmation. Return the command to run. It is not called while the terminal is too small to draw the dashboard: the key then quits. Optional. |
+| `OnForceQuit` | `func(*Context[S]) tea.Cmd` | OnForceQuit is called instead of quitting when a force-quit key is pressed (ctrl+q and ctrl+c by default), for example to open a "Stop and exit?" confirmation. Open that with [Context.PushModal]: the user may be typing something, which [Context.OpenModal] would throw away. Pressed again, the key opens it afresh, not twice. Return the command to run. It is not called while the terminal is too small to draw the dashboard: the key then quits. Optional. |
 | `OnUnboundKey` | `func(*Context[S], string) string` | OnUnboundKey is called when a key on a page or in a view is not bound to anything (not a shortcut, hotkey, navigation key, digit jump, quit, or rate change). Return a non-empty string to show it as a footer hint, or "" to stay silent. Digits that match no option still show the built-in "No option" flash and do not call this. Optional. |
 | `Keys` | `KeyMap` | Keys overrides the default key bindings. Unset bindings keep their defaults. |
 | `Spacing` | `*Spacing` | Spacing overrides the default spacing; the user's saved choice in Store wins over both. |
 | `AltScroll` | `bool` | AltScroll asks the terminal to turn the mouse wheel into arrow keys while the dashboard is up, which keeps text selection with the terminal. It is off by default. |
 | `Clock` | `func() time.Time` | Clock supplies the current time. Default [time.Now]; tests inject their own. |
-| `Timer` | `func(d time.Duration, fn func(time.Time) tea.Msg) tea.Cmd` | Timer creates the command that delivers a message after d. Default [tea.Tick]. It is a test seam: the dashtest package substitutes timers it can fire on demand, so tests never sleep. |
+| `Timer` | `func(d time.Duration, fn func(time.Time) tea.Msg) tea.Cmd` | Timer creates the command that delivers a message after d. Default [tea.Tick]. It is a test seam: the dashtest package substitutes timers it can fire on demand, so tests never sleep. While a task runs it is also called off the update loop. |
 | `Exec` | `func(cmd tea.ExecCommand, done tea.ExecCallback) tea.Cmd` | Exec creates the command that hands the terminal to cmd and, when it ends, delivers done's message: what [Context.Exec] runs. Default [tea.Exec]. It is a test seam: the dashtest package records the command instead, and the test decides how it ends. |
 
 ### `Map`
@@ -64,7 +64,7 @@ Page is a tab of the dashboard, in [Map.Pages], or a sub-page: a page placed as 
 | `FallbackWhen` | `func(Size) bool` | FallbackWhen decides for any rule FallbackBelow cannot say, such as "narrow and short, or very short". It receives the size of the page body. Fallback needs FallbackBelow or FallbackWhen, not both. |
 | `Session` | `func(*Context[S]) (end func())` | Session is called when the page becomes the one on screen and returns the function to call when it stops being: when the user moves to another page or opens a view over it. Coming back starts a new session. Use it for work that only matters while the page is visible, such as asking a backend for more detail. Like [View.Session], it is not called when the dashboard quits, and a pop-up over the page does not end it. Optional. |
 | `Panels` | `[]Panel[S]` | Panels are what the page shows, in order: each a widget or a list of rows, arranged by Layout. |
-| `Row` | `Option[S]` | Row is the row that opens the page when the page is placed as a row of a panel: a sub-page, a window the row opens. It is an ordinary option, often declared in a feature file of its own (diag_opt.go), with a Label, Hotkey, HotkeyHint or Badge; its action is opening the page, so it sets no Run, Do, Opens or Modal. A tab has no row. Optional. |
+| `Row` | `Option[S]` | Row is the row that opens the page when the page is placed as a row of a panel: a sub-page, a window the row opens. It is an ordinary option, often declared in a feature file of its own (diag_subpage.go), with a Label, Status, Badge, Note or Help; its action is opening the page, so it sets no Run, Do, Opens or Modal. A tab has no row. Optional. |
 
 ### `Panel`
 
@@ -87,12 +87,16 @@ Option is one numbered row of a panel: what happens when it is opened, and how i
 | Field | Type | What it does |
 | --- | --- | --- |
 | `Label` | `string` | Label is the row text. Required. |
-| `Badge` | `func(*Context[S]) string` | Badge returns the row's current state, already styled, such as "[ON ✓]". Optional. |
-| `Note` | `string` | Note is fixed, muted text shown in place of a badge, drawn "[Note]". It is ignored when Badge is set. Optional. |
+| `ID` | `string` | ID is the name other features use for the row: in a text with [Context.RowRef], or to run it with [Context.RunRow]. It is unique among the rows, views and windows. A row that opens a [View] or [Page] goes by that one's ID and needs none. Optional. |
+| `Badge` | `func(*Context[S]) string` | Badge returns the row's current state, already styled, such as "[ON ✓]". While a task of the row says how far it is, that is shown instead: "[63%]". Optional. |
+| `Status` | `func(s S) Status` | Status says how what the row is about stands, read from the state. It is drawn as the row's badge when Badge is not set, cut short on a narrow panel, and is what a list of steps (steps.List) goes by. It runs on every frame, and nothing is drawn until the first poll has succeeded, if there is a [Config.Poll]. Optional. |
+| `Note` | `string` | Note is fixed, muted text shown in place of a badge, drawn "[Note]". It is ignored when Badge or Status is set. Optional. |
+| `Help` | `string` | Help says in a sentence or two what the row is for. A list of steps shows it. Optional. |
 | `Run` | `func(*Context[S]) tea.Cmd` | Run is called when the user opens the row. Return the command to run, or nil. |
 | `Do` | `func(*Context[S])` | Do is Run for an action with no command to return. |
 | `Opens` | `string` | Opens is the ID of a registered [View] to open. It is checked at startup, so a mistyped ID is an error rather than a message at run time. |
 | `Modal` | `func(*Context[S]) Modal[S]` | Modal returns a pop-up to open, such as a [modal.Confirm] or a notice. |
+| `Ask` | `func(*Context[S]) Modal[S]` | Ask returns a question to put before Run or Do: a [modal.Confirm] with no OnAccept, say, or nil when there is nothing to ask this time. See [Context.Ask]. Optional. |
 
 ### `Widget`
 
@@ -102,9 +106,10 @@ Widget is a read-only panel: a chart, a gauge, a status readout. The map places 
 | --- | --- | --- |
 | `Title` | `string` | Title is shown in the panel's top border. Required. |
 | `Subtitle` | `string` | Subtitle is shown in the panel's bottom border. Optional. |
-| `MinHeight` | `int` | MinHeight is the height in rows, borders included, the widget would like when panels are stacked. It defaults to 11. |
+| `MinHeight` | `int` | MinHeight is the height in rows, borders included, the widget would like when panels are stacked. It defaults to what Fields need, and with a Render to 11 or more. It follows the number of fields, not what they say, so give a field that comes and goes its place all the time. |
 | `Badge` | `func(*Context[S]) string` | Badge returns the state shown in the top border, already styled. Optional. |
-| `Render` | `func(*Context[S], Size) []string` | Render returns the panel's body rows for the given inner size. Rows wider than the width are truncated and missing rows are left blank, but returning exactly the right size is faster and clearer. Required. |
+| `Fields` | `func(*Context[S]) []panel.Field` | Fields are the labelled rows of a status panel: names, values and meters, lined up and fitted to the panel by [panel.Fields]. It is called once a frame. A widget needs Fields, Render or both. |
+| `Render` | `func(*Context[S], Size) []string` | Render returns the panel's body rows for the given inner size. Rows wider than the width are truncated and missing rows are left blank, but returning exactly the right size is faster and clearer. With Fields it draws below them, a graph say, in the rows they leave, and is not called when they leave none. |
 | `Tick` | `func(*Context[S], time.Time) tea.Cmd` | Tick is called on every refresh tick, for a widget that samples data over time (a graph's history, say): the [Hook] Tick of the widget itself, so the widget is one value. It runs on the update loop and must not block. Optional. |
 
 ### `View`
@@ -120,7 +125,7 @@ View is a full-screen body opened from a row, a shortcut or [Context.OpenView], 
 | `Hints` | `func(*Context[S]) []Hint` | Hints returns extra footer hints, shown with the view's own. Optional. |
 | `Mode` | `string` | Mode is the footer's left-hand label, such as "LIVE". It defaults to the Title in capitals. |
 | `Tag` | `func(*Context[S]) string` | Tag returns a short muted note for the header, such as "Mode: ON". Empty shows nothing. Header is the way to add several or styled segments. Optional. |
-| `Row` | `Option[S]` | Row is the row that opens the view, when the view is placed as a row of a panel: its Label (the view's Title by default), Hotkey, HotkeyHint, Badge or Note. Its action is opening the view, so it sets no Run, Do, Opens or Modal. Optional. |
+| `Row` | `Option[S]` | Row is the row that opens the view, when the view is placed as a row of a panel: its Label (the view's Title by default), Status, Badge, Note or Help. Its action is opening the view, so it sets no Run, Do, Opens or Modal. Optional. |
 | `Body` | `func(*Context[S], Size) []string` | Body draws the view. It returns rows for the given body size. Required. |
 | `Follow` | `bool` | Follow makes the view a log: Scroll and Tail, drawn in a panel. It needs Body. |
 | `Framed` | `bool` | Framed draws the body in a bordered panel with the view's Title, as Panel does with no settings. It needs Body. |
@@ -159,6 +164,7 @@ Shortcut is a global key binding on the dashboard pages.
 | `Do` | `func(*Context[S])` | Do is Run for an action with no command to return. |
 | `Opens` | `string` | Opens is the ID of a registered [View] to open. |
 | `Modal` | `func(*Context[S]) Modal[S]` | Modal returns a pop-up to open. |
+| `Ask` | `func(*Context[S]) Modal[S]` | Ask returns a question to put before Run or Do: a [modal.Confirm] with no OnAccept, say, or nil when there is nothing to ask this time. See [Context.Ask]. Optional. |
 
 ### `Hook`
 
@@ -168,13 +174,44 @@ Hook is an addon that reacts to the dashboard's events rather than drawing anyth
 | --- | --- | --- |
 | `Tick` | `func(*Context[S], time.Time) tea.Cmd` | Tick is called on every refresh tick, for addons that sample data over time. It runs on the update loop and must not block. |
 | `Msg` | `func(*Context[S], tea.Msg) tea.Cmd` | Msg is called with every message the dashboard does not recognise, so an addon can handle the messages of its own commands. Every hook sees every such message; return nil to ignore one. |
-| `Result` | `func(*Context[S], TaskResult) (handled bool, cmd tea.Cmd)` | Result sees the result of every background task. Return handled == true to stop the other result hooks and the default footer message. |
+| `Result` | `func(*Context[S], TaskResult) (handled bool, cmd tea.Cmd)` | Result sees the result of every background task that was started without a then of its own (see [Context.RunTask]). Return handled == true to stop the other result hooks and the default footer message. |
+
+### `Status`
+
+Status is how what a row is about stands: a tone, and a few words such as "Running" or "Not set". ToneGood needs nothing more, ToneDanger is still to be done or has failed, ToneWarn is done but something is off, and ToneMuted is deliberately not used, which is fine. ToneDefault and ToneInfo with a text are just a value, such as the name of a branch. The zero value is not known yet, and draws nothing. Unlike a badge it can be read as well as drawn: a list of steps goes by it.
+
+| Field | Type | What it does |
+| --- | --- | --- |
+| `Tone` | `Tone` |  |
+| `Text` | `string` |  |
+
+### `RunFirst`
+
+RunFirst is the error a task returns, before it has changed anything, when a command must run in the terminal first: one that asks for a password, a login or a licence to be accepted. The dashboard gives Cmd the terminal, as [Context.Exec] does, and then goes on with Then. func (s State) Publish(ctx context.Context) (string, error) { if !loggedIn(ctx) { return "", &dashygotui.RunFirst{Cmd: login(), Refused: "not logged in; nothing was published"} } return upload(ctx) } It works wherever the library runs a function in the background: in [Context.RunTask], a pop-up's Save, a setting's Save. To its row, its pop-up and its then it is one task: they see only how it ends. Whether the command is needed is found out in the background too, so it may take its time. A task may ask once. When it asks again, that is its error: a computer that forgets the password at once would ask for ever.
+
+| Field | Type | What it does |
+| --- | --- | --- |
+| `Cmd` | `*exec.Cmd` | Cmd is the command to run first. Required. |
+| `Then` | `func(context.Context) (string, error)` | Then is the work to do once Cmd has succeeded. It defaults to the task itself, from its start. |
+| `Refused` | `string` | Refused is what to say when Cmd fails, such as "not logged in; nothing was changed". It defaults to the command's own error. |
+
+### `Task`
+
+Task is a run of [Context.RunTask] or [Context.Exec] as it stands. Get it with [Context.Task].
+
+| Field | Type | What it does |
+| --- | --- | --- |
+| `Began` | `time.Time` | Began and Ended are when it did. Ended is zero while the task runs, and both are when there has been none. A task that asked for a [RunFirst] began when that command was done. |
+| `Ended` | `time.Time` | Began and Ended are when it did. Ended is zero while the task runs, and both are when there has been none. A task that asked for a [RunFirst] began when that command was done. |
+| `Stopping` | `bool` | Stopping is set from the moment the task was told to stop until it ends. |
+| `Err` | `error` | Err is why it failed, [ErrStopped] when it was stopped, and nil while it runs. |
+| `Output` | `*logs.Output` | Output is what it has written to [logs.TaskOutput], and how far it says it is. It is never nil. |
 
 ## Package modal
 
 ### `Edit`
 
-Edit is a one-line text editor, optionally masked for passwords. On Enter the trimmed text is checked with Validate, then handed to Submit (which runs on the update loop and closes the modal first) or to Save (which runs in the background while the modal stays open, showing any error inline and closing on success). Set at most one of Submit and Save; with neither, Enter just closes the modal. Esc, Ctrl+B and the dashboard's Back key cancel, except a Back key that types or edits, such as the default b: the field gets it.
+Edit is a one-line text editor, optionally masked for passwords. On Enter the trimmed text is checked with Validate, then handed to Submit (which runs on the update loop and closes the modal first) or to Save (which runs in the background while the modal stays open, showing any error inline and closing on success). Set at most one of Submit and Save; with neither, Enter just closes the modal. Esc, Ctrl+B and the dashboard's Back key cancel, except a Back key that types or edits, such as the default b: the field gets it. Text that is pasted goes into the field at the cursor and is never taken as keys: a line break at its end is dropped, one inside is a space. When it is too long, or a Secret had characters in it that nobody can see, the modal says so. Cancelling while Save runs tells it to stop, by its ctx, and waits for its end. A Save that stopped leaves the editor open, with the text; one that finished after all has saved, so the modal closes and OnSaved runs. Cancelling once more leaves at once, and the footer then says how Save ended. OnSaved runs whenever Save has succeeded, also when the modal was left or replaced before that.
 
 | Field | Type | What it does |
 | --- | --- | --- |
@@ -182,14 +219,16 @@ Edit is a one-line text editor, optionally masked for passwords. On Enter the tr
 | `Help` | `string` | Help is explanatory text shown above the input. |
 | `Current` | `string` | Current is the present value, shown for reference unless Secret. |
 | `Initial` | `string` | Initial prefills the input. |
-| `Secret` | `bool` | Secret masks the input and hides Current. |
+| `Secret` | `bool` | Secret masks the input and hides Current. The value is not shown anywhere: where Validate or Save names it in a message or an error, that reads "***" instead. Only a value of less than four characters is left there, because it is a part of other words. |
+| `Repeat` | `bool` | Repeat asks for the value a second time and accepts it only when both are the same: for a new password, which nobody can see while typing it. Cancelling the second time goes back to the first, with its text. A value that was typed twice is not asked for again after a "no" to Ask or an error from Save, until it is changed. |
 | `Limit` | `int` | Limit caps the input length. Default 200. |
 | `AllowEmpty` | `bool` | AllowEmpty lets an empty value through to Submit or Save. By default an empty value closes the modal with "Nothing was changed." |
 | `Pending` | `string` | Pending is the footer message while Save runs. |
 | `Validate` | `func(value string) error` | Validate rejects a value with an error shown inline. Optional. |
+| `Ask` | `func(ctx *dashygotui.Context[S], value string) dashygotui.Modal[S]` | Ask returns a question to put before a value that passed Validate is saved or submitted: a [Confirm] with no OnAccept or a [Typed] with no OnConfirm, or nil to go straight on. Cancelling it comes back to the editor, with what was typed, and so does an error from Save. Optional. |
 | `Submit` | `func(ctx *dashygotui.Context[S], value string) tea.Cmd` | Submit receives the accepted value. The modal is already closed. |
-| `Save` | `func(ctx context.Context, value string) (message string, err error)` | Save stores the accepted value in the background and returns a message for the footer, or an error to show in the editor. |
-| `OnSaved` | `func(ctx *dashygotui.Context[S], message string) tea.Cmd` | OnSaved is called, with the modal already closed, after Save succeeded, with the message Save returned. Return the command to run next, for example one that restarts a server with the new setting; the dashboard refreshes and shows the message as well. Optional. |
+| `Save` | `func(ctx context.Context, value string) (message string, err error)` | Save stores the accepted value in the background and returns a message for the footer, or an error to show in the editor. It must return when ctx is cancelled. |
+| `OnSaved` | `func(ctx *dashygotui.Context[S], message string) tea.Cmd` | OnSaved is called, with the modal already closed, once Save has succeeded, with the message Save returned. Return the command to run next, for example one that restarts a server with the new setting; the dashboard refreshes and shows the message as well. Optional. |
 
 ### `Confirm`
 
@@ -199,8 +238,8 @@ Confirm is a yes/no confirmation. Enter or y accepts; Esc, n, q or the dashboard
 | --- | --- | --- |
 | `Title` | `string` | Title is shown in the pop-up's top border. |
 | `Lines` | `[]string` | Lines describe what will happen; they are wrapped to fit. |
-| `Accept` | `string` | Accept labels the accepting key, e.g. "Delete". Default "Confirm". The special label "Back" makes the modal an acknowledgement: Enter and Esc both just close it. |
-| `OnAccept` | `func(ctx *dashygotui.Context[S]) tea.Cmd` | OnAccept runs, with the modal already closed, when the user accepts. |
+| `Accept` | `string` | Accept labels the accepting key, e.g. "Delete". Default "Confirm". The special label "Back" makes the modal an acknowledgement: Enter and Esc both just leave it. |
+| `OnAccept` | `func(ctx *dashygotui.Context[S]) tea.Cmd` | OnAccept runs, with the modal already closed, when the user accepts. A question needs none: accepting it carries on with whatever asked it, such as the Run of the option whose Ask this is (see [dashygotui.Context.Ask]). To show how the work goes, use OpenModal: Esc in a pop-up opened with PushModal comes back to this question, where Enter would do it all again. |
 | `OnCancel` | `func(ctx *dashygotui.Context[S]) tea.Cmd` | OnCancel runs, with the modal already closed, when the user cancels. Optional. |
 
 ### `Typed`
@@ -213,12 +252,12 @@ Typed asks the user to type a word out before an irreversible action, so it cann
 | `Lines` | `[]string` | Lines describe what is about to happen. |
 | `Word` | `string` | Word is what must be typed, exactly. |
 | `Prompt` | `string` | Prompt asks for it, e.g. "Type RESET to continue". |
-| `OnConfirm` | `func(ctx *dashygotui.Context[S]) tea.Cmd` | OnConfirm runs, with the modal already closed, when Word was typed. |
-| `OnEmpty` | `func(ctx *dashygotui.Context[S]) tea.Cmd` | OnEmpty runs, with the modal already closed, when Enter is pressed on an empty input. Optional; by default an empty input is an error like any other wrong word. |
+| `OnConfirm` | `func(ctx *dashygotui.Context[S]) tea.Cmd` | OnConfirm runs, with the modal already closed, when Word was typed. A question needs none: the right word carries on with whatever asked it (see [dashygotui.Context.Ask]). What it opens once the work has begun, it opens as [Confirm.OnAccept] says. |
+| `OnEmpty` | `func(ctx *dashygotui.Context[S]) tea.Cmd` | OnEmpty runs, with the modal already closed, when Enter is pressed on an empty input. That accepts nothing: a pop-up this one was opened over comes back, and a question does not go on. Optional; by default an empty input is an error like any other wrong word. |
 
 ### `Notice`
 
-Notice is a read-only, scrollable pop-up for a report or a card. It closes on Enter, Esc, Space, b or q and on the dashboard's Select and Back keys, and scrolls with its movement keys (arrows, page, home and end by default). Give it static Title, Badge and Lines, or a Content function when the text depends on the width or on live state.
+Notice is a read-only, scrollable pop-up for a report or a card. It closes on Enter, Esc, Space, b or q and on the dashboard's Select and Back keys, and scrolls with its movement keys (arrows, page, home and end by default). Give it static Title, Badge and Lines, or a Content function when the text depends on the width or on live state. With Keys or OnClose it is a live pop-up: its bottom border names its keys, and Enter, Space and the Select keys no longer close it, so that the Enter that opened it cannot undo what it shows.
 
 | Field | Type | What it does |
 | --- | --- | --- |
@@ -227,10 +266,13 @@ Notice is a read-only, scrollable pop-up for a report or a card. It closes on En
 | `Lines` | `[]string` | Lines are the body text; they are wrapped to fit. |
 | `Width` | `int` | Width is the desired width. Default 68, or 96 with Content. |
 | `Content` | `func(ctx *dashygotui.Context[S], inner int) (title, badge string, lines []string)` | Content, when set, produces the title, badge and lines afresh on every frame for an inner width, and replaces Title, Badge and Lines. |
+| `Keys` | `func(ctx *dashygotui.Context[S]) []dashygotui.Shortcut[S]` | Keys returns the notice's own keys, as they are now: it is called on every key press and frame, so a key can come and go with the state. Those with a Label are named in the bottom border. Pressing one leaves the notice open, except that Opens closes it; an Ask is asked first, and Modal opens, over the notice. Esc always closes, a key bound to moving always scrolls and a force-quit key always quits, so none of these can be one of them. Scope is not used. Optional. |
+| `OnClose` | `func(ctx *dashygotui.Context[S]) tea.Cmd` | OnClose runs, with the notice already closed, when the user closes it, with Esc say, or with one of Keys that Opens a view. Optional. |
+| `Tail` | `bool` | Tail starts the notice at its last line and keeps it there while the text changes, as [dashygotui.View.Tail] does. Scrolling up holds the place while lines are added; the end of the text, reached with End or because the text became shorter, is followed again. Optional. |
 
 ### `Choice`
 
-Choice is a numbered list the user picks one entry from. Up and down (or j and k), Home and End move, a digit jumps to that entry, Enter selects, Esc or q cancels. The dashboard's own bindings for these ([dashygotui.KeyMap]: Up, Down, Home, End, Select, Back) work too.
+Choice is a numbered list the user picks one entry from. Up and down (or j and k), Home and End move, a digit jumps to that entry, Enter selects, Esc or q cancels. The dashboard's own bindings for these ([dashygotui.KeyMap]: Up, Down, Home, End, Select, Back) work too. Cancelling while Save runs is as in an [Edit].
 
 | Field | Type | What it does |
 | --- | --- | --- |
@@ -241,9 +283,13 @@ Choice is a numbered list the user picks one entry from. Up and down (or j and k
 | `Items` | `[]Item` | Items are the entries. At least one is needed, from here or from Rows. |
 | `Rows` | `func(ctx *dashygotui.Context[S]) []Item` | Rows returns the entries instead of Items, called on every frame and key press, so badges can show live state. Optional. |
 | `FooterSelect` | `string` | FooterSelect words the Enter hint; the default is "Select". Optional. |
-| `FooterCancel` | `string` | FooterCancel words the Esc hint; the default is "Cancel". Optional. |
+| `FooterCancel` | `string` | FooterCancel words the Esc hint; the default is "Cancel", or "Back" over another pop-up. Optional. |
 | `Cursor` | `int` | Cursor is the highlighted entry; set it to the current value. |
 | `OnMove` | `func(ctx *dashygotui.Context[S], index int)` | OnMove is called whenever the highlight moves, for live previews. Optional. |
+| `Ask` | `func(ctx *dashygotui.Context[S], index int) dashygotui.Modal[S]` | Ask returns a question to put before the entry at index is saved or selected: a [Confirm] with no OnAccept or a [Typed] with no OnConfirm, or nil to go straight on. Cancelling it comes back to the list. The entry stays the one that was asked about, by its index: where Rows may change meanwhile, remember here which one that is. Optional. |
+| `Save` | `func(ctx context.Context, index int) (message string, err error)` | Save stores the entry at index in the background and returns a message for the footer, or an error to show in the list, as [Edit]'s does. The modal stays open meanwhile. It must return when ctx is cancelled. Set at most one of Save and OnSelect. |
+| `Pending` | `string` | Pending is the footer message while Save runs. |
+| `OnSaved` | `func(ctx *dashygotui.Context[S], message string) tea.Cmd` | OnSaved is called as it is in an [Edit], with the modal already closed, after Save succeeded. Optional. |
 | `OnSelect` | `func(ctx *dashygotui.Context[S], index int) tea.Cmd` | OnSelect is called, with the modal already closed, when an entry is chosen. |
 | `OnCancel` | `func(ctx *dashygotui.Context[S]) tea.Cmd` | OnCancel is called, with the modal already closed, on Esc, for example to undo a live preview. Optional. |
 
@@ -267,13 +313,19 @@ Slider lets the user pick an integer between Min and Max. Left and down decrease
 
 ### `Toggle`
 
-Toggle is an on/off setting. Opening the row flips it.
+Toggle is an on/off setting. Opening the row flips it. It has no pop-up, so an error from Save is in the footer, and while Save runs the row is busy.
 
 | Field | Type | What it does |
 | --- | --- | --- |
-| `Key` | `string` | Key names the setting in the Store. Required and unique. |
+| `Key` | `string` | Key names the setting in the Store. Required and unique, unless the application keeps it: then set Get and Save. |
 | `Label` | `string` | Label is the row text. Required. |
-| `Default` | `bool` | Default is the value until the user changes it. The zero value is off. |
+| `Default` | `bool` | Default is the value until the user changes it, for a setting with a Key. The zero value is off. |
+| `Help` | `string` | Help says in a sentence or two what the setting is for. Optional. |
+| `ID` | `string` | ID names the row for other features, as [dashygotui.Option.ID] does. Optional. |
+| `Status` | `func(s S) dashygotui.Status` | Status says how the setting stands, instead of the badge that shows the value. Optional. |
+| `Get` | `func(s S) bool` | Get reads the value from the state, for a setting the application keeps. |
+| `Save` | `func(ctx context.Context, state S, on bool) (message string, err error)` | Save checks the new value and stores it, and returns a message for the footer or an error to show. It runs in the background with the state from when the row was opened, so it must not change what that points to. |
+| `Ask` | `func(ctx *dashygotui.Context[S], on bool) dashygotui.Modal[S]` | Ask returns a question to put before the new value is saved: a [modal.Confirm] with no OnAccept, say, or nil for none. Optional. |
 | `OnChange` | `func(ctx *dashygotui.Context[S], on bool) tea.Cmd` | OnChange is called with the new value after it was saved. Optional. |
 
 ### `Number`
@@ -282,27 +334,39 @@ Number is a whole-number setting, edited in a pop-up that validates the range.
 
 | Field | Type | What it does |
 | --- | --- | --- |
-| `Key` | `string` | Key names the setting in the Store. Required and unique. |
+| `Key` | `string` | Key names the setting in the Store. Required and unique, unless the application keeps it: then set Get and Save. |
 | `Label` | `string` | Label is the row text. Required. |
 | `Unit` | `string` | Unit follows the value in the badge and messages, such as "GB". Optional. |
 | `Min` | `int` | Min and Max bound the value, inclusive. Max must be greater than Min. |
 | `Max` | `int` | Min and Max bound the value, inclusive. Max must be greater than Min. |
-| `Default` | `int` | Default is the value until the user changes it. It should be within the bounds. |
+| `Default` | `int` | Default is the value until the user changes it, for a setting with a Key. It must be within the bounds. |
 | `Help` | `string` | Help explains the setting in the pop-up. It defaults to a sentence naming the bounds. |
+| `ID` | `string` | ID names the row for other features, as [dashygotui.Option.ID] does. Optional. |
+| `Status` | `func(s S) dashygotui.Status` | Status says how the setting stands, instead of the badge that shows the value. Optional. |
+| `Get` | `func(s S) int` | Get reads the value from the state, for a setting the application keeps. |
+| `Save` | `func(ctx context.Context, state S, n int) (message string, err error)` | Save checks the new value and stores it, and returns a message for the footer or an error to show in the pop-up. It runs in the background with the state from when the value was accepted, so it must not change what that points to. |
+| `Ask` | `func(ctx *dashygotui.Context[S], n int) dashygotui.Modal[S]` | Ask returns a question to put before the new value is saved: a [modal.Confirm] with no OnAccept, say, or nil for none. Optional. |
 | `OnChange` | `func(ctx *dashygotui.Context[S], n int) tea.Cmd` | OnChange is called with the new value after it was saved. Optional. |
 
 ### `Pick`
 
-Pick is a setting chosen from a fixed list, shown in a pop-up with the current choice marked. The Store keeps the chosen item's Label.
+Pick is a setting chosen from a list, shown in a pop-up with the current choice marked. What is saved is the chosen item's Label, or its Value if it has one.
 
 | Field | Type | What it does |
 | --- | --- | --- |
-| `Key` | `string` | Key names the setting in the Store. Required and unique. |
+| `Key` | `string` | Key names the setting in the Store. Required and unique, unless the application keeps it: then set Get and Save. |
 | `Label` | `string` | Label is the row text. Required. |
-| `Items` | `[]modal.Item` | Items are the choices; at least one, with distinct labels. An item's Detail explains it under its label. |
-| `Default` | `string` | Default is the Label chosen until the user picks. It defaults to the first item. |
+| `Items` | `[]modal.Item` | Items are the choices; at least one, with distinct labels and values. An item's Detail explains it under its label, and its Value is what is saved where that is not the Label. The row shows the Label. |
+| `Rows` | `func(ctx *dashygotui.Context[S]) []modal.Item` | Rows returns the choices instead of Items when they are known only at run time. It is called once each time the pop-up opens, and the list stays as it was then. An item with no Label is left out. The row does not call it, so it shows the saved value itself: a Status can say it better. |
+| `Own` | `modal.Item` | Own, when it has a Label, is a last choice that lets the user type a value of their own: a list with one item, "Automatic", and an Own is "automatic, or a value of yours". Its Detail also explains the value in the editor. A saved value that is none of the choices is then the user's own. Optional. |
+| `Default` | `string` | Default is what is chosen until the user picks, for a setting with a Key: a Label, or a Value where the item has one. It defaults to the first of Items. |
 | `Help` | `string` | Help explains the setting above the list. Optional. |
-| `OnChange` | `func(ctx *dashygotui.Context[S], label string) tea.Cmd` | OnChange is called with the chosen item's Label after it was saved. Optional. |
+| `ID` | `string` | ID names the row for other features, as [dashygotui.Option.ID] does. Optional. |
+| `Status` | `func(s S) dashygotui.Status` | Status says how the setting stands, instead of the badge that shows the value. Optional. |
+| `Get` | `func(s S) string` | Get reads the value from the state, for a setting the application keeps: what Save was given, or "" for none. |
+| `Save` | `func(ctx context.Context, state S, value string) (message string, err error)` | Save checks the chosen value and stores it, and returns a message for the footer or an error to show in the list. It runs in the background with the state from when the value was chosen, so it must not change what that points to. The value is never "". |
+| `Ask` | `func(ctx *dashygotui.Context[S], value string) dashygotui.Modal[S]` | Ask returns a question to put before the chosen value is saved: a [modal.Confirm] with no OnAccept, say, or nil for none. Optional. |
+| `OnChange` | `func(ctx *dashygotui.Context[S], value string) tea.Cmd` | OnChange is called with the chosen value after it was saved. Optional. |
 
 ### `Text`
 
@@ -310,14 +374,20 @@ Text is a text setting, edited in a one-line pop-up. Secret masks the input and 
 
 | Field | Type | What it does |
 | --- | --- | --- |
-| `Key` | `string` | Key names the setting in the Store. Required and unique. |
+| `Key` | `string` | Key names the setting in the Store. Required and unique, unless the application keeps it: then set Get and Save. |
 | `Label` | `string` | Label is the row text. Required. |
-| `Default` | `string` | Default is the value until the user changes it. Optional. |
+| `Default` | `string` | Default is the value until the user changes it, for a setting with a Key. Optional. |
 | `Help` | `string` | Help explains the setting in the pop-up. Optional. |
-| `Secret` | `bool` | Secret masks the input, and shows only "set" or "not set" as the badge. |
+| `Secret` | `bool` | Secret masks the input, and shows only "set" or "not set" as the badge. The value is not shown anywhere, as [modal.Edit.Secret] says. With a Save it needs no Get; then only a Status can say whether it is set. It hides the value on the screen only: with a Key, the Store writes it to the settings file as it was typed. Keep a password with a Save of your own. |
+| `Repeat` | `bool` | Repeat asks for a new value twice, as [modal.Edit.Repeat] does: for a password. |
 | `Limit` | `int` | Limit is the longest value accepted, in characters. The default is 200. |
-| `AllowEmpty` | `bool` | AllowEmpty lets the user save an empty value, which clears the setting back to Default. |
+| `AllowEmpty` | `bool` | AllowEmpty lets the user save an empty value, which clears the setting back to Default. Save is given "". |
 | `Validate` | `func(value string) error` | Validate checks a value before it is saved. Optional. |
+| `ID` | `string` | ID names the row for other features, as [dashygotui.Option.ID] does. Optional. |
+| `Status` | `func(s S) dashygotui.Status` | Status says how the setting stands, instead of the badge that shows the value. Optional. |
+| `Get` | `func(s S) string` | Get reads the value from the state, for a setting the application keeps: "" when there is none. |
+| `Save` | `func(ctx context.Context, state S, value string) (message string, err error)` | Save checks the new value and stores it, and returns a message for the footer or an error to show in the pop-up. It runs in the background with the state from when the value was accepted, so it must not change what that points to. |
+| `Ask` | `func(ctx *dashygotui.Context[S], value string) dashygotui.Modal[S]` | Ask returns a question to put before the new value is saved: a [modal.Confirm] with no OnAccept, say, or nil for none. Optional. |
 | `OnChange` | `func(ctx *dashygotui.Context[S], value string) tea.Cmd` | OnChange is called with the new value after it was saved. Optional. |
 
 ### `ThemePicker`
@@ -380,9 +450,54 @@ DirBrowser is a full-screen directory picker and the row that opens it. Place it
 | --- | --- | --- |
 | `Label` | `string` | Label is the row text. Required. |
 | `Title` | `string` | Title is the view title. It defaults to Label. |
-| `ID` | `string` | ID names the view for Opens. It defaults to "stdaddons.dirbrowser". |
-| `Badge` | `func(*dashygotui.Context[S]) string` | Badge is the row badge. Optional. |
+| `ID` | `string` | ID names the view for Opens, and with it the row, as [dashygotui.Option.ID] does. It defaults to "stdaddons.dirbrowser"; a second DirBrowser needs one. |
+| `Badge` | `func(*dashygotui.Context[S]) string` | Badge, Status and Help are those of the row, as on [dashygotui.Option]: Status says how the choice stands, such as the folder that is chosen. Optional. |
+| `Status` | `func(s S) dashygotui.Status` |  |
+| `Help` | `string` |  |
 | `Start` | `func(*dashygotui.Context[S]) string` | Start returns the directory to open when the view is entered. Empty or unset uses the user home directory. |
 | `OnSelect` | `func(ctx *dashygotui.Context[S], path string) tea.Cmd` | OnSelect runs after the user selects a directory with Space or Ctrl+Enter. The view has already closed. path is the absolute path of the highlighted directory. Optional. |
 | `Pending` | `string` | Pending is the footer message while a create-directory Save runs. Defaults to "Creating the folder...". |
+
+### `Job`
+
+Job is a row that does something that takes a while: take a backup, install a package, start a service. Opening the row starts the work, which runs in the background; the row shows how far it is. Opening it again meanwhile shows what the work writes, in a pop-up where x stops it, r does it again and y copies what it wrote. var backupOpt = stdaddons.Job[dashboard.State]{ Label: "Back Up Now", Work: func(ctx context.Context, s dashboard.State) (string, error) { return s.Disk.BackUp(ctx) }, } When the work fails, the pop-up opens by itself and says why. While another one is open, the user is left alone: the footer and the row say that it failed, and opening the row says why before it is tried again. A work that the user has stopped, or not given the rights for, has not failed. What the work writes to [logs.TaskOutput] is what the user sees. For work of a second or two that says nothing, an option's Run with [dashygotui.Context.RunTask] is enough. How the work ended is not offered to the Result hooks. Several jobs to be done in order are a steps.List.
+
+| Field | Type | What it does |
+| --- | --- | --- |
+| `Label` | `string` | Label is the row text. Required. |
+| `ID` | `string` | ID names the row for other features, as [dashygotui.Option.ID] does. Two jobs with one Label need it, or it is a startup error: they would be taken for the same job. |
+| `Help` | `string` | Help says in a sentence or two what the job is for. Optional. |
+| `Status` | `func(s S) dashygotui.Status` | Status says how what the job is about stands, read from the state. The job is done when it says ToneGood, not when Work returned. Without one it is never done: the row does the work each time. Optional. |
+| `Changes` | `func(s S) []string` | Changes lists what Work will change, a line each. The user reads it before the work starts, each time and wherever it is started from, and says yes or no. Nothing listed, nothing asked. Optional. |
+| `Rights` | `func(ctx context.Context, s S) error` | Rights is called before Work, in the background: nil when the application may do it, a [dashygotui.RunFirst] with the command that asks the user for administrator rights, or another reason why not. After that command comes Work, so a Then is not used, and Work cannot ask for a command of its own. Optional. |
+| `Pending` | `string` | Pending is the footer message meanwhile. It defaults to the Label. |
+| `Work` | `func(ctx context.Context, s S) (message string, err error)` | Work does the job, as the function of a [dashygotui.Context.RunTask] does. It must return when ctx is cancelled, because the user can stop it. It returns the message to show, or why it failed: with an error the message is not shown. Required. |
+| `WhenDone` | `func(ctx *dashygotui.Context[S]) tea.Cmd` | WhenDone is what opening the row does once the job is done, such as undoing it. It is called as the Run of an option is. By default the row only says that there is nothing to do. It needs a Status. Optional. |
+
+## Package steps
+
+### `List`
+
+List is things to be done in order. Placed in a panel of the map it is their rows, each with how it stands, and a window that leads the user through them. There the user does one, or everything that is left, and can stop, try again and leave one out. An item is a [stdaddons.Job], or any row that has a Status: an option with a pop-up, a setting, a [stdaddons.DirBrowser], a page or a view. A row that is not a job needs the user. When its turn comes it is opened, if that shows something. One that does something at once, such as a switch or an option with a Do and no question, waits for the user to press Enter on it. The list goes on once the item's status is ToneGood; a job without a Status is done when it has run. An item whose status is ToneMuted is optional: it is left out unless the user includes it. One whose status is only a value, a text with ToneInfo or no tone, leaves nothing to do. The rights that jobs need are asked for once, at the start, and again only by a job that finds they have run out. Nothing is remembered between runs of the program. Each item says how it stands, so after a restart the list goes on with what is left.
+
+| Field | Type | What it does |
+| --- | --- | --- |
+| `ID` | `string` | ID names the window. Open it with an option's or a shortcut's Opens, or at the start with [dashygotui.Config.StartView]. Required. |
+| `Title` | `string` | Title is the window's title. Required. |
+| `Items` | `[]dashygotui.Addon[S]` | Items are the steps, in the order they are done. Required. |
+| `Next` | `func(s S) []string` | Next is what to do once every step is done, but for optional ones: addresses to open, say, a line each. The window shows them, and y copies them. Optional. |
+
+## Package panel
+
+### `Field`
+
+Field is one labelled row of a read-only panel: a muted label, then what it says. [Fields] lays a list of them out. An empty Field is an empty row.
+
+| Field | Type | What it does |
+| --- | --- | --- |
+| `Label` | `string` | Label names the row. The same label as the row above is not repeated, so several values can stand under one name. |
+| `Value` | `string` | Value is the text after the label, already styled. With Meter it defaults to the percentage. |
+| `More` | `[]string` | More are more values, each after a separator. On a narrow panel the last are left out first, whole. An empty one is left out too. Optional. |
+| `Meter` | `*float64` | Meter, when set, is a percentage from 0 to 100, drawn as a meter before Value. Outside that range the meter is empty or full and the percentage says what it is; one that is not a number, such as 0/0, is drawn as "-". Optional. |
+| `Note` | `string` | Note is muted text at the end of the row, the first thing left out on a narrow panel. Optional. |
 

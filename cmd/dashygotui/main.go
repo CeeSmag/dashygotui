@@ -18,8 +18,10 @@
 //
 //	dashygotui rules [topic]            print the design rules (design, app-rules, cookbook, addons, reference, architecture)
 //	dashygotui check [-changed] [dir]   lint the addons under dir (default .); exits 1 on findings; -changed also applies the one-file rule to the git change set
-//	dashygotui new <kind> <name>        write addons/<name>_<kind>.go from a template
-//	                                    (opt, widget, view, page, modal, shortcut, hook, subpage, subopt, subwidget, subview, submodal, map)
+//	dashygotui new app [name]           write a small dashboard in this folder: it runs, passes check and has an audit test
+//	dashygotui new <kind> <name>        write addons/<name>_<kind>.go from a template and say where it goes in the map
+//	                                    (opt, widget, view, page, modal, shortcut, hook, subpage, subopt, subwidget, subview, submodal, job, setting, map, steps);
+//	                                    a job and a setting are rows, in a <name>_opt.go; steps, things to be done in order, are a piece of the map, in a <name>_map.go
 //	dashygotui init [-claude]           write AGENTS.md, CLAUDE.md and GAPS.md for the application; -claude adds a Claude Code skill and a check-after-edit hook;
 //	                                    run again after an upgrade, it updates the command in the files that exist and nothing else
 package main
@@ -50,8 +52,12 @@ commands:
   rules [topic]          print the design rules; topics: design, app-rules, cookbook, addons, reference, architecture
   check [-changed] [dir] lint the addons under dir (default "."); exit 1 when a rule is broken;
                          -changed also checks the git change set (adding an addon edits no other file)
+  new app [name]         write a small dashboard in this folder: it runs, passes check and has an audit
+                         test; nothing that exists is changed but go.mod and go.sum
   new <kind> <name>      write a new feature file from a template and say where it goes in the map;
                          kinds: ` + strings.Join(kinds(), ", ") + `
+                         (a job and a setting are rows, in a <name>_opt.go; steps, things to be done in
+                         order, are a piece of the map, in a <name>_map.go)
   init [-claude]         write AGENTS.md, CLAUDE.md and GAPS.md; -claude adds a Claude Code skill and hook;
                          run it again after an upgrade to update the command in them
 

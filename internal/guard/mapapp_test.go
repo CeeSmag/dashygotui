@@ -3,6 +3,7 @@ package guard_test
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -101,6 +102,115 @@ func init() {}`, want: "A12"},
 				t.Errorf("message = %q, want it to contain %q", rep.Findings[0].Msg, tt.inMsg)
 			}
 		})
+	}
+}
+
+// A feature that uses a short name the frame lacks is not told to put it on State.
+func TestMissingShortNameSaysWhatToAdd(t *testing.T) {
+	t.Parallel()
+	for name, want := range map[string]string{
+		"View":     "add the short name there: type View = dashygotui.View[State]",
+		"Hotkey":   "add the short name there: type Hotkey = dashygotui.Hotkey[State]",
+		"Job":      "add the short name there: type Job = stdaddons.Job[State]",
+		"Steps":    "add the short name there: type Steps = steps.List[State]",
+		"Settings": "make it a field or method of State",
+	} {
+		rep := guard.CheckApp(mapApp(t, mapSrc(t, mapAddons+"x_view.go", `package addons
+import "example.com/app/dashboard"
+func xView() any { return dashboard.`+name+`{} }`)))
+		if len(rep.Findings) != 1 || rep.Findings[0].Rule != "A2" || !strings.Contains(rep.Findings[0].Hint, want) {
+			t.Errorf("dashboard.%s: %v, want A2 with the advice %q", name, rep.Findings, want)
+		}
+	}
+	files := mapApp(t)
+	files[0] = mapSrc(t, mapDash+"dashboard.go", "package dashboard\ntype State struct{}\ntype Option = int")
+	if rep := guard.CheckApp(files); len(rep.Findings) != 1 || !strings.Contains(rep.Findings[0].Hint, "type Ctx = dashygotui.Context[State]") {
+		t.Errorf("dashboard.Ctx: %v", rep.Findings)
+	}
+}
+
+// The advice is what the starter has, name for name.
+func TestShortNamesAreThoseOfTheStarter(t *testing.T) {
+	t.Parallel()
+	src, err := os.ReadFile("../../examples/starter/dashboard/dashboard.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := regexp.MustCompile(`(?m)^\t(\w+)\s+= (\w+\.\w+)\[State\]$`).FindAllStringSubmatch(string(src), -1)
+	if len(names) < 14 {
+		t.Fatalf("found only %d short names in the starter", len(names))
+	}
+	for _, n := range names {
+		rep := guard.CheckApp(mapApp(t, mapSrc(t, mapAddons+"x_view.go", `package addons
+import "example.com/app/dashboard"
+func xView() any { return dashboard.`+n[1]+`{} }`)))
+		if n[1] == "Ctx" || n[1] == "Option" { // the application of the test has them
+			continue
+		}
+		if want := "type " + n[1] + " = " + n[2] + "[State]"; len(rep.Findings) != 1 || !strings.Contains(rep.Findings[0].Hint, want) {
+			t.Errorf("dashboard.%s: %v, want the advice %q", n[1], rep.Findings, want)
+		}
+	}
+}
+
+// A list of steps uses other features, so as a variable it breaks half of the rules at
+// once. What to do about it is one thing.
+func TestListOfStepsAsAVariableIsOneFinding(t *testing.T) {
+	t.Parallel()
+	const items = "{ID: \"setup\", Items: []any{\n\tnameSetting,\n\ttoolsJob,\n}}\n"
+	features := []guard.Source{
+		mapSrc(t, mapAddons+"name_opt.go", "package addons\nvar nameSetting = text{}\ntype text struct{}"),
+		mapSrc(t, mapAddons+"tools_opt.go", "package addons\nvar toolsJob = job{}\ntype job struct{}"),
+	}
+	placed := mapSrc(t, mapAddons+guard.MapFile, `package addons
+func Map() any { return []any{backupOpt, setupSteps, setupSteps.Badge} }`)
+	short := "package addons\nimport \"example.com/app/dashboard\"\nvar setupSteps = dashboard.Steps" + items
+	long := "package addons\nimport (\n\"example.com/app/dashboard\"\nlead \"github.com/CeeSmag/dashygotui/steps\"\n)\nvar setupSteps = lead.List[dashboard.State]" + items
+	for name, tt := range map[string]struct{ file, code, want, write string }{
+		"in a feature file":     {"setup_opt.go", short, "A3", "func setupSteps() dashboard.Steps"},
+		"by its long name":      {"setup_opt.go", long, "A3", "func setupSteps() lead.List[dashboard.State]"},
+		"in a file of the map":  {"setup_map.go", short, "A3", "func setupSteps() dashboard.Steps"},
+		"in a file named so":    {"setup_steps.go", short, "A1 A3", "func setupSteps() dashboard.Steps"},
+		"beside a real mistake": {"setup_opt.go", short + "func setupX() any { return nameSetting }\n", "A3 A2", "func setupSteps() dashboard.Steps"},
+	} {
+		files := mapApp(t, append(features, mapSrc(t, mapAddons+tt.file, tt.code))...)
+		files[0] = mapSrc(t, mapDash+"dashboard.go", "package dashboard\ntype State struct{ N int }\ntype ( Ctx = int; Option = int; Steps = int )")
+		files[1] = placed
+		rep := guard.CheckApp(files)
+		if got := strings.Join(rules(rep.Findings), " "); got != tt.want {
+			t.Errorf("%s: rules = %q, want %q: %v", name, got, tt.want, rep.Findings)
+			continue
+		}
+		for _, f := range rep.Findings {
+			if f.Rule == "A3" && !strings.Contains(f.Hint, "a function in the map, "+tt.write) {
+				t.Errorf("%s: %v, want the advice to write %q", name, f, tt.write)
+			}
+		}
+	}
+}
+
+// A file named after what is in it, but not a kind, gets the name it should have, and
+// nothing about its value, which is right.
+func TestWrongKindInAFileNameSaysTheRightOne(t *testing.T) {
+	t.Parallel()
+	for file, want := range map[string]string{
+		"disk_job.go":     "a job is a row: rename the file to disk_opt.go",
+		"disk_setting.go": "a setting is a row: rename the file to disk_opt.go",
+		"disk_option.go":  "an option is a row: rename the file to disk_opt.go",
+		"disk_steps.go":   "a list of steps is a piece of the map: rename the file to disk_map.go",
+		"disk.go":         "rename the file, for example disk_opt.go",
+		"disk_check.go":   "rename the file, for example disk_check_opt.go",
+	} {
+		rep := guard.CheckApp(mapApp(t, mapSrc(t, mapAddons+file, `package addons
+import "example.com/app/dashboard"
+var diskJob = dashboard.Option{Label: "Disk"}`)))
+		if len(rep.Findings) != 1 || rep.Findings[0].Rule != "A1" || !strings.Contains(rep.Findings[0].Hint, want) {
+			t.Errorf("%s: %v, want only A1 with the advice %q", file, rep.Findings, want)
+		}
+	}
+	rep := guard.CheckApp(mapApp(t, mapSrc(t, mapAddons+"helpers.go", "package addons\nvar counter int")))
+	if got := strings.Join(rules(rep.Findings), " "); got != "A1 A3" {
+		t.Errorf("a variable that is no addon: rules = %q, want A1 and A3: %v", got, rep.Findings)
 	}
 }
 

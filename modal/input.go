@@ -2,7 +2,6 @@ package modal
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"charm.land/bubbles/v2/textinput"
@@ -35,6 +34,13 @@ func newInput(th *theme.Theme, value string, limit int, secret bool) textinput.M
 	return in
 }
 
+// drawInput is the row with the field in: the prompt, the text and a cell for the cursor
+// at its end.
+func drawInput(th *theme.Theme, in *textinput.Model, inner int) string {
+	in.SetWidth(max(inner-3, 1))
+	return th.Key.Render(th.G.Prompt+" ") + in.View()
+}
+
 func inputStyles(th *theme.Theme) textinput.Styles {
 	styles := textinput.DefaultDarkStyles()
 	styles.Cursor.Blink = false
@@ -52,6 +58,16 @@ func inputStyles(th *theme.Theme) textinput.Styles {
 // and closing on success). Set at most one of Submit and Save; with neither,
 // Enter just closes the modal. Esc, Ctrl+B and the dashboard's Back key cancel,
 // except a Back key that types or edits, such as the default b: the field gets it.
+//
+// Text that is pasted goes into the field at the cursor and is never taken as keys: a line
+// break at its end is dropped, one inside is a space. When it is too long, or a Secret
+// had characters in it that nobody can see, the modal says so.
+//
+// Cancelling while Save runs tells it to stop, by its ctx, and waits for its end. A
+// Save that stopped leaves the editor open, with the text; one that finished after
+// all has saved, so the modal closes and OnSaved runs. Cancelling once more leaves
+// at once, and the footer then says how Save ended. OnSaved runs whenever Save has
+// succeeded, also when the modal was left or replaced before that.
 type Edit[S any] struct {
 	// Title is shown in the pop-up's top border.
 	Title string
@@ -61,8 +77,16 @@ type Edit[S any] struct {
 	Current string
 	// Initial prefills the input.
 	Initial string
-	// Secret masks the input and hides Current.
+	// Secret masks the input and hides Current. The value is not shown anywhere: where
+	// Validate or Save names it in a message or an error, that reads "***" instead. Only
+	// a value of less than four characters is left there, because it is a part of other
+	// words.
 	Secret bool
+	// Repeat asks for the value a second time and accepts it only when both are
+	// the same: for a new password, which nobody can see while typing it. Cancelling the
+	// second time goes back to the first, with its text. A value that was typed twice is
+	// not asked for again after a "no" to Ask or an error from Save, until it is changed.
+	Repeat bool
 	// Limit caps the input length. Default 200.
 	Limit int
 	// AllowEmpty lets an empty value through to Submit or Save. By default an
@@ -72,21 +96,31 @@ type Edit[S any] struct {
 	Pending string
 	// Validate rejects a value with an error shown inline. Optional.
 	Validate func(value string) error
+	// Ask returns a question to put before a value that passed Validate is saved or
+	// submitted: a [Confirm] with no OnAccept or a [Typed] with no OnConfirm, or nil
+	// to go straight on. Cancelling it comes back to the editor, with what was typed,
+	// and so does an error from Save. Optional.
+	Ask func(ctx *dashygotui.Context[S], value string) dashygotui.Modal[S]
 	// Submit receives the accepted value. The modal is already closed.
 	Submit func(ctx *dashygotui.Context[S], value string) tea.Cmd
 	// Save stores the accepted value in the background and returns a message
-	// for the footer, or an error to show in the editor.
+	// for the footer, or an error to show in the editor. It must return when ctx is
+	// cancelled.
 	Save func(ctx context.Context, value string) (message string, err error)
-	// OnSaved is called, with the modal already closed, after Save succeeded,
+	// OnSaved is called, with the modal already closed, once Save has succeeded,
 	// with the message Save returned. Return the command to run next, for
 	// example one that restarts a server with the new setting; the dashboard
 	// refreshes and shows the message as well. Optional.
 	OnSaved func(ctx *dashygotui.Context[S], message string) tea.Cmd
 
-	input   textinput.Model
-	ready   bool
-	saving  bool
-	errText string
+	input textinput.Model
+	ready bool
+	saver
+
+	// With Repeat.
+	first  string // the value typed the first time
+	second bool   // it is being typed the second time
+	agreed bool   // both were first
 }
 
 // HandleKey implements dashygotui.Modal.
@@ -94,7 +128,15 @@ func (e *Edit[S]) HandleKey(ctx *dashygotui.Context[S], msg tea.KeyPressMsg) tea
 	e.ensure(ctx)
 	switch editRules(ctx.Keys()).action(msg.String()) {
 	case actCancel:
-		ctx.CloseModal()
+		switch {
+		case escSave(ctx, &e.saver):
+		case e.second:
+			e.second, e.errText = false, ""
+			e.input.SetValue(e.first)
+			e.input.CursorEnd()
+		default:
+			ctx.PopModal()
+		}
 		return nil
 	case actAccept:
 		return e.accept(ctx)
@@ -103,60 +145,87 @@ func (e *Edit[S]) HandleKey(ctx *dashygotui.Context[S], msg tea.KeyPressMsg) tea
 		return nil
 	}
 	e.errText = ""
-	in, cmd := e.input.Update(msg)
-	e.input = in
-	return cmd
+	return typeInto(ctx, e, &e.input, msg)
+}
+
+// HandlePaste implements dashygotui.PasteModal: the text goes into the field at the
+// cursor, as one line. While Save runs it does nothing.
+func (e *Edit[S]) HandlePaste(ctx *dashygotui.Context[S], text string) tea.Cmd {
+	e.ensure(ctx)
+	if !e.saving {
+		e.errText = pasteInto(&e.input, text)
+	}
+	return nil
 }
 
 func (e *Edit[S]) accept(ctx *dashygotui.Context[S]) tea.Cmd {
 	if e.saving {
 		return nil
 	}
-	value := strings.TrimSpace(e.input.Value())
-	if value == "" && !e.AllowEmpty {
-		ctx.CloseModal()
+	value := e.value()
+	switch {
+	case e.second:
+		e.second, e.agreed = false, value == e.first
+		if !e.agreed {
+			e.errText = "The two are not the same. Type it again."
+			e.input.SetValue("")
+			return nil
+		}
+	case value == "" && !e.AllowEmpty:
+		ctx.PopModal()
 		ctx.Flash("Nothing was changed.")
 		return nil
 	}
 	if e.Validate != nil {
 		if err := e.Validate(value); err != nil {
-			e.errText = text.OneLine(err.Error())
+			why := err.Error()
+			if e.Secret {
+				why = hide(value, why)
+			}
+			e.errText = text.OneLine(why)
 			return nil
 		}
 	}
+	if e.asksAgain(value) {
+		e.first, e.second, e.agreed, e.errText = value, true, false, ""
+		e.input.SetValue("")
+		return nil
+	}
+	if e.Ask == nil {
+		return e.store(ctx, value)
+	}
+	return ctx.Ask(e.Ask(ctx, value), func(ctx *dashygotui.Context[S]) tea.Cmd { return e.store(ctx, value) })
+}
+
+// value is what the field has, as Validate, Save and Submit get it.
+func (e *Edit[S]) value() string { return strings.TrimSpace(e.input.Value()) }
+
+// asksAgain reports whether value, typed now, has to be typed a second time.
+func (e *Edit[S]) asksAgain(value string) bool {
+	return e.Repeat && (!e.agreed || value != e.first)
+}
+
+// store hands an accepted value on.
+func (e *Edit[S]) store(ctx *dashygotui.Context[S], value string) tea.Cmd {
 	switch {
 	case e.Save != nil:
-		e.saving = true
 		save := e.Save
-		return ctx.RunTask(e.tag(), e.Pending, func(c context.Context) (string, error) { return save(c, value) })
+		work := func(c context.Context) (string, error) { return save(c, value) }
+		if e.Secret {
+			work = hiding(value, work)
+		}
+		return startSave(ctx, &e.saver, e.Pending, work)
 	case e.Submit != nil:
 		ctx.CloseModal()
 		return e.Submit(ctx, value)
 	}
-	ctx.CloseModal()
-	return nil
+	return accept(ctx)
 }
 
 // OnResult implements dashygotui.ResultModal: it takes the result of Save.
 func (e *Edit[S]) OnResult(ctx *dashygotui.Context[S], res dashygotui.TaskResult) (bool, tea.Cmd) {
-	if res.Tag != e.tag() || !e.saving {
-		return false, nil
-	}
-	e.saving = false
-	if res.Err != nil {
-		e.errText = text.OneLine(res.Err.Error())
-		return true, nil
-	}
-	ctx.CloseModal()
-	ctx.FlashResult(res.Text, nil)
-	if e.OnSaved == nil {
-		return true, ctx.Refresh()
-	}
-	return true, tea.Batch(ctx.Refresh(), e.OnSaved(ctx, res.Text))
+	return endSave(ctx, &e.saver, res, e.OnSaved)
 }
-
-// tag identifies this editor's save among other tasks.
-func (e *Edit[S]) tag() string { return fmt.Sprintf("modal.edit.%p", e) }
 
 func (e *Edit[S]) ensure(ctx *dashygotui.Context[S]) {
 	if e.ready {
@@ -181,22 +250,24 @@ func (e *Edit[S]) Render(ctx *dashygotui.Context[S], size dashygotui.Size) []str
 		body = append(body, text.Wrap(e.Help, inner)...)
 	}
 	if e.Current != "" && !e.Secret {
-		body = append(body, "", th.Muted.Render("Current: ")+th.Trunc(e.Current, max(inner-9, 1)))
+		body = append(body, "", th.Muted.Render("Current: ")+th.Trunc(text.OneLine(e.Current), max(inner-9, 1)))
 	}
-	e.input.SetWidth(max(inner-2, 1))
-	body = append(body, "", th.Key.Render(th.G.Prompt+" ")+e.input.View())
+	enter, cancel := "Save", cancelWord(ctx)
 	switch {
-	case e.errText != "":
-		body = append(body, "", th.Red.Render(th.Trunc(th.G.Cross+" "+e.errText, inner)))
-	case e.saving:
-		body = append(body, "", th.Muted.Render("Saving..."))
+	case e.second:
+		body = append(body, "", th.Amber.Render(th.Trunc("Type it once more:", inner)))
+		cancel = "Back"
+	case e.asksAgain(e.value()):
+		enter = "Next"
 	}
+	body = append(body, "", drawInput(th, &e.input, inner))
+	body = append(body, e.rows(th, inner)...)
 	k := ctx.Keys()
 	back := editRules(k).back(k)
 	if back == "Ctrl+B" { // named already
 		back = "Esc"
 	}
-	body = append(body, "", keys(th, "Enter", "Save", "Ctrl+B/"+back, "Cancel"))
+	body = append(body, "", keys(th, "Enter", enter, "Ctrl+B/"+back, cancel))
 	return popup(th, e.Title, "", w, size.Rows, body)
 }
 
@@ -212,11 +283,15 @@ type Typed[S any] struct {
 	Word string
 	// Prompt asks for it, e.g. "Type RESET to continue".
 	Prompt string
-	// OnConfirm runs, with the modal already closed, when Word was typed.
+	// OnConfirm runs, with the modal already closed, when Word was typed. A question
+	// needs none: the right word carries on with whatever asked it (see
+	// [dashygotui.Context.Ask]). What it opens once the work has begun, it opens as
+	// [Confirm.OnAccept] says.
 	OnConfirm func(ctx *dashygotui.Context[S]) tea.Cmd
 	// OnEmpty runs, with the modal already closed, when Enter is pressed on an
-	// empty input. Optional; by default an empty input is an error like any
-	// other wrong word.
+	// empty input. That accepts nothing: a pop-up this one was opened over comes
+	// back, and a question does not go on. Optional; by default an empty input is an
+	// error like any other wrong word.
 	OnEmpty func(ctx *dashygotui.Context[S]) tea.Cmd
 
 	input   textinput.Model
@@ -231,27 +306,36 @@ func (t *Typed[S]) HandleKey(ctx *dashygotui.Context[S], msg tea.KeyPressMsg) te
 	rs := typedRules(k)
 	switch rs.action(msg.String()) {
 	case actCancel:
-		ctx.CloseModal()
+		ctx.PopModal()
 		return nil
 	case actAccept:
 		value := strings.TrimSpace(t.input.Value())
+		t.input.SetValue("") // coming back to it, the word must be typed again
 		switch {
 		case value == "" && t.OnEmpty != nil:
-			ctx.CloseModal()
+			ctx.PopModal()
 			return t.OnEmpty(ctx)
 		case value == t.Word && t.OnConfirm != nil:
-			ctx.CloseModal()
-			return t.OnConfirm(ctx)
-		default:
-			t.errText = "Type the word " + t.Word + " exactly, or press " + rs.back(k) + " to cancel."
-			t.input.SetValue("")
-			return nil
+			asked := accept(ctx)
+			return tea.Batch(t.OnConfirm(ctx), asked)
+		case value == t.Word:
+			if cmd, asked := ctx.Accept(); asked {
+				return cmd
+			}
 		}
+		t.errText = "Type the word " + t.Word + " exactly, or press " + rs.back(k) + " to cancel."
+		return nil
 	}
 	t.errText = ""
-	in, cmd := t.input.Update(msg)
-	t.input = in
-	return cmd
+	return typeInto(ctx, t, &t.input, msg)
+}
+
+// HandlePaste implements dashygotui.PasteModal: the text goes into the field at the
+// cursor, as one line. The word must still be accepted with Enter.
+func (t *Typed[S]) HandlePaste(ctx *dashygotui.Context[S], text string) tea.Cmd {
+	t.ensure(ctx)
+	t.errText = pasteInto(&t.input, text)
+	return nil
 }
 
 func (t *Typed[S]) ensure(ctx *dashygotui.Context[S]) {
@@ -268,13 +352,11 @@ func (t *Typed[S]) Render(ctx *dashygotui.Context[S], size dashygotui.Size) []st
 	w := width(size.Cols, 72)
 	inner := w - 4
 	body := wrapAll(t.Lines, inner)
-	t.input.SetWidth(max(inner-2, 1))
-	body = append(body, "", th.Amber.Render(th.Trunc(t.Prompt, inner)))
-	body = append(body, th.Key.Render(th.G.Prompt+" ")+t.input.View())
+	body = append(body, "", th.Amber.Render(th.Trunc(t.Prompt, inner)), drawInput(th, &t.input, inner))
 	if t.errText != "" {
-		body = append(body, "", th.Red.Render(th.Trunc(th.G.Cross+" "+t.errText, inner)))
+		body = append(append(body, ""), reason(th, t.errText, inner)...)
 	}
 	k := ctx.Keys()
-	body = append(body, "", keys(th, typedRules(k).back(k), "Cancel"))
+	body = append(body, "", keys(th, typedRules(k).back(k), cancelWord(ctx)))
 	return popup(th, t.Title, "", w, size.Rows, body)
 }

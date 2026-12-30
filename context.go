@@ -1,7 +1,6 @@
 package dashygotui
 
 import (
-	"context"
 	"fmt"
 	"time"
 
@@ -67,25 +66,6 @@ func (c *Context[S]) FlashError(msg string) {
 // text on success, a cross and the reason on failure.
 func (c *Context[S]) FlashResult(msg string, err error) { c.m.flashResult(msg, err) }
 
-// OpenModal shows modal over the current page, replacing any open one.
-func (c *Context[S]) OpenModal(mod Modal[S]) {
-	c.m.release()
-	c.m.modal = mod
-	c.m.modalScroll = 0
-}
-
-// CloseModal dismisses the open modal, if any.
-func (c *Context[S]) CloseModal() {
-	c.m.modal = nil
-	c.m.modalScroll = 0
-}
-
-// ModalScroll is the scroll offset of the open modal.
-func (c *Context[S]) ModalScroll() int { return c.m.modalScroll }
-
-// SetModalScroll sets the scroll offset of the open modal.
-func (c *Context[S]) SetModalScroll(v int) { c.m.modalScroll = max(v, 0) }
-
 // OpenView opens the registered full-screen view with the given ID. The Back
 // key returns to where the user came from.
 func (c *Context[S]) OpenView(id string) error {
@@ -119,22 +99,6 @@ func (c *Context[S]) GotoPage(id string) bool {
 // [ExitInfo]; use them to ask for post-exit work such as an uninstall.
 func (c *Context[S]) Quit(reason, message string) tea.Cmd {
 	return c.m.quit(ExitInfo{Reason: reason, Message: message})
-}
-
-// RunTask runs fn in the background and reports its result through the
-// [Hook] Result functions, the open modal, or, by default, the
-// footer. pending, if not empty, is shown in the footer meanwhile. fn must
-// return when ctx is cancelled.
-//
-// A row whose own Run calls RunTask or [Context.Exec] shows a spinner and
-// cannot be run again until the task ends. A task that a Result hook starts
-// when that one's result arrives counts as the same row's; a task started from
-// a pop-up or a view does not. A row whose Run also opens a pop-up, or leaves the
-// page or view the row is on, is never held by its tasks, so that running it again
-// can show their progress again. Always return the command: an action that drops it
-// leaves its row held until the garbage collector notices.
-func (c *Context[S]) RunTask(tag, pending string, fn func(ctx context.Context) (string, error)) tea.Cmd {
-	return c.m.runTask(tag, pending, fn)
 }
 
 // Refresh polls for fresh state now rather than waiting for the next interval.

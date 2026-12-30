@@ -54,7 +54,7 @@ addons   --imports-->  dashboard  --imports-->  dashygotui (this library)
 ```
 
 - The library (`dashygotui`, `layout`, `theme`, `text`, `panel`, `chart`,
-  `modal`, `stdaddons`, `store`, `dashtest`, and anything under `internal/`)
+  `modal`, `stdaddons`, `steps`, `store`, `dashtest`, and anything under `internal/`)
   **never** imports `examples/` or any `addons` package. **[enforced]**
 - `dashboard` **never** imports `addons`. Only `main` does, and it passes
   `addons.Map()` to the dashboard.
@@ -221,8 +221,9 @@ explain why.
 - Pages, panels and their order are written in the map, never in a feature.
 - Persisted settings use `Context.Store()` with a key of the feature's own; a
   `stdaddons` setting is saved under its `Key`.
-- Start a new feature with `dashygotui new <kind> <name>`, which writes it from
-  `templates/` and prints the line to add to the map.
+- Start an application with `dashygotui new app`, a copy of `examples/starter`, and a
+  new feature with `dashygotui new <kind> <name>`, which writes it from `templates/`
+  and prints the line to add to the map.
 
 ## 11. Tooling gate
 

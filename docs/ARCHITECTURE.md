@@ -29,16 +29,22 @@ is deleted is a compile error at its line in the map.
 | `dashygotui` (root) | `Config`, `Map`, `Page`, `Panel`, `Dashboard`, `Addon`, `Hook`, `Context`, `Local` (per-dashboard state of a feature), the Bubble Tea model, keys, `Run` |
 | `text` | ANSI- and wide-character-aware width, truncation, padding, wrapping |
 | `theme` | `Palette`, the symbol sets (`Glyphs`) and the immutable `Theme` built from them |
-| `panel` | bordered panels, stacking, joining, overlay, header and footer fitting |
+| `panel` | bordered panels, labelled rows (`Fields`), stacking, joining, overlay, header and footer fitting |
 | `chart` | meter, slider, waveforms (sparkline, bars, line trace, mirrored wave, heat strip, Braille), time series, adaptive wave scaler |
 | `logs` | a bounded log `Buffer` (std `log` and `slog`) and a scrollable, newest-first `Viewer` |
 | `modal` | edit, confirm, typed, notice, choice, slider pop-ups |
-| `stdaddons` | opt-in addons: theme picker, spacing sliders, refresh rate, display mode, background, log view, and the one-line settings `Toggle`, `Number`, `Pick`, `Text` |
+| `stdaddons` | opt-in addons: theme picker, spacing sliders, refresh rate, display mode, background, log view, the one-line settings `Toggle`, `Number`, `Pick`, `Text`, and `Job`, a row for work that takes a while |
 | `store` | `Store` implementations: JSON file, in-memory |
+| `steps` | opt-in: a `List` of rows to be done in order, and the window that leads through them |
 | `dashtest` | terminal-free test driver with a fake clock and timers, and `Audit` |
 | `cmd/dashygotui` | the companion command: `rules`, `check`, `new`, `init` (standard library only) |
-| `docs`, `templates` | the design documents and addon templates, embedded for the command |
+| `docs`, `templates`, `examples` | the design documents, the addon templates and the starter application, embedded for the command |
+| `internal/job` | how a job is started and shown, shared by `stdaddons.Job` and `steps.List` |
 | `internal/keylabel` | how a bound key is written in the footer and the pop-ups |
+| `internal/pasted` | pasted text as one line, without what nobody can see |
+| `internal/polls` | how a setting knows that the state was read after it saved something |
+| `internal/views` | how a list of steps knows whether the page of a step is open, and names the way to its window |
+| `internal/toosmall` | what is shown on a terminal below the minimum size |
 | `internal/guard` | the source-level rules, shared by the library's guard tests and the command |
 | `layout` | page arrangement, spacing and edge insets; pure and non-generic (re-exported by the root as `Layout` and `Spacing`) |
 
@@ -95,15 +101,96 @@ Poll ──(tea.Cmd)──▶ stateMsg[S] ──▶ Update ──▶ model.state
 - Code running inside `Update` that cannot return a command (the `OnEnter` and
   `OnLeave` hooks of a view, run by `OpenView` and `Back`) queues it, and
   `Update` batches the queue with its own result.
-- A task that a row's own Run started is recorded against that row until its
-  result arrives, and so is a task a `Result` hook starts on that result. While a
-  row has one, its spinner turns and it does not run again. Tasks started from a
-  view or a pop-up are not recorded, nor are those of an action that opens a
-  pop-up or leaves its page or view. The record is a weak pointer to a value only
-  the task's command holds, so a command that waits its turn keeps its row busy,
-  and one that was dropped stops counting once it is garbage collected.
+- **Pop-ups are a stack** on the model, each with its scroll offset; what is typed into
+  one is in the modal value. The last is on screen and gets the keys. A question is a
+  pop-up with a function to go on with and the row it was asked for, so what that
+  function starts is recorded against the row. While a callback of a pop-up runs, the
+  model remembers whose it is and the stack it began with (`callback`): ready-made pop-ups
+  close themselves before they call back, and what the callback for a key pushes then goes
+  over them again. The callback for a result does not go back: what was saved is done. A
+  result is offered from the top down, each pop-up seeing the stack as if it were on top.
+- **A task knows the pop-up that started it**, if that was open then. That one is offered the
+  result first. When it has been closed since, the result goes its usual way and then to
+  that pop-up as well, for an `OnSaved` must follow every save.
+- **A pop-up knows what the user was doing when it came.** It keeps the key pressed last, and
+  ignores it while it may be a second press or a held key. When the end of a task opens it,
+  and there has been a key since that task (or the first of its chain) began, less than a
+  second ago, it ignores all but Esc until a key comes after a pause.
 - Time is injectable (`Config.Clock`, `Config.Timer`), which is what lets
   `dashtest` run without sleeping.
+
+## Tasks
+
+They are in `tasks.go`, and what needs the terminal is in `exec.go`.
+
+```
+RunTask ──▶ task ──(tea.Cmd: fn, off the loop)──▶ taskMsg ──▶ endTask ──▶ then
+             ▲                                       │         or: pop-ups, hooks, footer
+             └── firstDoneMsg ◀──(its command)───────┘ when fn returned a RunFirst
+```
+
+- **The model holds weak pointers to its tasks.** Only the task's command holds it, so
+  one that waits its turn in a `tea.Sequence` counts as under way, and one that an
+  action dropped stops counting once it is garbage collected.
+- **What has ended is remembered** for `Context.Task`: the last run of each tag. How it
+  ended takes next to nothing and is kept for 1000 tags, because a pop-up that saves has a
+  tag of its own each time, and those must not push out a backup that failed. What a run
+  has written can be a megabyte, so only the last 16 that wrote anything keep it.
+- **A row is busy while there is a task of its.** A task belongs to the row whose action
+  is running when it starts, and so does one that a `then` or a `Result` hook starts when
+  a task of that row has ended. While a row has one, its spinner turns and it does not run
+  again. Tasks started from a view or a pop-up belong to no row, nor do those of an action
+  that opens a pop-up or leaves its page or view.
+- **A result goes one way.** The task's own `then` functions take it if there are any,
+  with the footer already showing it. Otherwise the open pop-ups are offered it, then the
+  hooks, then the footer.
+- **Stopping is a cancelled context** with `ErrStopped` as its cause. The task is under
+  way until its function returns; the library cannot end a function that does not listen.
+- **Quitting cancels the tasks and waits for them**, for a second at most. A command gets
+  its signal from a goroutine of its own, so a program that ended at once would often be
+  gone before that, and the command would live on. `Run` counts the task functions that are
+  running, off the loop, and waits after Bubble Tea has given the terminal back. A command
+  that has the terminal is not one of them: Bubble Tea waits for that itself.
+- **What a task writes** goes straight from its goroutine to the `logs.Output` in its
+  context, which has a mutex. Nothing of it passes through `Update`, so a command that
+  writes 10,000 lines a second does not slow the keys down.
+- **A frame is drawn for a task only when it has something new to show.** Bubble Tea draws
+  after every message, so a timer that sends one ten times a second is ten frames a
+  second. Instead each `Update` arranges for a look a tenth of a second later, off the
+  loop: has a task written something, or come a percent further? If so a message goes out.
+  If not there is another look, and after ten the message goes out all the same, for the
+  time the task has taken. A newer frame makes the look give up. So a task that writes
+  without end costs ten frames a second, a silent one costs one, and one that has ended
+  none. The spinner turns with the refresh tick, whatever a task writes.
+
+## Steps
+
+`steps.List` is an addon like those an application writes: it returns its rows, a `View` and
+a `Hook`, and keeps its state in `Local`. It uses no more of the engine than they can.
+
+```
+start ──▶ rights ──▶ goOn ──▶ begin ──▶ working ──▶ proving ──▶ goOn ──▶ ... ──▶ the end
+          (a task)     ▲               (its job)   (its Status)  │
+                       │                   └────────────┴──▶ fail, which ends the run
+                       └── asking ◀── a row that needs the user
+```
+
+- **A run is one position and what it waits for**: the work, the status, or the user. The
+  tick moves it on, and so does the end of a job. Each step has one turn in a run, so a run
+  ends even when two steps undo each other.
+- **The task says what happened, the status whether it is done.** The list starts a job
+  through `internal/job`, as the job's own row does, with the same tag. So it waits for work
+  that was started from the row, and the row shows the work of the list.
+- **The window never acts behind the user's back.** The cursor follows the run until the user
+  moves it. A row is opened for them only while they look at its step, in no pop-up, and have
+  left the keys alone for two seconds, because the next key would answer a question nobody
+  has read. A row that shows nothing and acts at once is never opened for them: they press
+  Enter on it, and not with a key they pressed before the list came to it. A run that waits
+  for the user goes on once the step is done and they are not in the middle of it, in the
+  window or not. The engine says through `internal/views` whether the step's page is open.
+- **The output belongs to the job's pop-up**, which scrolls and copies it. The window draws
+  its last lines in the room below the text.
+- **Before the first poll nothing is known**, so nothing is claimed and nothing begins.
 
 ## Rendering
 
@@ -113,8 +200,8 @@ Poll ──(tea.Cmd)──▶ stateMsg[S] ──▶ Update ──▶ model.state
 ```
 dashScreen  = Inset(terminal gap)  [ header, tab bar, page, footer ]
 page        = Inset(page gap)      Arrange(panels, layout mode, section gap)
-panel       = section → menu rows  |  widget → its Render rows
-modal       = Overlay(box) centred, clipped (keeps the keys and bottom border)
+panel       = section → menu rows  |  widget → its Fields, then its Render rows
+modal       = Overlay(box) centred, clipped (keeps the keys and bottom border); the top one only
 ```
 
 - Below 40x10 a "terminal too small" notice replaces the frame, and no key works
@@ -123,6 +210,8 @@ modal       = Overlay(box) centred, clipped (keeps the keys and bottom border)
   setting can overflow a small terminal.
 - Layout degrades gracefully: side-by-side panels stack on narrow terminals.
 - Width is always measured in cells (`text.Width`), never bytes or runes.
+- A widget's `Fields` are asked for once a frame, before the panels are arranged: a panel
+  with no `MinHeight` asks for as many rows as it has fields, and draws those.
 - The mouse is not captured, so the terminal keeps selection and copy.
 
 ## Navigation
@@ -135,6 +224,13 @@ modal       = Overlay(box) centred, clipped (keeps the keys and bottom border)
   `[12]` (a digit that cannot continue the number starts afresh); Enter opens it.
   Nothing opens by accident and there is no timer.
 - Numbers are unique across the dashboard, enforced at startup.
+- **A row has a name as well**, its ID or that of the view or window it opens, unique among
+  rows and views. `New` lists every row once: the tabs' first, then those of each window
+  after the first row that opens it. `RowRef` walks back along that order to say how to
+  get to a row, so windows that open each other cannot lead it in a circle. `RunRow` runs
+  a row through the same function as a key press, for the row's own place, so the row is
+  held by its task wherever the user is; a row whose action is running at that moment is
+  refused, so two rows that run each other stop.
 
 ## Keys
 
@@ -142,7 +238,7 @@ On a terminal too small to draw the dashboard, the Quit and Force keys end the
 program at once (without `Config.OnForceQuit`) and every other key does nothing.
 Otherwise the dispatch order for a key press is: shortcuts with `ScopeEverywhere`
 (even over a pop-up and ahead of the force-quit keys, so an application can
-rebind them); the force-quit keys (or `Config.OnForceQuit`); the open pop-up; the open view; or
+rebind them); the force-quit keys (or `Config.OnForceQuit`); the pop-up on top; the open view; or
 the page. In a view or subpage, Back and Quit (`q`) both leave (pop the stack);
 Quit only ends the program from a dashboard tab page. On a page: pages-scope
 shortcuts, then option hotkeys, then navigation, then typed digits (or, for a
@@ -202,7 +298,10 @@ on confirm, so a cursor move
 never writes the settings file. The badges of `stdaddons.Toggle`, `Number`, `Pick`
 and `Text` read the `Store` once per refresh tick, and again after a change made
 from a row, because a frame is drawn after every message and a `Store` may parse a
-file on every `Get`. The JSON file store writes atomically
+file on every `Get`. For one that the application keeps, the state is as old as the
+last poll. So the row shows what was saved until a poll that began after the save
+has succeeded: the dashboard numbers its polls, and a refresh asked for during a poll
+means the next one. The JSON file store writes atomically
 (temp file and rename) with mode 0600, and moves an unreadable file aside
 rather than overwriting it.
 
@@ -228,7 +327,9 @@ for the library and for the applications built on it (the charter is in
   documents and the addon templates (`docs.FS`, `templates.FS`), so `go run
   ...@<version> rules` always prints rules that match the API an application
   compiles against. `init` writes the instruction files, `new` scaffolds a feature
-  and says where it goes in the map, `check` lints.
+  and says where it goes in the map, `check` lints. `new app` copies
+  `examples/starter`, an example that is compiled, checked and audited like the
+  others, with its import path changed: there is no second copy to keep right.
 - **The library governs itself.** `api/dashygotui.txt` is a snapshot of the exported
   API (a change needs `CHANGELOG.md`: `make api-check`); `docs/REFERENCE.md` is
   generated from the field doc comments and must match; a scan rejects application
@@ -236,7 +337,9 @@ for the library and for the applications built on it (the charter is in
   application that must pass the same checks.
 - **The consumer simulation** (`scripts/consumer-test.sh`) builds a throw-away
   application on the working tree, scaffolds and places every feature kind, requires
-  a clean `check`, and requires `check` to fail on a bad feature for each rule.
+  a clean `check`, and requires `check` to fail on a bad feature for each rule. Then
+  it goes a newcomer's whole way, from an empty folder and with the commands the
+  README prints.
 
 `dashtest.Audit` covers rendering for an application: every page and view at ten
 sizes, exact frames, and only console-safe characters in TTY mode.

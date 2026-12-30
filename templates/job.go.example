@@ -1,0 +1,26 @@
+package addons
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/CeeSmag/dashygotui/logs"
+	"github.com/CeeSmag/dashygotui/stdaddons"
+
+	"example.com/yourapp/dashboard"
+)
+
+// A row for work that takes a while. It shows how far the work is; opened again it shows
+// what the work writes, and x stops it.
+//
+// Work that is done once and stays done, such as an install, has a Status, read from the
+// state: the job is done when that says ToneGood. Changes lists what the user must accept
+// first, and Rights asks for administrator rights.
+var myFeatureJob = stdaddons.Job[dashboard.State]{
+	Label: "My Feature",
+	// The work belongs in a method of State. It must return when ctx is cancelled.
+	Work: func(ctx context.Context, _ dashboard.State) (string, error) {
+		fmt.Fprintln(logs.TaskOutput(ctx), "What the work writes is shown here.")
+		return "My Feature is done.", nil
+	},
+}

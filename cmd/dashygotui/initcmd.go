@@ -106,7 +106,7 @@ func initCmd(args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	gomod, noMod := os.ReadFile("go.mod") // without one there is no version and no directive
-	directive := hasTool(string(gomod), toolPath)
+	directive := hasTool(string(gomod))
 	v := *version
 	if m := versionRe.FindSubmatch(gomod); v == "" && m != nil {
 		v = string(m[1])
@@ -152,9 +152,9 @@ func initCmd(args []string, stdout, stderr io.Writer) int {
 	return code
 }
 
-// hasTool reports whether a go.mod has a tool directive for the package pkg, on
+// hasTool reports whether a go.mod has the tool directive for this command, on
 // a line of its own or in a tool ( ... ) block.
-func hasTool(gomod, pkg string) bool {
+func hasTool(gomod string) bool {
 	block := "" // the directive whose block the line is in
 	for line := range strings.Lines(gomod) {
 		line, _, _ = strings.Cut(line, "//")
@@ -171,7 +171,7 @@ func hasTool(gomod, pkg string) bool {
 			block = words[0]
 			continue
 		}
-		if len(words) == 2 && words[0] == "tool" && strings.Trim(words[1], "\"`") == pkg {
+		if len(words) == 2 && words[0] == "tool" && strings.Trim(words[1], "\"`") == toolPath {
 			return true
 		}
 	}
@@ -241,7 +241,7 @@ description: Use when adding or changing anything on this application's dashboar
        %[1]s rules
 
 2. Look in the cookbook part of that output for the shortest form. Most addons are a few
-   lines (` + "`Opens`, `Do`, `Modal`, `Row`, `stdaddons.Toggle/Number/Pick/Text`" + `).
+   lines (` + "`Opens`, `Do`, `Modal`, `Row`, `stdaddons.Toggle/Number/Pick/Text`, `stdaddons.Job`" + `).
 3. Add **one new file** in ` + "`addons/`" + ` (` + "`%[1]s new <kind> <name>`" + ` writes a starter
    and says where it goes), then place it in the map, ` + "`addons/addons.go`" + `.
    Edit no other file. If another file really must change, say why in your reply.

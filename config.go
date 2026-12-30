@@ -88,7 +88,9 @@ type Config[S any] struct {
 	Getenv func(string) string
 	// OnForceQuit is called instead of quitting when a force-quit key is
 	// pressed (ctrl+q and ctrl+c by default), for example to open a "Stop and
-	// exit?" confirmation. Return the command to run. It is not called while the
+	// exit?" confirmation. Open that with [Context.PushModal]: the user may be typing
+	// something, which [Context.OpenModal] would throw away. Pressed again, the key opens
+	// it afresh, not twice. Return the command to run. It is not called while the
 	// terminal is too small to draw the dashboard: the key then quits. Optional.
 	OnForceQuit func(*Context[S]) tea.Cmd
 	// OnUnboundKey is called when a key on a page or in a view is not bound to
@@ -113,7 +115,8 @@ type Config[S any] struct {
 	Clock func() time.Time
 	// Timer creates the command that delivers a message after d. Default
 	// [tea.Tick]. It is a test seam: the dashtest package substitutes timers it
-	// can fire on demand, so tests never sleep.
+	// can fire on demand, so tests never sleep. While a task runs it is also called
+	// off the update loop.
 	Timer func(d time.Duration, fn func(time.Time) tea.Msg) tea.Cmd
 	// Exec creates the command that hands the terminal to cmd and, when it
 	// ends, delivers done's message: what [Context.Exec] runs. Default
@@ -135,6 +138,7 @@ type Dashboard[S any] struct {
 	views    map[string]View[S]
 	palettes []theme.Palette
 	hotkeys  map[string]Option[S] // option hotkeys, by key name
+	rows     []placedAt[S]        // every row of the map, see findRow
 
 	link sync.Mutex // guards out
 	out  Sender     // the running program, for Notify
@@ -233,7 +237,7 @@ func New[S any](cfg Config[S]) (*Dashboard[S], error) {
 	for _, v := range reg.views {
 		views[v.ID] = v
 	}
-	return &Dashboard[S]{
+	d := &Dashboard[S]{
 		cfg:      cfg,
 		reg:      reg,
 		keys:     keys,
@@ -241,7 +245,9 @@ func New[S any](cfg Config[S]) (*Dashboard[S], error) {
 		views:    views,
 		palettes: mergePalettes(append(theme.Builtins(), theme.Console()), cfg.Palettes),
 		hotkeys:  hotkeys,
-	}, nil
+	}
+	d.rows = d.placed()
+	return d, nil
 }
 
 // mergePalettes appends extras to base; an extra with an existing ID replaces

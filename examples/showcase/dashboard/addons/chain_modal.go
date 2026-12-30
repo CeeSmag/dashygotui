@@ -7,8 +7,9 @@ import (
 	"github.com/CeeSmag/dashygotui/modal"
 )
 
-// New Project: pop-ups chained into a flow. Each step closes itself and
-// opens the next from its callback: Confirm, then Edit, then Notice.
+// New Project: pop-ups chained into a flow, each opened by the callback of the one
+// before: Confirm, then Edit, then Notice. PushModal opens a step that Esc leads
+// back from; OpenModal ends the flow, because the project is there now.
 
 var chainOption = dashboard.Option{
 	Label: "New Project (3 steps)",
@@ -16,7 +17,7 @@ var chainOption = dashboard.Option{
 		return &modal.Confirm[dashboard.State]{
 			Title: "Step 1 of 3", Lines: []string{"Create a new project?"}, Accept: "Continue",
 			OnAccept: func(c *dashboard.Ctx) tea.Cmd {
-				c.OpenModal(&modal.Edit[dashboard.State]{
+				c.PushModal(&modal.Edit[dashboard.State]{
 					Title: "Step 2 of 3", Help: "Name the project.",
 					Submit: func(c *dashboard.Ctx, name string) tea.Cmd {
 						c.OpenModal(&modal.Notice[dashboard.State]{

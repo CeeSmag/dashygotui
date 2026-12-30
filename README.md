@@ -12,85 +12,101 @@ feature's file and its line in the map; no other file is edited.
 
 ![status: pre-release](https://img.shields.io/badge/status-pre--release-orange)
 
-## A dashboard in four files
+## Start
 
-**`dashboard/dashboard.go`**: the frame: the state, the poll, the short type names.
+You need Go 1.27. In an empty folder, or in the module you want a dashboard in:
 
-```go
-package dashboard
-
-type State struct{ CPU float64 }
-
-type (
-	Map    = dashygotui.Map[State]
-	Page   = dashygotui.Page[State]
-	Panel  = dashygotui.Panel[State]
-	Addon  = dashygotui.Addon[State]
-	Ctx    = dashygotui.Context[State]
-	Option = dashygotui.Option[State]
-	Widget = dashygotui.Widget[State]
-)
-
-func Run(ctx context.Context, st dashygotui.Store, mp Map) (dashygotui.ExitInfo, error) {
-	d, err := dashygotui.New(dashygotui.Config[State]{
-		Title: "My App",
-		Map:   mp,
-		Store: st,
-		Poll:  func(context.Context) (State, error) { return State{CPU: readCPU()}, nil },
-	})
-	if err != nil {
-		return dashygotui.ExitInfo{}, err
-	}
-	return d.Run(ctx)
-}
+```sh
+go run github.com/CeeSmag/dashygotui/cmd/dashygotui@latest new app
+go run .
 ```
 
-**`dashboard/addons/backup_opt.go`**: a feature. This is the whole file: a value.
+That is a running dashboard: live numbers, two actions, a saved setting and a window.
+Quit it with `q`. It is about 200 lines in ten files, and they are the ones to learn
+from:
+
+| File | What to change there |
+| --- | --- |
+| `dashboard/dashboard.go` | `State`, what your dashboard knows, and `poll`, which reads it |
+| `dashboard/addons/<name>_<kind>.go` | one feature each: what it does |
+| `dashboard/addons/addons.go` | the map: which page and panel each feature is in |
+| `main.go` | where the settings are kept |
+
+(In a folder that has Go code already there is no `main.go`; the command prints how to
+open the dashboard from yours.)
+
+Add a feature. The command writes its file and prints the line to add to the map:
+
+| Command | What it adds |
+| --- | --- |
+| `go tool dashygotui new opt restart` | a row that does something |
+| `go tool dashygotui new job backup` | a row for work that takes a while, such as a backup or an install |
+| `go tool dashygotui new setting notify` | a row that is a saved setting |
+| `go tool dashygotui new widget network` | a panel that shows something |
+| `go tool dashygotui new view history` | a full screen, opened from a row |
+| `go tool dashygotui new subpage tools` | a window with panels of its own |
+| `go tool dashygotui new steps setup` | things to be done in order, and a window that leads through them |
+
+To move a feature, move its line in the map. To delete one, delete its file and its
+line. Before you commit:
+
+```sh
+go tool dashygotui check && go test ./...
+```
+
+The [cookbook](docs/COOKBOOK.md) says which of these you want for what, and has the shortest
+form of everything else. `go tool dashygotui init` writes the instruction files for people and
+AI agents.
+
+## What it looks like
+
+A feature is a value in a file of its own. This is one of the starter's two actions:
 
 ```go
-package addons
-
-var backupOpt = dashboard.Option{
-	Label: "Run Backup",
-	Run: func(c *dashboard.Ctx) tea.Cmd { // Run, because it returns a command
-		return c.RunTask("backup", "Backing up...", func(context.Context) (string, error) {
-			return "Backup finished.", runBackup()
+// dashboard/addons/free_memory_opt.go
+var freeMemoryOpt = dashboard.Option{
+	Label: "Free Memory",
+	Run: func(c *dashboard.Ctx) tea.Cmd {
+		return c.RunTask("free_memory", "Freeing memory...", func(context.Context) (string, error) {
+			debug.FreeOSMemory()
+			return "Memory freed.", nil
 		})
 	},
 }
 ```
 
-**`dashboard/addons/addons.go`**: the map. The only file that places anything.
+And this is its map, the only file that places anything:
 
 ```go
-package addons
-
+// dashboard/addons/addons.go
 func Map() dashboard.Map {
-	return dashboard.Map{Pages: []dashboard.Page{
-		{Title: "Monitor", Panels: []dashboard.Panel{{Widget: cpuWidget}}},
-		{Title: "Control", Panels: []dashboard.Panel{
-			{Title: "Quick Actions", Items: []dashboard.Addon{backupOpt}}, // [1]
-		}},
-	}}
+	return dashboard.Map{
+		Pages: []dashboard.Page{
+			{Title: "Overview", Panels: []dashboard.Panel{
+				{Widget: processWidget},
+				{Title: "Actions", Items: []dashboard.Addon{
+					helloOpt,
+					freeMemoryOpt,
+					nameSetting,
+					dashboard.Page{Row: detailsSubpage, Panels: []dashboard.Panel{
+						{Widget: detailsRuntimeSubwidget},
+					}},
+				}},
+			}},
+		},
+	}
 }
 ```
 
-**`main.go`**: passes the map in.
-
-```go
-info, err := dashboard.Run(ctx, st, addons.Map())
-```
-
-Most features are shorter still: an option that opens a view is `Opens: "logs"`,
-one that shows a pop-up is `Modal: ...`, an action with nothing to return is
-`Do: ...`, a view placed as a row is opened by that row, and a saved setting is one
-`stdaddons.Toggle`, `Number`, `Pick` or `Text`. An option that opens a **window**
-is a **subpage**, a plain option in `diag_subpage.go`; everything inside the window
-is named after it (`diag_logs_subopt.go`), and the map opens it, fills it and gives
-every row its number and hotkey. A big dashboard splits the map by page into
-`<name>_map.go` files. Ready-made addons such as the theme picker go in the map directly, with no
-file. `dashygotui new <kind> <name>` writes a starter from [`templates/`](templates/)
-and prints the line to add to the map.
+Most features are shorter: an action with nothing to return is `Do: ...`, an option
+that opens a view is `Opens: "logs"`, one that shows a pop-up is `Modal: ...`, and a
+saved setting is one `stdaddons.Toggle`, `Number`, `Pick` or `Text`. Work that takes a
+while is a `Job`: a row with progress, live output and a way to stop it. An option that
+opens a **window** is a **subpage**, a plain option in `details_subpage.go`; everything
+inside the window is named after it (`details_runtime_subwidget.go`). The map gives
+every row its number and, with `Hotkey`, its key. A big dashboard splits the map by
+page into `<name>_map.go` files. Ready-made addons such as the theme picker go in the
+map directly, with no file.
 
 ## What you get
 
@@ -101,11 +117,17 @@ and prints the line to add to the map.
 - **Windows**: a plain option opens a page of panels of its own, which the map
   fills.
 - **Modals**: edit, confirm, type-the-word, notice, choice list, slider
-  ([`modal`](modal/)).
+  ([`modal`](modal/)). They open over each other, and Esc goes back one. Any row can
+  put a question first (`Ask`).
 - **Full-screen views** (with engine-managed scrolling and enter/leave hooks),
   a compact **fallback** for pages on small terminals, background **tasks**, tick
   hooks, ready-made live graphs (`chart.Stream`, `chart.DualStream`), and
   `Dashboard.Notify()` for pushing updates in from outside the UI.
+- **Work that takes a while** (`stdaddons.Job`): progress, live output, stop, try
+  again, administrator rights, and what to do next (`then`).
+- **Guided setup** ([`steps`](steps/)): things to be done in order, in a window that
+  says what will happen, does it, stops at a failure with the reason and goes on from
+  there. The same list serves later as a check-up.
 - **Keys**: option hotkeys, global shortcuts (including `ctrl+` combinations that
   work over pop-ups), and an overridable force-quit.
 - **Logs**: capture the standard logger and `slog`, and browse them newest first,
@@ -124,8 +146,9 @@ and prints the line to add to the map.
   ([`stdaddons`](stdaddons/), [`theme`](theme/), [`store`](store/)).
 - **Short features.** An option that opens a view, a pop-up or an action is one
   declaration (`Opens`, `Modal`, `Do`); a widget that samples is one value
-  (`Tick`); a saved setting is one line (`stdaddons.Toggle`, `Number`, `Pick`,
-  `Text`).
+  (`Tick`), and one that shows numbers lists its `Fields`; a saved setting is one line
+  (`stdaddons.Toggle`, `Number`, `Pick`, `Text`), also when the application keeps the
+  value itself (`Get`, `Save`).
 - **Deterministic tests** with a fake clock and no sleeping, and a one-call
   `dashtest.Audit` that checks every page and view at every size
   ([`dashtest`](dashtest/)).
@@ -150,32 +173,37 @@ The point of the library is that an application's dashboard code stays tiny. The
 rules that make that so travel with the module, so they reach whoever (or
 whatever) works on an application:
 
-```sh
-# once: a tool directive in go.mod, at the version you use, so the rules match its API
-go get -tool github.com/CeeSmag/dashygotui/cmd/dashygotui@$(go list -m -f '{{.Version}}' github.com/CeeSmag/dashygotui)
+| Command | What it does |
+| --- | --- |
+| `go tool dashygotui init` | writes `AGENTS.md`, `CLAUDE.md` and `GAPS.md` |
+| `go tool dashygotui init -claude` | ...and a Claude Code skill and a check-after-edit hook |
+| `go tool dashygotui rules` | prints the charter, the rules and the cookbook |
+| `go tool dashygotui new opt storage` | writes `storage_opt.go` and prints its line for the map |
+| `go tool dashygotui check` | lints the features (exit 1 on a break) |
+| `go tool dashygotui check -changed` | ...and that adding a feature edits nothing but the map |
 
-go tool dashygotui init             # AGENTS.md, CLAUDE.md, GAPS.md
-go tool dashygotui init -claude     # ...and a Claude Code skill + a check-after-edit hook
-go tool dashygotui rules            # the charter, rules and cookbook
-go tool dashygotui new opt storage  # storage_opt.go from a template, and its line for the map
-go tool dashygotui check            # lint the features (exit 1 on a break)
-go tool dashygotui check -changed   # ...and: adding a feature edits nothing but the map
+`new app` has put the command in `go.mod`, at the version of the library you use, so the
+rules match its API. An application that was started without it adds it once:
+
+```sh
+go get -tool github.com/CeeSmag/dashygotui/cmd/dashygotui@$(go list -m -f '{{.Version}}' github.com/CeeSmag/dashygotui)
 ```
 
-Without the tool directive, `go run github.com/CeeSmag/dashygotui/cmd/dashygotui@<version>`
+Without that tool directive, `go run github.com/CeeSmag/dashygotui/cmd/dashygotui@<version>`
 does the same, and `init` pins that version in the files it writes. After an upgrade,
 or after adding or removing the directive, run the same `init` again: it updates the
 command where those files run it, and nothing else.
 
-Add `check` and a `dashtest.Audit(t, cfg)` test to your own `make check`. If the
-library cannot do something, record a gap instead of working around it; see
-[docs/DESIGN.md](docs/DESIGN.md).
+Add `check`, and a test that calls `dashtest.Audit(t, cfg)`, as `new app` writes one, to
+your own `make check`. If the library cannot do something, record a gap instead of
+working around it; see [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Try it
 
 ```sh
 make run        # the showcase: every feature of the library, on six pages
-make run-demo   # the small quickstart
+make run-demo   # a small demo, on three pages
+go run ./examples/starter      # what `new app` writes
 go run ./examples/buildwatch   # a second, unrelated app in the short forms
 make example    # build the showcase into bin/showcase
 make help       # every target, including cross-compiling with `make dist`
@@ -183,9 +211,10 @@ make help       # every target, including cross-compiling with `make dist`
 
 The [showcase](examples/showcase/) uses every feature; [`examples/README.md`](examples/README.md)
 maps each feature to the file that shows it. [`buildwatch`](examples/buildwatch/) is a
-second, unrelated application written entirely in the short forms, and
-[`demo`](examples/demo/) is the small quickstart. `DASHYGOTUI_TTY=1 go run ./examples/demo`
-shows the console symbol set.
+second, unrelated application written entirely in the short forms,
+[`demo`](examples/demo/) is a small one on three pages, and
+[`starter`](examples/starter/) is the one that `new app` copies.
+`DASHYGOTUI_TTY=1 go run ./examples/demo` shows the console symbol set.
 
 ## Docs
 

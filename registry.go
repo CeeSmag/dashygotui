@@ -45,7 +45,7 @@ func (v View[S]) register(r *registry[S], site string) {
 		r.fail(site, "view has no ID")
 		ok = false
 	case r.viewIDs[v.ID] != "":
-		r.fail(site, "duplicate view ID %q (first registered at %s)", v.ID, r.viewIDs[v.ID])
+		r.fail(site, "duplicate view ID %q (first registered at %s): give one of them an ID of its own", v.ID, r.viewIDs[v.ID])
 		ok = false
 	}
 	if strings.TrimSpace(v.Title) == "" {
@@ -105,6 +105,10 @@ func (s Shortcut[S]) register(r *registry[S], site string) {
 	}
 	if n := s.actions(); n != 1 {
 		r.fail(site, "shortcut %q needs exactly one of Run, Do, Opens and Modal, has %d", s.Key, n)
+		ok = false
+	}
+	if msg := askProblem(s.Ask, s.Run, s.Do); msg != "" {
+		r.fail(site, "shortcut %q %s", s.Key, msg)
 		ok = false
 	}
 	if !ok {

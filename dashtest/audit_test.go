@@ -8,10 +8,13 @@ import (
 	"sync"
 	"testing"
 
+	tea "charm.land/bubbletea/v2"
+
 	"github.com/CeeSmag/dashygotui"
 	"github.com/CeeSmag/dashygotui/dashtest"
 	"github.com/CeeSmag/dashygotui/internal/collect"
 	"github.com/CeeSmag/dashygotui/modal"
+	"github.com/CeeSmag/dashygotui/panel"
 )
 
 type auditState struct{}
@@ -79,6 +82,45 @@ func addWidget(c *dashygotui.Config[auditState], w dashygotui.Widget[auditState]
 func TestAuditPassesAWellBehavedDashboard(t *testing.T) {
 	if errs := audit(t, goodConfig(), dashtest.WalkOptions()); len(errs) != 0 {
 		t.Errorf("a good dashboard failed the audit:\n%s", strings.Join(errs, "\n"))
+	}
+}
+
+// newFormsConfig is goodConfig with rows that have a Status and a name, a widget of
+// Fields, and a window; its texts end in mark.
+func newFormsConfig(mark string) dashygotui.Config[auditState] {
+	type option = dashygotui.Option[auditState]
+	cfg := goodConfig()
+	pct := 41.5
+	status := func(tone dashygotui.Tone, words string) func(auditState) dashygotui.Status {
+		return func(auditState) dashygotui.Status { return dashygotui.Status{Tone: tone, Text: words + mark} }
+	}
+	addWidget(&cfg, dashygotui.Widget[auditState]{Title: "Fields", Fields: func(c *actx) []panel.Field {
+		return []panel.Field{
+			{Label: "Load", Meter: &pct, More: []string{"3 of 8"}, Note: "a note" + mark},
+			{Label: "See", Value: c.RowRef("inside")},
+			{Label: "Error", Value: strings.Repeat("a long line of text ", 20)},
+		}
+	}})
+	collect.From(cfg).Add(
+		option{ID: "good", Label: "Good", Status: status(dashygotui.ToneGood, "Running"), Do: func(c *actx) { c.Flash("See " + c.RowRef("inside")) }},
+		option{ID: "bad", Label: "Bad", Status: status(dashygotui.ToneDanger, "a reason that is much too long for the row it is shown in"),
+			Ask: func(*actx) dashygotui.Modal[auditState] { return &modal.Confirm[auditState]{Title: "Sure?"} }, Do: func(*actx) {}},
+		option{Label: "Again", Status: status(dashygotui.ToneMuted, "Off"), Run: func(c *actx) tea.Cmd { return c.RunRow("bad") }},
+		dashygotui.Page[auditState]{Title: "Window", Panels: []dashygotui.Panel[auditState]{{Title: "Inside", Items: []dashygotui.Addon[auditState]{
+			option{ID: "inside", Label: "Inside", Status: status(dashygotui.ToneWarn, "not applied"), Do: func(*actx) {}}}}}},
+	)
+	return cfg
+}
+
+func TestAuditCoversStatusFieldsAndNamesOfRows(t *testing.T) {
+	if errs := audit(t, newFormsConfig(""), dashtest.WalkOptions()); len(errs) != 0 {
+		t.Errorf("a good dashboard failed the audit:\n%s", strings.Join(errs, "\n"))
+	}
+	errs := strings.Join(audit(t, newFormsConfig(" \u2713")), "\n")
+	for _, where := range []string{"page p (tty)", "Window (tty)"} { // the page's rows and fields, and the window's row
+		if !strings.Contains(errs, where+" drew") {
+			t.Errorf("a symbol the console cannot show is not reported for %s:\n%s", where, errs)
+		}
 	}
 }
 

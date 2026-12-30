@@ -3,6 +3,7 @@ package guard
 import (
 	"go/ast"
 	"go/token"
+	"go/types"
 )
 
 // The rules for an addons package as a whole about its values (docs/DESIGN.md,
@@ -34,7 +35,9 @@ func valueFindings(files []Source) []Finding {
 					for _, id := range vs.Names {
 						names[id.Name] = true
 					}
-					if msg := valueSpecProblem(s, vs); msg != "" {
+					if l, ok := stepListOf(s, vs); ok {
+						at("A3", s, vs, l.name+" is a list of steps, which places other features: that is a piece of the map, not a feature", l.hint())
+					} else if msg := valueSpecProblem(s, vs); msg != "" {
 						at("A3", s, vs, msg, "declare one unexported addon per var, as a composite literal")
 					}
 				}
@@ -78,14 +81,70 @@ func valueFindings(files []Source) []Finding {
 	return out
 }
 
-// valueSpecProblem says what is wrong with a top-level var of an addons package
-// with a generated list, or "" when it is a proper addon value.
+// stepList is a steps.List declared as a top-level variable.
+type stepList struct {
+	in    Source
+	name  string
+	value *ast.CompositeLit
+}
+
+// stepLists are those of files.
+func stepLists(files []Source) []stepList {
+	var out []stepList
+	for _, s := range files {
+		for _, d := range s.File.Decls {
+			if gd, ok := d.(*ast.GenDecl); ok && gd.Tok == token.VAR {
+				for _, spec := range gd.Specs {
+					if l, ok := stepListOf(s, spec.(*ast.ValueSpec)); ok {
+						out = append(out, l)
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
+// stepListOf is the list of steps that vs declares: a steps.List, or the Steps that a
+// dashboard package calls it.
+func stepListOf(s Source, vs *ast.ValueSpec) (stepList, bool) {
+	if len(vs.Names) != 1 || len(vs.Values) != 1 {
+		return stepList{}, false
+	}
+	lit, ok := vs.Values[0].(*ast.CompositeLit)
+	if !ok {
+		return stepList{}, false
+	}
+	t := lit.Type
+	if generic, ok := t.(*ast.IndexExpr); ok {
+		t = generic.X
+	}
+	sel, ok := t.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "Steps" &&
+		!isPkgType(sel, aliasOf(s.File, func(p string) bool { return p == libraryPath+"/steps" }), "List") {
+		return stepList{}, false
+	}
+	return stepList{in: s, name: vs.Names[0].Name, value: lit}, true
+}
+
+// hint says how the list is written.
+func (l stepList) hint() string {
+	return "write it as a function in the map, func " + l.name + "() " + types.ExprString(l.value.Type) +
+		" { return ... }, in " + MapFile + " or a <name>_map.go file, and call it where it is placed"
+}
+
+// holds reports whether f is about something in the list.
+func (l stepList) holds(f Finding) bool {
+	return f.File == l.in.Rel && l.in.Line(l.value.Pos()) <= f.Line && f.Line <= l.in.Line(l.value.End())
+}
+
+// valueSpecProblem says what is wrong with a top-level var of an addons package, or ""
+// when it is a proper addon value. That its file has another name than a feature's is
+// for A1 to say.
 func valueSpecProblem(s Source, vs *ast.ValueSpec) string {
 	switch {
 	case IsMapFile(s.Rel):
 		return "package-level variable " + joinNames(vs.Names) + " in the map: the map places addons, each declared in its own file"
-	case !IsFeatureFile(s.Rel):
-		return "package-level variable " + joinNames(vs.Names) + " outside an addon file"
 	case len(vs.Names) != 1 || len(vs.Values) != 1:
 		return "package-level variables " + joinNames(vs.Names) + " declared together: declare one addon per var"
 	case vs.Names[0].Name == "_":

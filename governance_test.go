@@ -95,9 +95,11 @@ func referenceText(t *testing.T) string {
 		title, dir string
 		types      []string
 	}{
-		{"Package dashygotui", ".", []string{"Config", "Map", "Page", "Panel", "Option", "Widget", "View", "ViewPanel", "Shortcut", "Hook"}},
+		{"Package dashygotui", ".", []string{"Config", "Map", "Page", "Panel", "Option", "Widget", "View", "ViewPanel", "Shortcut", "Hook", "Status", "RunFirst", "Task"}},
 		{"Package modal", "modal", []string{"Edit", "Confirm", "Typed", "Notice", "Choice", "Slider"}},
-		{"Package stdaddons", "stdaddons", []string{"Toggle", "Number", "Pick", "Text", "ThemePicker", "RefreshRatePicker", "SpacingMenu", "DisplayPicker", "BackgroundPicker", "TransparencyToggle", "LogView", "DirBrowser"}},
+		{"Package stdaddons", "stdaddons", []string{"Toggle", "Number", "Pick", "Text", "ThemePicker", "RefreshRatePicker", "SpacingMenu", "DisplayPicker", "BackgroundPicker", "TransparencyToggle", "LogView", "DirBrowser", "Job"}},
+		{"Package steps", "steps", []string{"List"}},
+		{"Package panel", "panel", []string{"Field"}},
 	} {
 		body, err := guard.FieldReference(part.dir, part.types...)
 		if err != nil {

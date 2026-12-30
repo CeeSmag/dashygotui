@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -24,6 +25,7 @@ import (
 	"github.com/CeeSmag/dashygotui/logs"
 	"github.com/CeeSmag/dashygotui/modal"
 	"github.com/CeeSmag/dashygotui/panel"
+	"github.com/CeeSmag/dashygotui/store"
 	"github.com/CeeSmag/dashygotui/theme"
 )
 
@@ -39,6 +41,7 @@ type Process struct {
 // it. It is synthetic data so the showcase runs anywhere.
 type State struct {
 	At        time.Time
+	Practice  *Practice
 	CPU       float64 // percent
 	Mem       float64 // percent
 	Disk      float64 // percent
@@ -48,6 +51,11 @@ type State struct {
 	Requests  int
 	Events    int // events pushed in from outside the UI; see feed
 	Processes []Process
+
+	Outage   bool // the simulated one: while it lasts, Poll fails
+	HasToken bool
+
+	store dashygotui.Store // where the application keeps these two
 }
 
 // Logs collects the application's log output. main diverts the standard logger
@@ -99,14 +107,44 @@ type (
 	Hook = dashygotui.Hook[State]
 )
 
-// OutageKey is the Store key that makes Poll fail, to show a stale dashboard.
-const OutageKey = "sim.outage"
+// The Store keys of the settings that the application keeps.
+const (
+	outageKey = "sim.outage"
+	tokenKey  = "token.set"
+)
 
 // What the addons do with the application goes through State: the addon files
 // use nothing of this package but its types.
 
-// OutageKey is the Store key that makes Poll fail.
-func (State) OutageKey() string { return OutageKey }
+// SetOutage starts or ends a simulated outage.
+func (s State) SetOutage(on bool) (string, error) {
+	if err := s.store.Set(outageKey, on); err != nil {
+		return "", err
+	}
+	if on {
+		return "Outage started: the next poll fails", nil
+	}
+	return "Outage over", nil
+}
+
+// SetToken accepts an API token. This demo keeps only that there is one.
+func (s State) SetToken(token string) (string, error) {
+	if strings.ContainsAny(token, " \t") {
+		return "", errors.New("a token has no spaces in it")
+	}
+	if err := s.store.Set(tokenKey, true); err != nil {
+		return "", err
+	}
+	return "Token accepted.", nil
+}
+
+// kept returns a State with what the application keeps in st.
+func kept(st dashygotui.Store) State {
+	s := State{store: st}
+	_, _ = st.Get(outageKey, &s.Outage)
+	_, _ = st.Get(tokenKey, &s.HasToken)
+	return s
+}
 
 // Logger returns the structured logger of a category ("net", "disk", "auth",
 // "ui"), whose entries the Logs view shows on a tab of their own, or the
@@ -134,6 +172,7 @@ type Options struct {
 	// application.
 	Map        Map
 	Store      dashygotui.Store
+	Pace       time.Duration // of the guided setup's invented work, see withPractice
 	Glyphs     dashygotui.GlyphMode
 	Background dashygotui.BackgroundMode
 	Palette    string
@@ -162,10 +201,14 @@ func Solarized() theme.Palette {
 // pages show is the map, o.Map (addons/addons.go).
 func Config(o Options) dashygotui.Config[State] {
 	st := o.Store
-	return dashygotui.Config[State]{
+	if st == nil {
+		st = store.NewMemory()
+	}
+	return withPractice(o.Pace, dashygotui.Config[State]{
 		Title:    "Showcase",
 		Map:      o.Map,
 		Store:    st,
+		Initial:  kept(st),
 		Poll:     poll(time.Now(), st, o.Events),
 		Interval: time.Second,
 
@@ -184,7 +227,7 @@ func Config(o Options) dashygotui.Config[State] {
 		// ctrl+c is the library's force-quit key. Ask before quitting. (ctrl+q is
 		// a global shortcut of its own: see stop_shortcut.go.)
 		OnForceQuit: func(c *Ctx) tea.Cmd {
-			c.OpenModal(&modal.Confirm[State]{
+			c.PushModal(&modal.Confirm[State]{ // over what the user may be typing
 				Title:    "Quit the dashboard?",
 				Lines:    []string{"The service keeps running. Use ctrl+q to stop it as well."},
 				Accept:   "Quit",
@@ -209,7 +252,7 @@ func Config(o Options) dashygotui.Config[State] {
 				{Text: th.Green.Render(c.Now().Format("15:04:05")), Prio: 80},
 			}
 		},
-	}
+	})
 }
 
 // Run shows the dashboard and returns why it ended. While it runs, a feed
@@ -256,15 +299,12 @@ func feed(ctx context.Context, d *dashygotui.Dashboard[State], events *atomic.In
 }
 
 // poll returns a function that produces gently moving synthetic readings. It
-// fails while the simulated outage flag is set in the store.
+// fails while the simulated outage lasts.
 func poll(start time.Time, st dashygotui.Store, events *atomic.Int64) func(context.Context) (State, error) {
 	requests := 0
 	return func(context.Context) (State, error) {
-		var outage bool
-		if st != nil {
-			_, _ = st.Get(OutageKey, &outage)
-		}
-		if outage {
+		s := kept(st)
+		if s.Outage {
 			return State{}, errors.New("backend unreachable (simulated outage)")
 		}
 		now := time.Now()
@@ -274,18 +314,17 @@ func poll(start time.Time, st dashygotui.Store, events *atomic.Int64) func(conte
 			pushed = int(events.Load())
 		}
 		requests += 3 + int(2*math.Sin(t/3)+2)
-		return State{
-			At:        now,
-			CPU:       percent(38 + 26*math.Sin(t/7) + 8*math.Sin(t*1.7)),
-			Mem:       percent(54 + 6*math.Sin(t/19)),
-			Disk:      percent(71 + 0.2*math.Sin(t/60)),
-			NetIn:     math.Max(0, 420_000+380_000*math.Sin(t/5)+90_000*math.Sin(t*2.3)),
-			NetOut:    math.Max(0, 120_000+100_000*math.Sin(t/6+1)),
-			Uptime:    now.Sub(start),
-			Requests:  requests,
-			Events:    pushed,
-			Processes: processes(t),
-		}, nil
+		s.At = now
+		s.CPU = percent(38 + 26*math.Sin(t/7) + 8*math.Sin(t*1.7))
+		s.Mem = percent(54 + 6*math.Sin(t/19))
+		s.Disk = percent(71 + 0.2*math.Sin(t/60))
+		s.NetIn = math.Max(0, 420_000+380_000*math.Sin(t/5)+90_000*math.Sin(t*2.3))
+		s.NetOut = math.Max(0, 120_000+100_000*math.Sin(t/6+1))
+		s.Uptime = now.Sub(start)
+		s.Requests = requests
+		s.Events = pushed
+		s.Processes = processes(t)
+		return s, nil
 	}
 }
 

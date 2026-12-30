@@ -2,6 +2,7 @@ package dashygotui
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -17,6 +18,10 @@ import (
 // the page decides. While the terminal is too small to show any of them, the
 // quit keys quit and nothing else works.
 func (m *model[S]) onKey(msg tea.KeyPressMsg) tea.Cmd {
+	if msg.String() == "alt+esc" { // two Esc that have arrived together
+		msg = tea.KeyPressMsg{Code: tea.KeyEscape}
+	}
+	m.keyPressed(msg.String())
 	if m.tooSmall() {
 		if key.Matches(msg, m.d.keys.Quit, m.d.keys.Force) {
 			return m.quit(ExitInfo{})
@@ -29,17 +34,17 @@ func (m *model[S]) onKey(msg tea.KeyPressMsg) tea.Cmd {
 	for _, s := range m.d.reg.shortcuts {
 		if s.Scope == ScopeEverywhere && s.Key == name {
 			m.digits = ""
-			return s.run(m.ctx)
+			return m.openOnce(opener{key: s.Key}, s.Modal, s.Ask, func() tea.Cmd { return s.run(m.ctx) })
 		}
 	}
 	if key.Matches(msg, m.d.keys.Force) {
 		m.digits = ""
 		if f := m.d.cfg.OnForceQuit; f != nil {
-			return f(m.ctx)
+			return m.askForceQuit(f)
 		}
 		return m.quit(ExitInfo{})
 	}
-	if m.modal != nil {
+	if len(m.popups) > 0 {
 		return m.modalKey(msg)
 	}
 	if m.view != "" {
@@ -55,36 +60,47 @@ func (m *model[S]) tooSmall() bool {
 	return known && (m.cols < layout.MinCols || m.rows < layout.MinRows)
 }
 
-// modalKey gives a pop-up the key, after scrolling it when it can scroll. Esc never
-// scrolls, whatever it is bound to: it is the way out.
+// modalKey gives a pop-up the key, after scrolling it when it can scroll, unless the key
+// cannot have been meant for it; see [Context.PushModal]. Esc never scrolls, whatever it is
+// bound to: it is the way out.
 func (m *model[S]) modalKey(msg tea.KeyPressMsg) tea.Cmd {
-	if sm, ok := m.modal.(ScrollableModal[S]); ok && msg.String() != "esc" && m.scrollKey(msg, sm) {
+	top, name := m.topPopup(), msg.String()
+	if top.early(name, m.now()) || top.sudden && name != "esc" {
+		if !m.flashBad { // an error has to stay
+			m.setFlash("One moment: this has only just opened.", false, FlashHint)
+		}
 		return nil
 	}
-	return m.modal.HandleKey(m.ctx, msg)
+	if sm, ok := top.modal.(ScrollableModal[S]); ok && name != "esc" && m.scrollKey(msg, sm) {
+		return nil
+	}
+	defer m.startCallback(top, false)()
+	return top.modal.HandleKey(m.ctx, msg)
 }
 
 // scrollKey scrolls a scrollable modal and reports whether it used the key.
 func (m *model[S]) scrollKey(msg tea.KeyPressMsg, sm ScrollableModal[S]) bool {
 	k := m.d.keys
-	limit := sm.ScrollMax(m.ctx, Size{Cols: m.cols, Rows: m.rows})
-	switch {
-	case key.Matches(msg, k.Up):
-		m.modalScroll--
-	case key.Matches(msg, k.Down):
-		m.modalScroll++
-	case key.Matches(msg, k.PageUp):
-		m.modalScroll -= 5
-	case key.Matches(msg, k.PageDown):
-		m.modalScroll += 5
-	case key.Matches(msg, k.Home):
-		m.modalScroll = 0
-	case key.Matches(msg, k.End):
-		m.modalScroll = limit
-	default:
+	if !key.Matches(msg, k.Up, k.Down, k.PageUp, k.PageDown, k.Home, k.End) {
 		return false
 	}
-	m.modalScroll = min(max(m.modalScroll, 0), max(limit, 0))
+	limit := max(sm.ScrollMax(m.ctx, Size{Cols: m.cols, Rows: m.rows}), 0)
+	at := min(m.topPopup().scroll, limit) // the text may have become shorter since
+	switch {
+	case key.Matches(msg, k.Up):
+		at--
+	case key.Matches(msg, k.Down):
+		at++
+	case key.Matches(msg, k.PageUp):
+		at -= 5
+	case key.Matches(msg, k.PageDown):
+		at += 5
+	case key.Matches(msg, k.Home):
+		at = 0
+	case key.Matches(msg, k.End):
+		at = limit
+	}
+	m.topPopup().scroll = min(max(at, 0), limit)
 	return true
 }
 
@@ -306,17 +322,28 @@ func (m *model[S]) activate() tea.Cmd {
 
 // runRow runs a row of the page or window on screen, unless a task it started
 // is still running: pressing Enter twice on "Restart" must not restart twice.
-func (m *model[S]) runRow(o Option[S]) tea.Cmd {
-	row := m.rowOf(o)
-	if m.busy(row) {
+func (m *model[S]) runRow(o Option[S]) tea.Cmd { return m.runRowAt(o, m.rowOf(o)) }
+
+// runRowAt is [model.runRow] for a row anywhere. A row whose action is running at this
+// moment is not run again either: two rows that run each other would never end. Nor is one
+// with a question open that its action has asked.
+func (m *model[S]) runRowAt(o Option[S], row rowID) tea.Cmd {
+	if m.busy(row) || slices.Contains(m.opening, row) {
 		m.setFlash(o.Label+" is still running.", false, FlashHint)
 		m.flashRow = row
 		return nil
 	}
-	if o.Run != nil || o.Do != nil { // a row that only opens something is never busy
-		defer m.actFor(row)()
+	if slices.ContainsFunc(m.popups, func(p *popup[S]) bool { return p.row == row }) {
+		return nil
 	}
-	return o.run(m.ctx)
+	m.opening = append(m.opening, row)
+	defer func() { m.opening = m.opening[:len(m.opening)-1] }()
+	return m.openOnce(opener{row: row}, o.Modal, o.Ask, func() tea.Cmd {
+		if o.Run != nil || o.Do != nil { // a row that only opens something is never busy
+			defer m.actFor(row)()
+		}
+		return o.run(m.ctx)
+	})
 }
 
 // typeDigit extends the number being typed and moves the cursor to the option

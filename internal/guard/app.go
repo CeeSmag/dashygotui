@@ -135,6 +135,7 @@ func Rules() map[string]string {
 		"A12": "an addons package has no init()",
 		"A13": "every addon of a feature file is placed in the map, addons.go, exactly once",
 		"A14": "a window opens from a <name>_subpage.go option, and its elements, named <name>_<element>_sub<kind>.go, are placed inside it and nowhere else",
+		"A15": "a row named in a text with RowRef, or run with RunRow, is one that something has the ID of",
 		"C1":  "a change that adds a feature edits no other Go file than the map (dashygotui check -changed)",
 		"G1":  "a //dashygotui:gap marker says where the gap is recorded",
 		"X1":  "a //dashygotui:allow comment names a rule and gives a reason",
@@ -143,10 +144,10 @@ func Rules() map[string]string {
 
 // CheckApp applies the application rules to the sources of an application. The
 // addon rules apply to files in a directory named addons: A1 to A4, A6, A9, A12
-// and A13 only there. A5 (raw styles), A7 and A8 apply to every file that
-// imports the library as well, because a workaround is as likely to live in the
-// dashboard package as in an addon. The gap markers are collected from every
-// file.
+// to A14 only there. A5 (raw styles), A7, A8 and A15 (names of rows) apply to every
+// file that imports the library as well, because a workaround or a mistake is as
+// likely to live in the dashboard package as in an addon. The gap markers are
+// collected from every file.
 func CheckApp(srcs []Source) Report {
 	var rep Report
 	byDir := map[string][]Source{}
@@ -172,6 +173,7 @@ func CheckApp(srcs []Source) Report {
 		rep.add(Source{}, mapFindings(d, files, srcs), files...)
 		rep.add(Source{}, valueFindings(files), files...)
 	}
+	rep.add(Source{}, refFindings(srcs), srcs...)
 	rep.sort()
 	return rep
 }

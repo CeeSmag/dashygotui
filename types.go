@@ -6,6 +6,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	"github.com/CeeSmag/dashygotui/internal/tones"
 	"github.com/CeeSmag/dashygotui/layout"
 	"github.com/CeeSmag/dashygotui/theme"
 )
@@ -151,8 +152,10 @@ const (
 	ScopePages Scope = iota
 	// ScopeEverywhere makes the shortcut work on pages, in views and over
 	// pop-ups, taking precedence over everything else, including the force-quit
-	// keys. Like every key but those that quit, it does nothing while the
-	// terminal is too small to draw the dashboard.
+	// keys. Its Modal or Ask opens over an open pop-up, which keeps what was typed
+	// into it; pressed again while that is up, the key does nothing. With only a Run
+	// or Do it is called every time. Like every key but those that quit, it does
+	// nothing while the terminal is too small to draw the dashboard.
 	ScopeEverywhere
 )
 
@@ -208,22 +211,7 @@ const (
 )
 
 // style is the theme's style for the tone.
-func (t Tone) style(th *theme.Theme) lipgloss.Style {
-	switch t {
-	case ToneDanger:
-		return th.Red
-	case ToneWarn:
-		return th.Orange.Bold(true)
-	case ToneInfo:
-		return th.Border.Bold(true)
-	case ToneGood:
-		return th.Green
-	case ToneMuted:
-		return th.Muted
-	default:
-		return th.Key
-	}
-}
+func (t Tone) style(th *theme.Theme) lipgloss.Style { return tones.Style(th, int(t)) }
 
 // Hint is one entry of the footer's key strip: "[Key] Label".
 type Hint struct {
@@ -269,10 +257,16 @@ type Shortcut[S any] struct {
 	Opens string
 	// Modal returns a pop-up to open.
 	Modal func(*Context[S]) Modal[S]
+	// Ask returns a question to put before Run or Do: a [modal.Confirm] with no
+	// OnAccept, say, or nil when there is nothing to ask this time. See
+	// [Context.Ask]. Optional.
+	Ask func(*Context[S]) Modal[S]
 }
 
 // actions counts how many of Run, Do, Opens and Modal are set.
 func (s Shortcut[S]) actions() int { return actionCount(s.Run, s.Do, s.Opens, s.Modal) }
 
 // run performs the shortcut's action.
-func (s Shortcut[S]) run(c *Context[S]) tea.Cmd { return runAction(c, s.Run, s.Do, s.Opens, s.Modal) }
+func (s Shortcut[S]) run(c *Context[S]) tea.Cmd {
+	return runAction(c, s.Ask, s.Run, s.Do, s.Opens, s.Modal)
+}

@@ -67,6 +67,24 @@ func pickerConfig(term string, items ...dashygotui.Addon[state]) dashygotui.Conf
 	}
 }
 
+// The row says how the choice stands, and goes by the browser's ID.
+func TestDirBrowserRow(t *testing.T) {
+	b := picker("folder", t.TempDir(), new([]string))
+	b.Label = "Choose Folder"
+	b.Status = func(state) dashygotui.Status { return dashygotui.Status{Tone: dashygotui.ToneDanger, Text: "Not set"} }
+	c := pickerConfig("xterm", b)
+	c.Map.Shortcuts = []dashygotui.Shortcut[state]{
+		{Key: "r", Do: func(c *dashygotui.Context[state]) { c.Flash("First " + c.RowRef("folder")) }},
+		{Key: "o", Run: func(c *dashygotui.Context[state]) tea.Cmd { return c.RunRow("folder") }},
+	}
+	d := dashtest.New(t, c, 80, 24)
+	d.RequireContains("[✗ Not set]")
+	d.Press("r")
+	d.RequireContains("First [1] Choose Folder")
+	d.Press("o")
+	d.RequireContains("Space  select")
+}
+
 func TestDirBrowserSearchThenSpaceSelects(t *testing.T) {
 	root := dirTree(t, "alpha/", "backup/jan/", "music/", "zoo/")
 	var picked []string
@@ -465,5 +483,36 @@ func TestDirBrowserSaysWhySpaceDoesNothing(t *testing.T) {
 	d.Press("space")
 	if len(picked) != 1 {
 		t.Errorf("selected %q, want one directory", picked)
+	}
+}
+
+func TestDirBrowserSearchTakesAPaste(t *testing.T) {
+	root := dirTree(t, "alpha/", "my photos/", "beta/")
+	var picked []string
+	d := dashtest.New(t, pickerConfig("xterm", picker("Pick", root, &picked)), 120, 30)
+	paste := func(text string) { d.Send(tea.PasteMsg{Content: text}) }
+	d.Press("enter")
+	d.RequireContains("alpha", "my photos")
+	before := d.Screen()
+	for _, text := range []string{"q", "b", "\n", " ", "enter"} { // no keys while nobody searches
+		paste(text)
+		if d.Screen() != before {
+			t.Fatalf("pasting %q did something:\n%s", text, d.Screen())
+		}
+	}
+	d.Press("ctrl+s")
+	d.Type("m")
+	paste("y ph\u200boto\n")
+	d.RequireContains("Search: my photo", "my photos")
+	d.RequireAbsent("alpha")
+	paste(strings.Repeat("x", 100_000)) // no name is so long
+	d.Press("esc", "ctrl+s", "ctrl+d")
+	d.RequireContains("New Directory")
+	paste("new\n")
+	d.RequireContains("› new")
+	d.Press("esc")
+	d.RequireContains("alpha", "my photos") // the field took it, not the search
+	if len(picked) != 0 {
+		t.Errorf("picked %q", picked)
 	}
 }

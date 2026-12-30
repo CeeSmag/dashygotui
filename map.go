@@ -82,7 +82,7 @@ func (h Hotkey[S]) Addons() []Addon[S] { return []Addon[S]{h} }
 // isWidget reports whether the panel holds a widget, as opposed to rows.
 func (p Panel[S]) isWidget() bool {
 	w := p.Widget
-	return w.Render != nil || w.Title != "" || w.Tick != nil || w.Badge != nil
+	return w.Render != nil || w.Fields != nil || w.Title != "" || w.Tick != nil || w.Badge != nil
 }
 
 // Addons implements [Addon], so a page can be a row of a panel: a sub-page.
@@ -100,7 +100,8 @@ type mapper[S any] struct {
 	reg     *registry[S]
 	hot     *Hotkey[S] // a hotkey waiting for the row it was given to
 	pages   []pageDef[S]
-	subRows []placedRow[S] // the rows of sub-pages, for checking what they open
+	subRows []placedRow[S]    // the rows of sub-pages, for checking what they open
+	rowIDs  map[string]string // an option's own ID -> place
 }
 
 // placedRow is a row with the place it was put.
@@ -124,7 +125,7 @@ func newScope[S any](global bool) *scope[S] {
 
 // compileMap checks mp and turns it into pages and registered addons.
 func compileMap[S any](mp Map[S]) mapped[S] {
-	c := &mapper[S]{reg: newRegistry[S]()}
+	c := &mapper[S]{reg: newRegistry[S](), rowIDs: map[string]string{}}
 	for i, s := range mp.Shortcuts {
 		s.register(c.reg, fmt.Sprintf("Map.Shortcuts[%d]", i))
 	}
@@ -228,8 +229,8 @@ func (c *mapper[S]) widget(pn Panel[S], path string) (Widget[S], bool) {
 		c.reg.fail(path, "widget has no Title")
 		ok = false
 	}
-	if w.Render == nil {
-		c.reg.fail(path, "widget %q has no Render", w.Title)
+	if w.Render == nil && w.Fields == nil {
+		c.reg.fail(path, "widget %q has no Render or Fields", w.Title)
 		ok = false
 	}
 	if !ok {
@@ -340,9 +341,9 @@ func (c *mapper[S]) opener(r Option[S], title, id, path string, sc *scope[S]) []
 	return c.row(r, path, sc)
 }
 
-// rowZero reports whether r says nothing about how a row looks or acts.
+// rowZero reports whether r says nothing about a row.
 func rowZero[S any](r Option[S]) bool {
-	return r.Label == "" && r.Badge == nil && r.Note == "" && r.actions() == 0
+	return r.ID == "" && r.Label == "" && r.Badge == nil && r.Status == nil && r.Note == "" && r.Help == "" && r.Ask == nil && r.actions() == 0
 }
 
 // view registers a view and reports whether it was valid.
@@ -353,7 +354,11 @@ func (c *mapper[S]) view(v View[S], path string) bool {
 	}
 	before := len(c.reg.errs)
 	v.register(c.reg, path)
-	return len(c.reg.errs) == before
+	ok := len(c.reg.errs) == before
+	if first := c.rowIDs[v.ID]; first != "" { // the other way round is in row
+		c.reg.fail(path, "view %q reuses the ID of a row (first used at %s)", v.ID, first)
+	}
+	return ok
 }
 
 // row checks one option and numbers it.
@@ -365,6 +370,9 @@ func (c *mapper[S]) row(o Option[S], path string, sc *scope[S]) []Option[S] {
 	}
 	if strings.TrimSpace(o.Label) == "" {
 		fail("option has no Label")
+	}
+	if msg := askProblem(o.Ask, o.Run, o.Do); msg != "" {
+		fail("option %q %s", o.Label, msg)
 	}
 	if n := o.actions(); n != 1 {
 		fail("option %q needs exactly one of Run, Do, Opens and Modal, has %d", o.Label, n)
@@ -385,6 +393,13 @@ func (c *mapper[S]) row(o Option[S], path string, sc *scope[S]) []Option[S] {
 			if sc.global {
 				c.reg.hotkeys[hk] = path
 			}
+		}
+	}
+	if o.ID != "" && o.ID != o.Opens { // a row goes by the ID of what it opens anyway
+		if first := cmp.Or(c.rowIDs[o.ID], c.reg.viewIDs[o.ID]); first != "" {
+			fail("option %q reuses ID %q (first used at %s)", o.Label, o.ID, first)
+		} else {
+			c.rowIDs[o.ID] = path
 		}
 	}
 	n := sc.next

@@ -14,9 +14,11 @@ import (
 	"github.com/CeeSmag/dashygotui/panel"
 )
 
-// Ping Host: a custom pop-up that is also a dashygotui.ResultModal. It
-// starts a background task with RunTask and receives that task's result in
-// OnResult, while it stays open, instead of the footer showing it.
+// Ping Host: a custom pop-up, which implements dashygotui.Modal itself. All of its
+// state lives in the modal value, never in a package variable. It is also a
+// dashygotui.ResultModal: it starts a background task with RunTask and receives
+// that task's result in OnResult, while it stays open, instead of the footer
+// showing it.
 
 type pingModal struct {
 	host    string
@@ -25,7 +27,8 @@ type pingModal struct {
 	result  string
 }
 
-// HandleKey pings on Enter and closes on Esc.
+// HandleKey pings on Enter and closes on Esc: PopModal goes back to the pop-up this
+// one was opened over, if there is one.
 func (m *pingModal) HandleKey(c *dashboard.Ctx, msg tea.KeyPressMsg) tea.Cmd {
 	switch strings.ToLower(msg.String()) {
 	case "enter":
@@ -42,7 +45,7 @@ func (m *pingModal) HandleKey(c *dashboard.Ctx, msg tea.KeyPressMsg) tea.Cmd {
 			return fmt.Sprintf("reply in %d ms", 8+rand.IntN(40)), nil
 		})
 	case "esc", "q":
-		c.CloseModal()
+		c.PopModal()
 	}
 	return nil
 }
@@ -60,7 +63,7 @@ func (m *pingModal) OnResult(_ *dashboard.Ctx, res dashygotui.TaskResult) (bool,
 	return true, nil
 }
 
-// Render draws the box.
+// Render draws the box only; the dashboard centres and clips it.
 func (m *pingModal) Render(c *dashboard.Ctx, size dashygotui.Size) []string {
 	th := c.Theme()
 	status := th.Muted.Render("press Enter to ping")

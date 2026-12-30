@@ -5,6 +5,9 @@
 // every line would tear the frame. Divert the logger into a [Buffer] before the
 // dashboard starts and the lines appear in the dashboard's log view instead.
 // Both the standard [log] package and [log/slog] are supported.
+//
+// An [Output] holds what one task writes while it works, a command's output say; the
+// function of the task finds it with [TaskOutput].
 package logs
 
 import (

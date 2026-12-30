@@ -21,7 +21,7 @@ go build -o "$cli" ./cmd/dashygotui
 
 fail=0
 for t in "${templates[@]}"; do
-	kind="$(basename "$t" .go.example)" # opt, widget, view, page, modal, shortcut, hook
+	kind="$(basename "$t" .go.example)" # opt, widget, view, page, modal, shortcut, hook, subpage, job, setting, map, steps
 	rm -rf "${scratch:?}/tree"
 	mkdir "$scratch/tree"
 	tar --exclude=.git -cf - . | tar -xf - -C "$scratch/tree"
@@ -30,8 +30,11 @@ for t in "${templates[@]}"; do
 	# finds nothing in it.
 	if (cd "$scratch/tree" &&
 		"$cli" new -dir examples/demo/dashboard/addons "$kind" from_template >/dev/null &&
-		python3 scripts/place-in-map.py examples/demo/dashboard/addons/addons.go "$kind" fromTemplate &&
-		gofmt -w examples/demo/dashboard/addons/addons.go &&
+		steps=() && if [ "$kind" = steps ]; then # a list needs a step
+			"$cli" new -dir examples/demo/dashboard/addons job from_template >/dev/null && steps=(fromTemplateJob)
+		fi &&
+		python3 scripts/place-in-map.py examples/demo/dashboard/addons/addons.go "$kind" fromTemplate "${steps[@]}" &&
+		gofmt -w examples/demo/dashboard/addons &&
 		go build ./... && go vet ./examples/... &&
 		go test -count=1 -run 'TestTheAddonsAreValid|TestControlPageShowsEveryOption|TestDemoPassesTheAudit' ./examples/demo/ &&
 		"$cli" check -q examples/demo) >"$scratch/out" 2>&1; then

@@ -1,7 +1,7 @@
 // Package stdaddons provides ready-made addons that every dashboard may want:
 // a colour-theme picker, the four spacing sliders, a refresh-rate picker, a
-// display-mode (Unicode or TTY) picker, a scrollable log view, and one-line
-// settings (Toggle, Number, Pick, Text).
+// display-mode (Unicode or TTY) picker, a scrollable log view, one-line
+// settings (Toggle, Number, Pick, Text), and a row for work that takes a while (Job).
 //
 // They are opt-in. An application places one in its map (addons/addons.go) like
 // any row, directly, with no file of its own:
@@ -166,38 +166,38 @@ func (a SpacingMenu[S]) Addons() []dashygotui.Addon[S] {
 			d := ctx.Theme().G.Dot
 			return ctx.Badge(fmt.Sprintf("%d%s%d%s%d%s%d", sp.TerminalPage, d, sp.PageSection, d, sp.Section, d, sp.SectionOption))
 		},
-		Run: openSpacingMenu[S],
+		Do: openSpacingMenu[S],
 	}}
 }
 
-func openSpacingMenu[S any](ctx *dashygotui.Context[S]) tea.Cmd {
+func openSpacingMenu[S any](ctx *dashygotui.Context[S]) {
 	all := gaps(ctx.Theme().G.Both)
-	cur := ctx.Spacing()
-	items := make([]modal.Item, 0, len(all)+1)
-	for _, g := range all {
-		items = append(items, modal.Item{Label: g.name, Badge: ctx.Badge(fmt.Sprintf("%d", g.get(cur))), Detail: g.detail})
-	}
-	items = append(items, modal.Item{Label: "Reset to defaults", Detail: "restore the original spacing"})
-
 	ctx.OpenModal(&modal.Choice[S]{
 		Title: "Section Gap",
 		Help:  "Choose a gap to adjust.",
-		Items: items,
+		Rows: func(c *dashygotui.Context[S]) []modal.Item {
+			items := make([]modal.Item, 0, len(all)+1)
+			for _, g := range all {
+				items = append(items, modal.Item{Label: g.name, Badge: c.Badge(fmt.Sprint(g.get(c.Spacing()))), Detail: g.detail})
+			}
+			return append(items, modal.Item{Label: "Reset to defaults", Detail: "restore the original spacing"})
+		},
 		OnSelect: func(c *dashygotui.Context[S], i int) tea.Cmd {
 			if i == len(all) {
 				c.SetSpacing(dashygotui.DefaultSpacing())
 				c.Flash("Spacing reset to defaults")
 				return nil
 			}
-			return openGapSlider(c, all[i])
+			pushGapSlider(c, all[i])
+			return nil
 		},
 	})
-	return nil
 }
 
-func openGapSlider[S any](ctx *dashygotui.Context[S], g gap) tea.Cmd {
+// pushGapSlider adjusts one gap over the menu, and returns to it.
+func pushGapSlider[S any](ctx *dashygotui.Context[S], g gap) {
 	original := ctx.Spacing()
-	ctx.OpenModal(&modal.Slider[S]{
+	ctx.PushModal(&modal.Slider[S]{
 		Title: g.name,
 		Help:  g.detail + ".",
 		Unit:  "cells",
@@ -214,9 +214,8 @@ func openGapSlider[S any](ctx *dashygotui.Context[S], g gap) tea.Cmd {
 			g.set(&sp, v)
 			c.SetSpacing(sp)
 			c.Flash(fmt.Sprintf("%s: %d", g.name, v))
-			return openSpacingMenu(c)
+			c.PopModal()
+			return nil
 		},
-		OnCancel: openSpacingMenu[S],
 	})
-	return nil
 }

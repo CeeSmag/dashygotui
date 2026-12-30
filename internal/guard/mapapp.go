@@ -8,6 +8,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -91,14 +92,20 @@ func mapFindings(dir string, files, all []Source) []Finding {
 		default:
 			out = append(out, Finding{Rule: "A1", File: s.Rel, Line: 1,
 				Msg:  "a feature file is named <name>_<kind>.go (kinds: " + strings.Join(MapKinds(), ", ") + "); the map is " + MapFile + " and <name>_map.go files",
-				Hint: "rename the file, for example " + strings.TrimSuffix(base, ".go") + "_opt.go"})
+				Hint: renameHint(base)})
 		}
 	}
 
-	// A2: features do not use each other.
+	// A2: features do not use each other. In a list of steps that is declared as a
+	// variable they do, and A3 says what to do about it.
+	lists := stepLists(files)
 	if len(features) > 0 {
-		out = append(out, couplingFindingsHint(features,
-			"a feature is self-contained: make what it shares a method of State or a library feature, or repeat it")...)
+		for _, f := range couplingFindingsHint(features,
+			"a feature is self-contained: make what it shares a method of State or a library feature, or repeat it") {
+			if !slices.ContainsFunc(lists, func(l stepList) bool { return l.holds(f) }) {
+				out = append(out, f)
+			}
+		}
 	}
 
 	// A2: from the application, a feature uses only the dashboard package's types.
@@ -136,13 +143,20 @@ func mapFindings(dir string, files, all []Source) []Finding {
 			Hint: "write " + MapFile + " with func Map() dashboard.Map (see dashygotui rules design)"})
 	} else {
 		used := map[string]int{}
+		count := func(n ast.Node) bool {
+			if id, ok := n.(*ast.Ident); ok {
+				used[id.Name]++
+			}
+			return true
+		}
 		for _, m := range maps {
-			ast.Inspect(m.File, func(n ast.Node) bool {
-				if id, ok := n.(*ast.Ident); ok {
-					used[id.Name]++
-				}
-				return true
-			})
+			ast.Inspect(m.File, count)
+		}
+		for _, l := range lists { // it places its steps, wherever it is
+			if !IsMapFile(l.in.Rel) {
+				ast.Inspect(l.value, count)
+			}
+			used[l.name] = 1 // A3 has said that it is no feature
 		}
 		for _, s := range features {
 			for _, d := range s.File.Decls {
@@ -210,13 +224,48 @@ func featureImportFindings(s Source, dashPkg string, types map[string]bool) []Fi
 			return true
 		}
 		if id, ok := sel.X.(*ast.Ident); ok && id.Obj == nil && dashNames[id.Name] && !types[sel.Sel.Name] {
-			out = append(out, Finding{Rule: "A2", File: s.Rel, Line: s.Line(sel.Pos()),
+			f := Finding{Rule: "A2", File: s.Rel, Line: s.Line(sel.Pos()),
 				Msg:  fmt.Sprintf("uses %s.%s: from the dashboard package a feature uses only types", id.Name, sel.Sel.Name),
-				Hint: "make it a field or method of State, or move what looks generic into the library (record a gap)"})
+				Hint: "make it a field or method of State, or move what looks generic into the library (record a gap)"}
+			if of := shortNameOf(sel.Sel.Name); of != "" {
+				f.Msg = fmt.Sprintf("uses %s.%s, which is no type of the dashboard package", id.Name, sel.Sel.Name)
+				f.Hint = fmt.Sprintf("add the short name there: type %s = %s[State]", sel.Sel.Name, of)
+			}
+			out = append(out, f)
 		}
 		return true
 	})
 	return out
+}
+
+// shortNameOf is the library type that a dashboard package gives the short name, as the
+// templates and the documents have it, or "" for a name that is none of them.
+func shortNameOf(name string) string {
+	switch name {
+	case "Ctx":
+		return "dashygotui.Context"
+	case "Job":
+		return "stdaddons.Job"
+	case "Steps":
+		return "steps.List"
+	case "Map", "Page", "Panel", "Addon", "Hotkey", "Option", "Widget", "View", "Modal", "Shortcut", "Hook":
+		return "dashygotui." + name
+	}
+	return ""
+}
+
+// renameHint says how to rename a file of an addons package that is named after no kind.
+// What people take for one are the ready-made rows, and the list that the map holds.
+func renameHint(base string) string {
+	switch name, kind := featureKind(base); kind {
+	case "job", "setting":
+		return "a " + kind + " is a row: rename the file to " + name + "_opt.go"
+	case "option":
+		return "an option is a row: rename the file to " + name + "_opt.go"
+	case "steps":
+		return "a list of steps is a piece of the map: rename the file to " + name + "_map.go"
+	}
+	return "rename the file, for example " + strings.TrimSuffix(base, ".go") + "_opt.go"
 }
 
 var moduleLine = regexp.MustCompile(`(?m)^module\s+(\S+)`)

@@ -3,6 +3,7 @@ package dashtest_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os/exec"
 	"strings"
 	"testing"
@@ -13,6 +14,8 @@ import (
 	"github.com/CeeSmag/dashygotui"
 	"github.com/CeeSmag/dashygotui/dashtest"
 	"github.com/CeeSmag/dashygotui/internal/collect"
+	"github.com/CeeSmag/dashygotui/logs"
+	"github.com/CeeSmag/dashygotui/panel"
 )
 
 type state struct{ N int }
@@ -280,6 +283,75 @@ func TestExecWaitsForFinishExec(t *testing.T) {
 			if len(results) != 1 || results[0].Tag != "edit" || !errors.Is(results[0].Err, tt.err) {
 				t.Errorf("results = %+v, want one %q result with err %v", results, "edit", tt.err)
 			}
+		})
+	}
+}
+
+// The function of a task may use the driver, which is how a test sees a task at work.
+func TestATaskIsDrivenFromItsOwnFunction(t *testing.T) {
+	t.Parallel()
+	var d *dashtest.Driver
+	work := func(run context.Context) (string, error) {
+		out := logs.TaskOutput(run)
+		_, _ = out.Write([]byte("copying photos\n"))
+		out.Progress(1, 4)
+		d.RequireContains("copying photos", "25%", "running")
+		d.Advance(time.Minute)
+		d.RequireContains("1m0s")
+		d.Press("x")
+		d.RequireContains("stopping")
+		return "", run.Err()
+	}
+	follow := func(c *dashygotui.Config[state]) {
+		collect.From(*c).Add(
+			dashygotui.Shortcut[state]{Key: "a", Run: func(c *ctx) tea.Cmd { return c.RunTask("backup", "", work) }},
+			dashygotui.Shortcut[state]{Key: "x", Do: func(c *ctx) { c.StopTask("backup") }})
+		c.Header = func(c *ctx) []panel.Segment {
+			task, how := c.Task("backup"), "over"
+			switch {
+			case task.Stopping:
+				how = "stopping"
+			case task.Running():
+				how = "running"
+			}
+			pct, _ := task.Output.Percent()
+			return []panel.Segment{{Text: fmt.Sprintf("%s %v %v%% %s", how, c.Now().Sub(task.Began), pct, strings.Join(task.Output.Lines(), " "))}}
+		}
+	}
+	d = dashtest.New(t, config(follow), 100, 30)
+	d.Press("a")
+	d.RequireContains("over", "stopped before it was done")
+}
+
+func TestFinishExecAnswersARunFirst(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{name: "allowed", want: "Installed."},
+		{name: "refused", err: errors.New("exit status 1"), want: "no password; nothing was installed"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			install := func(context.Context) (string, error) {
+				return "", &dashygotui.RunFirst{
+					Cmd:     &exec.Cmd{Path: "ask", Args: []string{"ask", "password"}},
+					Then:    func(context.Context) (string, error) { return "Installed.", nil },
+					Refused: "no password; nothing was installed",
+				}
+			}
+			d := dashtest.New(t, config(func(c *dashygotui.Config[state]) {
+				collect.From(*c).Add(dashygotui.Shortcut[state]{Key: "i", Run: func(c *ctx) tea.Cmd { return c.RunTask("install", "Installing...", install) }})
+			}), 100, 30)
+			d.Press("i")
+			d.RequireContains("Installing...")
+			if got := d.Execs(); len(got) != 1 || got[0] != "ask password" {
+				t.Fatalf("Execs = %q, want the password", got)
+			}
+			d.FinishExec(tt.err)
+			d.RequireContains(tt.want)
 		})
 	}
 }

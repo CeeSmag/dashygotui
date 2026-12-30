@@ -213,13 +213,17 @@ dashygotui: field Map.Hooks []Hook[S]
 dashygotui: field Map.Pages []Page[S]
 dashygotui: field Map.Shortcuts []Shortcut[S]
 dashygotui: field Map.Views []View[S]
+dashygotui: field Option.Ask func(*Context[S]) Modal[S]
 dashygotui: field Option.Badge func(*Context[S]) string
 dashygotui: field Option.Do func(*Context[S])
+dashygotui: field Option.Help string
+dashygotui: field Option.ID string
 dashygotui: field Option.Label string
 dashygotui: field Option.Modal func(*Context[S]) Modal[S]
 dashygotui: field Option.Note string
 dashygotui: field Option.Opens string
 dashygotui: field Option.Run func(*Context[S]) tea.Cmd
+dashygotui: field Option.Status func(s S) Status
 dashygotui: field Outline.Options []OutlineOption
 dashygotui: field Outline.Pages []string
 dashygotui: field Outline.Views []string
@@ -246,6 +250,10 @@ dashygotui: field Panel.Number int
 dashygotui: field Panel.Subtitle string
 dashygotui: field Panel.Title string
 dashygotui: field Panel.Widget Widget[S]
+dashygotui: field RunFirst.Cmd *exec.Cmd
+dashygotui: field RunFirst.Refused string
+dashygotui: field RunFirst.Then func(context.Context) (string, error)
+dashygotui: field Shortcut.Ask func(*Context[S]) Modal[S]
 dashygotui: field Shortcut.Display string
 dashygotui: field Shortcut.Do func(*Context[S])
 dashygotui: field Shortcut.Key string
@@ -258,6 +266,13 @@ dashygotui: field Shortcut.Scope Scope
 dashygotui: field Shortcut.Tone Tone
 dashygotui: field Size.Cols int
 dashygotui: field Size.Rows int
+dashygotui: field Status.Text string
+dashygotui: field Status.Tone Tone
+dashygotui: field Task.Began time.Time
+dashygotui: field Task.Ended time.Time
+dashygotui: field Task.Err error
+dashygotui: field Task.Output *logs.Output
+dashygotui: field Task.Stopping bool
 dashygotui: field TaskResult.Err error
 dashygotui: field TaskResult.Tag string
 dashygotui: field TaskResult.Text string
@@ -285,25 +300,29 @@ dashygotui: field ViewPanel.Badge func(*Context[S]) string
 dashygotui: field ViewPanel.Subtitle string
 dashygotui: field ViewPanel.Title string
 dashygotui: field Widget.Badge func(*Context[S]) string
+dashygotui: field Widget.Fields func(*Context[S]) []panel.Field
 dashygotui: field Widget.MinHeight int
 dashygotui: field Widget.Render func(*Context[S], Size) []string
 dashygotui: field Widget.Subtitle string
 dashygotui: field Widget.Tick func(*Context[S], time.Time) tea.Cmd
 dashygotui: field Widget.Title string
 dashygotui: func (b BackgroundMode) String() string
+dashygotui: func (c *Context[S]) Accept() (cmd tea.Cmd, asked bool)
+dashygotui: func (c *Context[S]) Ask(question Modal[S], yes func(*Context[S]) tea.Cmd) tea.Cmd
 dashygotui: func (c *Context[S]) Back()
 dashygotui: func (c *Context[S]) BackgroundMode() BackgroundMode
 dashygotui: func (c *Context[S]) Badge(text string) string
 dashygotui: func (c *Context[S]) CloseModal()
 dashygotui: func (c *Context[S]) Count(n int, what string) string
 dashygotui: func (c *Context[S]) Err() error
-dashygotui: func (c *Context[S]) Exec(cmd *exec.Cmd, tag string) tea.Cmd
+dashygotui: func (c *Context[S]) Exec(cmd *exec.Cmd, tag string, then ...func(*Context[S], TaskResult) tea.Cmd) tea.Cmd
 dashygotui: func (c *Context[S]) Flash(msg string)
 dashygotui: func (c *Context[S]) FlashError(msg string)
 dashygotui: func (c *Context[S]) FlashResult(msg string, err error)
 dashygotui: func (c *Context[S]) GlyphMode() GlyphMode
 dashygotui: func (c *Context[S]) GotoPage(id string) bool
 dashygotui: func (c *Context[S]) Keys() KeyMap
+dashygotui: func (c *Context[S]) ModalDepth() int
 dashygotui: func (c *Context[S]) ModalScroll() int
 dashygotui: func (c *Context[S]) Now() time.Time
 dashygotui: func (c *Context[S]) OnOff(on bool) string
@@ -312,15 +331,19 @@ dashygotui: func (c *Context[S]) OpenView(id string) error
 dashygotui: func (c *Context[S]) Page() string
 dashygotui: func (c *Context[S]) PaletteID() string
 dashygotui: func (c *Context[S]) Palettes() []theme.Palette
+dashygotui: func (c *Context[S]) PopModal()
 dashygotui: func (c *Context[S]) PreviewBackgroundMode(mode BackgroundMode)
 dashygotui: func (c *Context[S]) PreviewGlyphMode(mode GlyphMode)
 dashygotui: func (c *Context[S]) PreviewPalette(id string) bool
 dashygotui: func (c *Context[S]) PreviewSpacing(sp Spacing)
+dashygotui: func (c *Context[S]) PushModal(mod Modal[S])
 dashygotui: func (c *Context[S]) Quit(reason, message string) tea.Cmd
 dashygotui: func (c *Context[S]) Ready() bool
 dashygotui: func (c *Context[S]) Refresh() tea.Cmd
 dashygotui: func (c *Context[S]) RefreshInterval() time.Duration
-dashygotui: func (c *Context[S]) RunTask(tag, pending string, fn func(ctx context.Context) (string, error)) tea.Cmd
+dashygotui: func (c *Context[S]) RowRef(id string) string
+dashygotui: func (c *Context[S]) RunRow(id string) tea.Cmd
+dashygotui: func (c *Context[S]) RunTask(tag, pending string, fn func(ctx context.Context) (string, error), then ...func(*Context[S], TaskResult) tea.Cmd) tea.Cmd
 dashygotui: func (c *Context[S]) SetBackgroundMode(mode BackgroundMode)
 dashygotui: func (c *Context[S]) SetGlyphMode(mode GlyphMode)
 dashygotui: func (c *Context[S]) SetModalScroll(v int)
@@ -330,8 +353,11 @@ dashygotui: func (c *Context[S]) SetSpacing(sp Spacing)
 dashygotui: func (c *Context[S]) Size() Size
 dashygotui: func (c *Context[S]) Spacing() Spacing
 dashygotui: func (c *Context[S]) State() S
+dashygotui: func (c *Context[S]) StatusBadge(st Status) string
+dashygotui: func (c *Context[S]) StopTask(tag string) bool
 dashygotui: func (c *Context[S]) Store() Store
 dashygotui: func (c *Context[S]) TTY() bool
+dashygotui: func (c *Context[S]) Task(tag string) Task
 dashygotui: func (c *Context[S]) Theme() *theme.Theme
 dashygotui: func (c *Context[S]) Ticks() int
 dashygotui: func (d *Dashboard[S]) Attach(s Sender) (detach func())
@@ -346,7 +372,9 @@ dashygotui: func (h Hotkey[S]) Addons() []Addon[S]
 dashygotui: func (i Invalid[S]) Addons() []Addon[S]
 dashygotui: func (o Option[S]) Addons() []Addon[S]
 dashygotui: func (p Page[S]) Addons() []Addon[S]
+dashygotui: func (r *RunFirst) Error() string
 dashygotui: func (s Shortcut[S]) Addons() []Addon[S]
+dashygotui: func (t Task) Running() bool
 dashygotui: func (v View[S]) Addons() []Addon[S]
 dashygotui: func (w Widget[S]) Addons() []Addon[S]
 dashygotui: func DefaultKeyMap() KeyMap
@@ -358,6 +386,7 @@ dashygotui: func RefreshIntervals() []time.Duration
 dashygotui: method Addon.Addons func() []Addon[S]
 dashygotui: method Modal.HandleKey func(ctx *Context[S], msg tea.KeyPressMsg) tea.Cmd
 dashygotui: method Modal.Render func(ctx *Context[S], size Size) []string
+dashygotui: method PasteModal.HandlePaste func(ctx *Context[S], text string) tea.Cmd
 dashygotui: method ResultModal.OnResult func(ctx *Context[S], res TaskResult) (handled bool, cmd tea.Cmd)
 dashygotui: method ScrollableModal.ScrollMax func(ctx *Context[S], size Size) int
 dashygotui: method Sender.Send func(msg tea.Msg)
@@ -384,20 +413,25 @@ dashygotui: type Outline struct
 dashygotui: type OutlineOption struct
 dashygotui: type Page[S any] struct
 dashygotui: type Panel[S any] struct
+dashygotui: type PasteModal[S any] interface
 dashygotui: type ResultModal[S any] interface
+dashygotui: type RunFirst struct
 dashygotui: type Scope int
 dashygotui: type ScrollableModal[S any] interface
 dashygotui: type Sender interface
 dashygotui: type Shortcut[S any] struct
 dashygotui: type Size struct
 dashygotui: type Spacing = layout.Spacing
+dashygotui: type Status struct
 dashygotui: type Store interface
+dashygotui: type Task struct
 dashygotui: type TaskResult struct
 dashygotui: type Tone int
 dashygotui: type ViewPanel[S any] struct
 dashygotui: type View[S any] struct
 dashygotui: type Widget[S any] struct
 dashygotui: var ErrInvalidConfig
+dashygotui: var ErrStopped
 layout: const Auto Mode
 layout: const Columns
 layout: const Grid2x2
@@ -450,6 +484,10 @@ logs: func (b *Buffer) Len() int
 logs: func (b *Buffer) Snapshot() []Entry
 logs: func (b *Buffer) Write(p []byte) (int, error)
 logs: func (l Level) String() string
+logs: func (o *Output) Lines() []string
+logs: func (o *Output) Percent() (pct float64, known bool)
+logs: func (o *Output) Progress(done, total int64)
+logs: func (o *Output) Write(p []byte) (int, error)
 logs: func (s *Scoped) Add(level Level, text string)
 logs: func (s *Scoped) Divert(l *log.Logger) (restore func())
 logs: func (s *Scoped) Handler(opts *slog.HandlerOptions) slog.Handler
@@ -465,14 +503,18 @@ logs: func (v *Viewer) Rows(th *theme.Theme, cols, rows int) []string
 logs: func (v *Viewer) SetCategory(name string)
 logs: func NewBuffer(capacity int) *Buffer
 logs: func NewViewer(buf *Buffer, opts ...ViewerOption) *Viewer
+logs: func TaskOutput(ctx context.Context) *Output
 logs: func WithCategories(names ...string) ViewerOption
 logs: func WithCategoryKey(key string) ViewerOption
+logs: func WithOutput(ctx context.Context, w io.Writer) context.Context
 logs: type Buffer struct
 logs: type Entry struct
 logs: type Level int
+logs: type Output struct
 logs: type Scoped struct
 logs: type Viewer struct
 logs: type ViewerOption func(*Viewer)
+modal: field Choice.Ask func(ctx *dashygotui.Context[S], index int) dashygotui.Modal[S]
 modal: field Choice.Badge func(ctx *dashygotui.Context[S]) string
 modal: field Choice.Cursor int
 modal: field Choice.FooterCancel string
@@ -482,8 +524,11 @@ modal: field Choice.Intro func(ctx *dashygotui.Context[S], inner int) []string
 modal: field Choice.Items []Item
 modal: field Choice.OnCancel func(ctx *dashygotui.Context[S]) tea.Cmd
 modal: field Choice.OnMove func(ctx *dashygotui.Context[S], index int)
+modal: field Choice.OnSaved func(ctx *dashygotui.Context[S], message string) tea.Cmd
 modal: field Choice.OnSelect func(ctx *dashygotui.Context[S], index int) tea.Cmd
+modal: field Choice.Pending string
 modal: field Choice.Rows func(ctx *dashygotui.Context[S]) []Item
+modal: field Choice.Save func(ctx context.Context, index int) (message string, err error)
 modal: field Choice.Title string
 modal: field Confirm.Accept string
 modal: field Confirm.Lines []string
@@ -491,12 +536,14 @@ modal: field Confirm.OnAccept func(ctx *dashygotui.Context[S]) tea.Cmd
 modal: field Confirm.OnCancel func(ctx *dashygotui.Context[S]) tea.Cmd
 modal: field Confirm.Title string
 modal: field Edit.AllowEmpty bool
+modal: field Edit.Ask func(ctx *dashygotui.Context[S], value string) dashygotui.Modal[S]
 modal: field Edit.Current string
 modal: field Edit.Help string
 modal: field Edit.Initial string
 modal: field Edit.Limit int
 modal: field Edit.OnSaved func(ctx *dashygotui.Context[S], message string) tea.Cmd
 modal: field Edit.Pending string
+modal: field Edit.Repeat bool
 modal: field Edit.Save func(ctx context.Context, value string) (message string, err error)
 modal: field Edit.Secret bool
 modal: field Edit.Submit func(ctx *dashygotui.Context[S], value string) tea.Cmd
@@ -505,9 +552,13 @@ modal: field Edit.Validate func(value string) error
 modal: field Item.Badge string
 modal: field Item.Detail string
 modal: field Item.Label string
+modal: field Item.Value string
 modal: field Notice.Badge string
 modal: field Notice.Content func(ctx *dashygotui.Context[S], inner int) (title, badge string, lines []string)
+modal: field Notice.Keys func(ctx *dashygotui.Context[S]) []dashygotui.Shortcut[S]
 modal: field Notice.Lines []string
+modal: field Notice.OnClose func(ctx *dashygotui.Context[S]) tea.Cmd
+modal: field Notice.Tail bool
 modal: field Notice.Title string
 modal: field Notice.Width int
 modal: field Slider.Help string
@@ -526,10 +577,12 @@ modal: field Typed.Prompt string
 modal: field Typed.Title string
 modal: field Typed.Word string
 modal: func (c *Choice[S]) HandleKey(ctx *dashygotui.Context[S], msg tea.KeyPressMsg) tea.Cmd
+modal: func (c *Choice[S]) OnResult(ctx *dashygotui.Context[S], res dashygotui.TaskResult) (bool, tea.Cmd)
 modal: func (c *Choice[S]) Render(ctx *dashygotui.Context[S], size dashygotui.Size) []string
 modal: func (c *Confirm[S]) HandleKey(ctx *dashygotui.Context[S], msg tea.KeyPressMsg) tea.Cmd
 modal: func (c *Confirm[S]) Render(ctx *dashygotui.Context[S], size dashygotui.Size) []string
 modal: func (e *Edit[S]) HandleKey(ctx *dashygotui.Context[S], msg tea.KeyPressMsg) tea.Cmd
+modal: func (e *Edit[S]) HandlePaste(ctx *dashygotui.Context[S], text string) tea.Cmd
 modal: func (e *Edit[S]) OnResult(ctx *dashygotui.Context[S], res dashygotui.TaskResult) (bool, tea.Cmd)
 modal: func (e *Edit[S]) Render(ctx *dashygotui.Context[S], size dashygotui.Size) []string
 modal: func (n *Notice[S]) HandleKey(ctx *dashygotui.Context[S], msg tea.KeyPressMsg) tea.Cmd
@@ -538,6 +591,7 @@ modal: func (n *Notice[S]) ScrollMax(ctx *dashygotui.Context[S], size dashygotui
 modal: func (s *Slider[S]) HandleKey(ctx *dashygotui.Context[S], msg tea.KeyPressMsg) tea.Cmd
 modal: func (s *Slider[S]) Render(ctx *dashygotui.Context[S], size dashygotui.Size) []string
 modal: func (t *Typed[S]) HandleKey(ctx *dashygotui.Context[S], msg tea.KeyPressMsg) tea.Cmd
+modal: func (t *Typed[S]) HandlePaste(ctx *dashygotui.Context[S], text string) tea.Cmd
 modal: func (t *Typed[S]) Render(ctx *dashygotui.Context[S], size dashygotui.Size) []string
 modal: type Choice[S any] struct
 modal: type Confirm[S any] struct
@@ -547,6 +601,11 @@ modal: type Notice[S any] struct
 modal: type Slider[S any] struct
 modal: type Typed[S any] struct
 panel: const LabelWidth
+panel: field Field.Label string
+panel: field Field.Meter *float64
+panel: field Field.More []string
+panel: field Field.Note string
+panel: field Field.Value string
 panel: field Hint.Key string
 panel: field Hint.Label string
 panel: field Hint.Prio int
@@ -557,6 +616,7 @@ panel: field Segment.Text string
 panel: func Blank(w, h int) []string
 panel: func ClipHeight(block []string, h int) []string
 panel: func Divider(label string) string
+panel: func Fields(th *theme.Theme, w int, fields ...Field) []string
 panel: func FitHints(th *theme.Theme, hints []Hint, budget int) string
 panel: func FitSegments(th *theme.Theme, segs []Segment, budget int) string
 panel: func Frame(lines []string, cols, rows int) []string
@@ -566,47 +626,82 @@ panel: func Overlay(base, box []string, cols, rows int) []string
 panel: func Panel(th *theme.Theme, title, badge, subtitle string, w, h int, body []string) []string
 panel: func Row(th *theme.Theme, label, value string) string
 panel: func TooSmall(th *theme.Theme, cols, rows, minCols, minRows int) []string
-panel: func TooSmallFor(th *theme.Theme, cols, rows, minCols, minRows int, quit string) []string
 panel: func VStack(blocks ...[]string) []string
+panel: type Field struct
 panel: type Hint struct
 panel: type Segment struct
 stdaddons: field DirBrowser.Badge func(*dashygotui.Context[S]) string
+stdaddons: field DirBrowser.Help string
 stdaddons: field DirBrowser.ID string
 stdaddons: field DirBrowser.Label string
 stdaddons: field DirBrowser.OnSelect func(ctx *dashygotui.Context[S], path string) tea.Cmd
 stdaddons: field DirBrowser.Pending string
 stdaddons: field DirBrowser.Start func(*dashygotui.Context[S]) string
+stdaddons: field DirBrowser.Status func(s S) dashygotui.Status
 stdaddons: field DirBrowser.Title string
+stdaddons: field Job.Changes func(s S) []string
+stdaddons: field Job.Help string
+stdaddons: field Job.ID string
+stdaddons: field Job.Label string
+stdaddons: field Job.Pending string
+stdaddons: field Job.Rights func(ctx context.Context, s S) error
+stdaddons: field Job.Status func(s S) dashygotui.Status
+stdaddons: field Job.WhenDone func(ctx *dashygotui.Context[S]) tea.Cmd
+stdaddons: field Job.Work func(ctx context.Context, s S) (message string, err error)
 stdaddons: field LogView.Buffer *logs.Buffer
 stdaddons: field LogView.Categories []string
 stdaddons: field LogView.CategoryKey string
+stdaddons: field Number.Ask func(ctx *dashygotui.Context[S], n int) dashygotui.Modal[S]
 stdaddons: field Number.Default int
+stdaddons: field Number.Get func(s S) int
 stdaddons: field Number.Help string
+stdaddons: field Number.ID string
 stdaddons: field Number.Key string
 stdaddons: field Number.Label string
 stdaddons: field Number.Max int
 stdaddons: field Number.Min int
 stdaddons: field Number.OnChange func(ctx *dashygotui.Context[S], n int) tea.Cmd
+stdaddons: field Number.Save func(ctx context.Context, state S, n int) (message string, err error)
+stdaddons: field Number.Status func(s S) dashygotui.Status
 stdaddons: field Number.Unit string
+stdaddons: field Pick.Ask func(ctx *dashygotui.Context[S], value string) dashygotui.Modal[S]
 stdaddons: field Pick.Default string
+stdaddons: field Pick.Get func(s S) string
 stdaddons: field Pick.Help string
+stdaddons: field Pick.ID string
 stdaddons: field Pick.Items []modal.Item
 stdaddons: field Pick.Key string
 stdaddons: field Pick.Label string
-stdaddons: field Pick.OnChange func(ctx *dashygotui.Context[S], label string) tea.Cmd
+stdaddons: field Pick.OnChange func(ctx *dashygotui.Context[S], value string) tea.Cmd
+stdaddons: field Pick.Own modal.Item
+stdaddons: field Pick.Rows func(ctx *dashygotui.Context[S]) []modal.Item
+stdaddons: field Pick.Save func(ctx context.Context, state S, value string) (message string, err error)
+stdaddons: field Pick.Status func(s S) dashygotui.Status
 stdaddons: field Text.AllowEmpty bool
+stdaddons: field Text.Ask func(ctx *dashygotui.Context[S], value string) dashygotui.Modal[S]
 stdaddons: field Text.Default string
+stdaddons: field Text.Get func(s S) string
 stdaddons: field Text.Help string
+stdaddons: field Text.ID string
 stdaddons: field Text.Key string
 stdaddons: field Text.Label string
 stdaddons: field Text.Limit int
 stdaddons: field Text.OnChange func(ctx *dashygotui.Context[S], value string) tea.Cmd
+stdaddons: field Text.Repeat bool
+stdaddons: field Text.Save func(ctx context.Context, state S, value string) (message string, err error)
 stdaddons: field Text.Secret bool
+stdaddons: field Text.Status func(s S) dashygotui.Status
 stdaddons: field Text.Validate func(value string) error
+stdaddons: field Toggle.Ask func(ctx *dashygotui.Context[S], on bool) dashygotui.Modal[S]
 stdaddons: field Toggle.Default bool
+stdaddons: field Toggle.Get func(s S) bool
+stdaddons: field Toggle.Help string
+stdaddons: field Toggle.ID string
 stdaddons: field Toggle.Key string
 stdaddons: field Toggle.Label string
 stdaddons: field Toggle.OnChange func(ctx *dashygotui.Context[S], on bool) tea.Cmd
+stdaddons: field Toggle.Save func(ctx context.Context, state S, on bool) (message string, err error)
+stdaddons: field Toggle.Status func(s S) dashygotui.Status
 stdaddons: func (a BackgroundPicker[S]) Addons() []dashygotui.Addon[S]
 stdaddons: func (a DirBrowser[S]) Addons() []dashygotui.Addon[S]
 stdaddons: func (a DisplayPicker[S]) Addons() []dashygotui.Addon[S]
@@ -615,6 +710,7 @@ stdaddons: func (a RefreshRatePicker[S]) Addons() []dashygotui.Addon[S]
 stdaddons: func (a SpacingMenu[S]) Addons() []dashygotui.Addon[S]
 stdaddons: func (a ThemePicker[S]) Addons() []dashygotui.Addon[S]
 stdaddons: func (a TransparencyToggle[S]) Addons() []dashygotui.Addon[S]
+stdaddons: func (j Job[S]) Addons() []dashygotui.Addon[S]
 stdaddons: func (n Number[S]) Addons() []dashygotui.Addon[S]
 stdaddons: func (p Pick[S]) Addons() []dashygotui.Addon[S]
 stdaddons: func (t Text[S]) Addons() []dashygotui.Addon[S]
@@ -622,6 +718,7 @@ stdaddons: func (t Toggle[S]) Addons() []dashygotui.Addon[S]
 stdaddons: type BackgroundPicker[S any] struct
 stdaddons: type DirBrowser[S any] struct
 stdaddons: type DisplayPicker[S any] struct
+stdaddons: type Job[S any] struct
 stdaddons: type LogView[S any] struct
 stdaddons: type Number[S any] struct
 stdaddons: type Pick[S any] struct
@@ -631,6 +728,13 @@ stdaddons: type Text[S any] struct
 stdaddons: type ThemePicker[S any] struct
 stdaddons: type Toggle[S any] struct
 stdaddons: type TransparencyToggle[S any] struct
+steps: field List.ID string
+steps: field List.Items []dashygotui.Addon[S]
+steps: field List.Next func(s S) []string
+steps: field List.Title string
+steps: func (l List[S]) Addons() []dashygotui.Addon[S]
+steps: func (l List[S]) Badge(c *dashygotui.Context[S]) string
+steps: type List[S any] struct
 store: const FileName
 store: func (s *JSONFile) Get(key string, dst any) (bool, error)
 store: func (s *JSONFile) Path() string

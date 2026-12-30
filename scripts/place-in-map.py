@@ -3,12 +3,15 @@
 
     place-in-map.py <addons.go> <kind> <id> [element...]
 
-kind is a feature kind (opt, widget, view, page, modal, shortcut, hook) or map, and id
+kind is a kind `dashygotui new` takes, elements of a subpage aside, and id
 the feature's Go name prefix, as `dashygotui new` writes it (storageLimit for
 storage_limit). A shortcut joins Map.Shortcuts, a hook Map.Hooks; anything else
 goes on a new last page, so the rows already there keep their numbers. A
-subpage is placed as a window holding the elements given after its id.
+subpage is placed as a window holding the elements given after its id, and a
+list of steps, which is a function in a <name>_map.go, is given them as its Items.
 """
+import glob
+import os
 import sys
 
 
@@ -48,13 +51,22 @@ def main():
         panel = {
             "widget": "{Widget: %sWidget}" % ident,
             "opt": '{Title: "New", Items: []dashboard.Addon{%sOpt}}' % ident,
+            "job": '{Title: "New", Items: []dashboard.Addon{%sJob}}' % ident,
+            "setting": '{Title: "New", Items: []dashboard.Addon{%sSetting}}' % ident,
+            "steps": '{Title: "New", Items: []dashboard.Addon{%sSteps()}}' % ident,
             "view": '{Title: "New", Items: []dashboard.Addon{%sView}}' % ident,
             "modal": '{Title: "New", Items: []dashboard.Addon{%sModalOpt}}' % ident,
             "page": None,
-            "subpage": '{Title: "New", Items: []dashboard.Addon{dashboard.Page{Row: %sSubpage, Badge: %sBadge, '
-                       'Session: %sSession, Panels: []dashboard.Panel{{Title: "In", Items: []dashboard.Addon{%s}}}}}}'
-                       % (ident, ident, ident, ", ".join(sys.argv[4:])),
+            "subpage": '{Title: "New", Items: []dashboard.Addon{dashboard.Page{Row: %sSubpage, '
+                       'Panels: []dashboard.Panel{{Title: "In", Items: []dashboard.Addon{%s}}}}}}'
+                       % (ident, ", ".join(sys.argv[4:])),
         }.get(kind)
+        if kind == "steps":
+            for name in glob.glob(os.path.join(os.path.dirname(path), "*_map.go")):
+                part = open(name).read()
+                if "func %sSteps()" % ident in part:
+                    items = "Items: []dashboard.Addon{"
+                    open(name, "w").write(part.replace(items, items + "\n" + "".join(e + ",\n" for e in sys.argv[4:]), 1))
         start = src.index("Pages: []dashboard.Page{") + len("Pages: []dashboard.Page")
         end = closing(src, start)
         if kind == "page":  # a tab's behaviour: a new tab that uses it

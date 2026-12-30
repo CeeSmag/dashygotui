@@ -1,9 +1,9 @@
 package panel
 
 import (
-	"fmt"
 	"strings"
 
+	"github.com/CeeSmag/dashygotui/internal/toosmall"
 	"github.com/CeeSmag/dashygotui/text"
 	"github.com/CeeSmag/dashygotui/theme"
 )
@@ -112,30 +112,8 @@ func Overlay(base, box []string, cols, rows int) []string {
 	return out
 }
 
-// TooSmall is [TooSmallFor] a dashboard that q quits.
+// TooSmall is what a dashboard shows below its minimum size: the size it has, the size it
+// needs, and that q quits. The result is exactly rows lines of cols cells.
 func TooSmall(th *theme.Theme, cols, rows, minCols, minRows int) []string {
-	return TooSmallFor(th, cols, rows, minCols, minRows, "q")
-}
-
-// TooSmallFor is what a dashboard shows below its minimum size: the size it has,
-// the size it needs, and the key that quits, unless quit is empty. The result is
-// exactly rows lines of cols cells.
-func TooSmallFor(th *theme.Theme, cols, rows, minCols, minRows int, quit string) []string {
-	lines := []string{
-		th.Amber.Render("Terminal too small"),
-		th.Muted.Render(fmt.Sprintf("%dx%d, need %dx%d", cols, rows, minCols, minRows)),
-	}
-	if quit != "" {
-		lines = append(lines, th.Muted.Render(quit+" quits"))
-	}
-	out := make([]string, 0, max(rows, 0))
-	topRow := (rows - len(lines)) / 2
-	for i := range rows {
-		if j := i - topRow; j >= 0 && j < len(lines) {
-			out = append(out, text.Center(lines[j], cols))
-			continue
-		}
-		out = append(out, strings.Repeat(" ", max(cols, 0)))
-	}
-	return out
+	return toosmall.Notice(th, cols, rows, minCols, minRows, "q")
 }

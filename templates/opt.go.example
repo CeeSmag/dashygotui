@@ -1,29 +1,19 @@
 package addons
 
-// TEMPLATE: a row of a panel (an option).
-//
-// To use it:
-//  1. Copy this file to your addons directory as <name>_opt.go, or run
-//     dashygotui new opt <name>.
-//  2. Change the import path of the dashboard package to your own.
-//  3. Place it in addons.go, in the Items of a panel: myFeatureOpt
-//
-// The map numbers it by its position, and gives it a hotkey if it has one
-// (dashboard.Hotkey{Key: "y", Item: myFeatureOpt}). This file says only what it
-// does.
+import "example.com/yourapp/dashboard"
 
-import (
-	"example.com/yourapp/dashboard"
-)
-
+// A row that does something when it is opened. What it does is exactly one of
+//
+//	Do:    func(c *dashboard.Ctx) { ... }                      an action
+//	Run:   func(c *dashboard.Ctx) tea.Cmd { ... }              c.RunTask, for a second or two of work
+//	Opens: "view_id"                                           a view
+//	Modal: func(c *dashboard.Ctx) dashboard.Modal { ... }      a pop-up
+//
+// Work that takes longer, or writes something to see, is a job: dashygotui new job <name>.
+//
+// Status: func(s dashboard.State) dashygotui.Status says how what the row is about stands,
+// after the label. Its number and its hotkey are given by the map.
 var myFeatureOpt = dashboard.Option{
 	Label: "My Feature",
-	// Badge is the row's current state, shown after the label. Optional.
-	Badge: func(c *dashboard.Ctx) string { return c.OnOff(true) },
-	// What Enter (or Space) does: set exactly one of
-	//   Do:    func(c) { ... }                  an action, with nothing to return
-	//   Opens: "view_id"                        open a view by its ID
-	//   Modal: func(c) Modal { return ... }     open a pop-up
-	//   Run:   func(c) tea.Cmd { ... }          when you must return a command
-	Do: func(c *dashboard.Ctx) { c.Flash("My Feature ran") },
+	Do:    func(c *dashboard.Ctx) { c.Flash("My Feature ran") },
 }

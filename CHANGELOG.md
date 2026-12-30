@@ -9,22 +9,96 @@ the API; each such change is listed under **Changed** or **Removed**.
 
 ### Added
 
+Starting an application:
+
+- **`dashygotui new app [name]`** writes a small dashboard in the current folder: it runs,
+  passes `check` and has an audit test. It never overwrites a file. It is a copy of the
+  new `examples/starter`.
+- **`dashygotui new setting <name>`**, **`new job <name>`** and **`new steps <name>`** write a
+  saved setting, a job and a list of steps.
+
+Rows and panels:
+
+- **`Option.Status`**, `Status` and `Context.StatusBadge`: how a row stands, marked and
+  coloured by its tone, such as `[✓ Running]`. Nothing is drawn before the first poll has
+  ended well. **`Option.Help`** says what a row is for. `DirBrowser` has both.
+- **`Option.ID`, `Context.RowRef` and `Context.RunRow`**: name another row in a text, so
+  that its number is always right, or run it as if the user had opened it. A tab, and a view
+  that no row opens, can be named and gone to as well. Rule **A15** of
+  `dashygotui check` finds a name that nothing has.
+- **`Widget.Fields`, `panel.Fields` and `panel.Field`**: labelled rows and meters, lined
+  up and fitted to the panel.
+
+Pop-ups:
+
+- **`Context.PushModal`, `PopModal` and `ModalDepth`**: pop-ups over pop-ups. Esc goes back
+  one, with what was typed still there.
+- **`Ask`** on `Option`, `Shortcut`, `modal.Edit`, `modal.Choice` and the settings, and
+  `Context.Ask` and `Accept`: a question first.
+- **`modal.Notice.Keys`, `OnClose` and `Tail`**: a live pop-up with keys of its own.
+- `modal.Choice.Save`, `Pending` and `OnSaved`; `modal.Edit.Repeat`, which asks twice;
+  `modal.Item.Value`.
+- **`PasteModal`**: a pop-up of your own takes what the user pastes.
+
+Work and settings:
+
+- **`stdaddons.Job`**: a row for work that takes a while, with progress, live output, stop,
+  try again, a question and administrator rights first.
+- **`RunTask` and `Exec` take a `then`**, called with the result when the task has ended. No
+  hook and no pop-up sees that result.
+- **`RunFirst`**, an error with which a task has a command run in the terminal first: one
+  that asks for a password, say.
+- **`logs.TaskOutput`, `logs.Output` and `logs.WithOutput`**, `Context.Task`,
+  `Context.StopTask` and `ErrStopped`: what a task writes, how far it is, and an end to it.
+  A busy row shows `[63%]`.
+- **`stdaddons.Toggle`, `Number`, `Pick` and `Text`** can be kept by the application:
+  `Get` and `Save`, beside `Ask`, `Status` and `ID`. `Toggle.Help`, `Pick.Rows` (choices
+  known at run time), `Pick.Own` (a value of the user's own), `Text.Repeat`.
+- **Package `steps`**: `List`, things to be done in order, such as setting a machine up.
+  Their rows, a window that leads through them, and `List.Badge`.
+
+Also:
+
 - **`Context.Keys()`** returns the active key bindings, so a pop-up or view of
   your own can obey them. Additive.
 - **`browse.NewUncounted` and `Navigator.NextCount`**: list a directory at once and
   count its folders in the background. `browse.New` still counts before it returns.
   Additive.
-- **`panel.TooSmallFor`** is `TooSmall` with the key that quits as an argument.
-  Additive.
 
 ### Changed
 
+- **Code that stores `RunTask` or `Exec` in a variable or an interface of the old type, or
+  writes a `modal.Item` without field names, no longer compiles.** Calls are as before.
+- **A pop-up is not answered by a key that was not meant for it.** The key that opened it
+  does nothing in it for 0.7 seconds, or while it is held down, but for a letter in a text
+  field; another key ends that. One that the end of a task opens while the user is at the keys takes no key but
+  Esc until they have paused for a second. The footer says so. On a clock that stands still, as in `dashtest`,
+  nothing changes.
+- **Esc while a pop-up saves** tells the save to stop and waits for its end; a second Esc
+  leaves. `Pick` saves in the background, as `Number` and `Text` do, so its `OnChange` runs
+  a moment later, and an error stays in the list. A `Pick` with two items of one `Value` is
+  a startup error.
+- **The `Modal` of a `ScopeEverywhere` shortcut opens over an open pop-up** instead of
+  replacing it, so what was typed is kept. Pressed again it does nothing.
+- What `Config.OnForceQuit` opens with `PushModal` goes over an open pop-up, and the key pressed
+  again does not open it twice.
+- **`Dashboard.Run` waits up to a second, on quitting, for tasks under way**, so that a
+  command they have started is told to stop. With none it returns at once.
+- **While a task runs, the screen is drawn when there is something new**, at most ten times
+  a second and at least once a second. `Config.Timer` may be called off the update loop, and
+  `ScrollableModal.ScrollMax` is asked for after every message.
+- A long error in `Edit`, `Choice` and `Typed` wraps, a `Choice` with no entries says so, and
+  a `Secret` that `Validate` or `Save` names is shown as `***`.
+- `Widget.Render` is optional with `Fields`; `MinHeight` then follows the fields.
+- **`dashygotui new`** takes flags after the name too, and its files no longer start with
+  steps it has already done. The README starts with `new app`, and the cookbook with "Which
+  one do I want?".
 - **A row whose own task is still running shows a spinner and does not run again**;
   pressing it flashes "<Label> is still running." This covers `RunTask` and `Exec`
   called from the row's `Run`, and a task its `Result` hook starts next. A row whose
   `Run` also opens a pop-up or leaves its page or view is not held, so it can show
-  the progress again. A row meant to be pressed again to stop its own task needs a
-  second row for that.
+  the progress again. A row meant to be pressed again to stop its own task is a
+  `stdaddons.Job`, or needs a second row for that.
 - **The tab bar, the footer and the `modal` pop-ups follow `Config.Keys`**: they name
   the bound keys, and the pop-ups obey them. A disabled binding gets no hint. Esc
   still closes them and Enter still accepts, whatever is bound (in a `Notice`, which has
@@ -54,6 +128,21 @@ the API; each such change is listed under **Changed** or **Removed**.
 
 ### Fixed
 
+- **Pasting works.** Pasted text, and Ctrl+V, go into the field of `modal.Edit` and
+  `modal.Typed` and into the search of `DirBrowser`; it was lost. A paste is never taken as
+  keys.
+- **A command that a task had started could live on after quitting.**
+- **A value that was stored without `OnSaved` or `OnChange`**: both now run whenever the save
+  succeeds, also when the pop-up has been left or closed meanwhile.
+- Two Esc that arrive together, as when it is held, no longer do nothing. The tab bar says
+  "Next Page" only when there is one.
+- A task whose command was dropped no longer leaves its message in the footer, and a scroll
+  key works again after a pop-up's text became shorter. The field of `Edit` and `Typed` no
+  longer ends in a stray "…".
+- **`dashygotui new`** wrote files that did not compile when the dashboard package was not
+  called `dashboard`, files gofmt would change, and, for a window's elements, comments
+  naming values that do not exist. Rule A2 says which line to add when the dashboard package
+  lacks a short name such as `View`, and a duplicate view ID says to give one an ID of its own.
 - **Typing a number selects the option with exactly that number**, on any page, before
   one that only starts with it: `1` no longer lands on 19.
 - **`stdaddons.DirBrowser`**: every letter, digit and symbol types while searching (`j`,

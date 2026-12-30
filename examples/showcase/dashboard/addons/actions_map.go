@@ -18,7 +18,7 @@ func actionsPage() dashboard.Page {
 			}},
 			// Badge replaces the count badge entirely.
 			{Title: "Settings", Subtitle: "saved between runs", Number: 10, Badge: persistedBadge, Items: []dashboard.Addon{
-				dashboard.Hotkey{Key: "s", Item: storageOption}, notificationsSetting, tokenOption, regionOption, volumeOption,
+				dashboard.Hotkey{Key: "s", Item: storageOption}, notificationsSetting, tokenSetting, regionOption, volumeOption,
 				hostnameOption, retentionSetting, loglevelSetting, displayNameSetting, // [10] to [18]
 			}},
 			{Title: "Danger Zone", Subtitle: "think twice", Number: 90, Items: []dashboard.Addon{resetOption}},

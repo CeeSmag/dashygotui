@@ -62,7 +62,7 @@ func (m *model[S]) tabBar(cols int) string {
 	}
 	tabs := " " + strings.Join(parts, th.Border.Render(" │ "))
 	next := m.keyLabel(m.d.keys.NextPage)
-	if next == "" {
+	if next == "" || len(parts) < 2 {
 		return text.Fit(tabs, cols)
 	}
 	hint := th.Key.Render("["+next+"]") + " " + th.Muted.Render("Next Page") + " "
@@ -248,10 +248,14 @@ func (m *model[S]) layoutPanels(p pageDef[S]) []layout.Panel {
 	inter := 0
 	for i := range p.panels {
 		def := p.panels[i]
-		if def.widget != nil {
+		if wd := def.widget; wd != nil {
+			var fields []panel.Field
+			if wd.Fields != nil { // once a frame: the panel is as tall as what it draws
+				fields = wd.Fields(m.ctx)
+			}
 			out[i] = layout.Panel{
-				Want: func(int) int { return widgetRows(*def.widget) },
-				Draw: func(w, h int) []string { return m.widgetPanel(*def.widget, w, h) },
+				Want: func(int) int { return widgetRows(*wd, len(fields)) },
+				Draw: func(w, h int) []string { return m.widgetPanel(*wd, fields, w, h) },
 			}
 			continue
 		}
@@ -268,22 +272,30 @@ func (m *model[S]) layoutPanels(p pageDef[S]) []layout.Panel {
 	return out
 }
 
-// widgetRows is the height a widget asks for, borders included.
-func widgetRows[S any](w Widget[S]) int {
-	if w.MinHeight > 0 {
-		return w.MinHeight
+// widgetRows is the height a widget with that many fields asks for, borders included.
+func widgetRows[S any](wd Widget[S], fields int) int {
+	switch {
+	case wd.MinHeight > 0:
+		return wd.MinHeight
+	case wd.Render == nil:
+		return fields + 2
 	}
-	return layoutMinHeight
+	return max(layoutMinHeight, fields+2)
 }
 
-// widgetPanel draws a widget into a w x h panel.
-func (m *model[S]) widgetPanel(wd Widget[S], w, h int) []string {
+// widgetPanel draws a widget and its fields into a w x h panel.
+func (m *model[S]) widgetPanel(wd Widget[S], fields []panel.Field, w, h int) []string {
 	badge := ""
 	if wd.Badge != nil {
 		badge = wd.Badge(m.ctx)
 	}
 	inner := Size{Cols: max(w-4, 0), Rows: max(h-2, 0)}
-	return panel.Panel(m.th, wd.Title, badge, wd.Subtitle, w, h, wd.Render(m.ctx, inner))
+	rows := panel.Fields(m.th, inner.Cols, fields...)
+	inner.Rows = max(inner.Rows-len(rows), 0)
+	if wd.Render != nil && (inner.Rows > 0 || len(rows) == 0) {
+		rows = append(rows, wd.Render(m.ctx, inner)...)
+	}
+	return panel.Panel(m.th, wd.Title, badge, wd.Subtitle, w, h, rows)
 }
 
 // sectionPanel draws a section with its options into a w x h panel. inter is
@@ -390,6 +402,35 @@ func hotkeyText[S any](o Option[S]) string {
 	return o.hot.Key
 }
 
+// statusCells is how much of a status is kept at the cost of the label, but never more than
+// half the row: enough for "[✗ Not set]". A longer text is cut short before the label is.
+const statusCells = 12
+
+// rowBadge is what stands after the label of o in a row with room cells after its
+// number: how far the row's own task is, or else its Badge, its Status or its Note.
+func (m *model[S]) rowBadge(o Option[S], room int) string {
+	if pct, known := m.progress(m.rowOf(o)); known {
+		return m.th.Cyan.Render(fmt.Sprintf("[%.0f%%]", pct))
+	}
+	switch {
+	case o.Badge != nil:
+		badge := o.Badge(m.ctx)
+		if o.Status == nil || badge != m.ctx.StatusBadge(o.Status(m.state)) {
+			return badge
+		}
+		fallthrough // it is the Status, which can be cut short
+	case o.Status != nil:
+		if !m.ready && m.d.cfg.Poll != nil {
+			return "" // nobody has looked yet
+		}
+		beside := room - text.Width(optionText(o)) - 1
+		return o.Status(m.state).badge(m.th, max(beside, min(statusCells, room/2)))
+	case o.Note != "":
+		return m.th.Muted.Render("[" + o.Note + "]")
+	}
+	return ""
+}
+
 // menuRow draws one option w cells wide: the cursor, the number, the label, and
 // the option's badge one space after the longest label. While a task the row
 // started is running, a spinner takes the blank between the cursor and the
@@ -399,13 +440,6 @@ func (m *model[S]) menuRow(o Option[S], w, numW, labelW int, selected bool) stri
 		return ""
 	}
 	th := m.th
-	badge := ""
-	switch {
-	case o.Badge != nil:
-		badge = o.Badge(m.ctx)
-	case o.Note != "":
-		badge = th.Muted.Render("[" + o.Note + "]")
-	}
 	mark, gap := " ", " "
 	if selected {
 		mark = th.Key.Render(th.Pointer())
@@ -430,6 +464,7 @@ func (m *model[S]) menuRow(o Option[S], w, numW, labelW int, selected bool) stri
 		}
 		return s
 	}
+	badge := m.rowBadge(o, avail)
 	bw := text.Width(badge)
 	if badge == "" || bw+2 > avail {
 		return text.Fit(head+label(avail), w)

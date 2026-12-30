@@ -25,8 +25,8 @@ type Segment struct {
 	Prio int
 }
 
-// Hint is one key hint in the footer, rendered as "[Key] Label". Lower
-// priorities are dropped first when the strip does not fit.
+// Hint is one key hint in the footer, rendered as "[Key] Label", or as "[Key]"
+// without a Label. Lower priorities are dropped first when the strip does not fit.
 type Hint struct {
 	Key   string
 	Label string
@@ -127,7 +127,10 @@ func joinHints(th *theme.Theme, hints []Hint, keep []bool) string {
 		if h.Tinted {
 			label = h.Style
 		}
-		sb.WriteString(h.Style.Render("["+h.Key+"]") + " " + label.Render(h.Label))
+		sb.WriteString(h.Style.Render("[" + h.Key + "]"))
+		if h.Label != "" {
+			sb.WriteString(" " + label.Render(h.Label))
+		}
 	}
 	return sb.String()
 }

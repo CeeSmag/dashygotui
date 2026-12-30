@@ -31,12 +31,13 @@ func viewsPage() dashboard.Page {
 						return nil
 					},
 				}}, // [55]
+				practicePage(), // [56] practice_subpage.go opens it, practice_map.go fills it
 			}},
 			{Title: "Navigation", Subtitle: "Context.GotoPage", Number: 60, Items: []dashboard.Addon{
 				gotoChartsOption, gotoThemeOption, gotoMonitorOption, // [60] to [62]
 			}},
 			{Title: "Hooks & Tasks", Subtitle: "messages, results, processes", Number: 70, Items: []dashboard.Addon{
-				alertOption, outageOption, execOption, logtestOption, // [70] to [73]
+				alertOption, outageSetting, execOption, logtestOption, // [70] to [73]
 			}},
 		}}
 }

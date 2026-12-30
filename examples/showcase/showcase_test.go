@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -114,6 +115,7 @@ func TestEveryOptionIsListedAndReachableByNumber(t *testing.T) {
 		{"34", "Confirm (acknowledge)"}, {"35", "Type to confirm"}, {"36", "Choice"}, {"37", "Slider"},
 		{"38", "Edit (with validation)"}, {"40", "Dice Roller"}, {"41", "Ping Host"}, {"42", "New Project"},
 		{"50", "Diagnostics"}, {"51", "Processes"}, {"52", "Logs"}, {"53", "Release Notes"}, {"54", "Event Stream"},
+		{"55", "Pick a Folder"}, {"56", "Practice Setup"},
 		{"60", "Jump to Charts"}, {"61", "Jump to Theme"}, {"62", "Jump to Monitor"},
 		{"70", "Simulate Alert"}, {"71", "Simulate Outage"}, {"72", "Run External Command"},
 		{"73", "Write Log Entries"},
@@ -160,14 +162,14 @@ func TestEveryOptionDoesSomethingVisible(t *testing.T) {
 		{"36", []string{"Alert level", "[1] Low", "[3] Urgent"}},
 		{"37", []string{"Retention", "14 days"}},
 		{"38", []string{"Contact", "Where alerts are sent"}},
-		{"40", []string{"Dice", "Space roll", "no rolls yet"}},
+		{"40", []string{"Dice", "[Space] Roll", "no rolls yet"}},
 		{"41", []string{"Ping", "press Enter to ping"}},
 		{"42", []string{"Step 1 of 3", "Create a new project?"}},
 		{"50", []string{"Diagnostics", "HEALTHY", "Run Self-Test", "DIAG"}},
 		{"51", []string{"Processes", "api-gateway", "PID", "PROCS"}},
 		{"52", []string{"Logs", "LIVE", "LOGS"}},
 		{"70", []string{"Alert #1"}}, // each dashboard counts its own alerts
-		{"73", []string{"Wrote 16 log entries"}},
+		{"73", []string{"Wrote 16 log entries. Open [52] Logs to read them"}},
 		{"20", []string{"Color Theme", "Solarized Dark", "Console (16 colours)"}},
 		{"21", []string{"Section Gap", "Terminal"}},
 		{"22", []string{"Refresh Rate", "balanced (default)"}},
@@ -186,8 +188,12 @@ func TestEveryOptionDoesSomethingVisible(t *testing.T) {
 
 func TestExternalCommandIsHandedToTheTerminal(t *testing.T) {
 	d := newApp(t, store.NewMemory())
-	open(d, "72") // the driver does not run the process; it must simply not break
-	d.RequireContains("Run External Command")
+	open(d, "72") // the driver does not run the process
+	d.FinishExec(nil)
+	d.RequireContains("Run External Command", "External command finished")
+	d.Press("enter")
+	d.FinishExec(errors.New("exit status 1"))
+	d.RequireContains("exit status 1")
 	if d.Quit() {
 		t.Error("running a command must not quit the dashboard")
 	}
@@ -221,13 +227,21 @@ func TestSecretTokenIsNeverShown(t *testing.T) {
 	d.RequireContains("••••")
 	d.RequireAbsent("s3cret-token")
 	d.Press("enter")
-	d.RequireContains("Token accepted.")
+	d.RequireContains("Token accepted.", "[✓ Set]") // opening the option jumped to its page
 	d.RequireAbsent("s3cret-token")
-	var n int
-	if ok, _ := st.Get("token.length", &n); !ok || n != 12 {
-		t.Errorf("only the length should be stored: %d", n)
+
+	open(d, "12") // the application is asked before one is replaced, and checks the new one
+	d.Type("an other")
+	d.Press("enter")
+	d.RequireContains("Replace the token?")
+	d.Press("enter")
+	d.RequireContains("a token has no spaces in it", "••••")
+	d.Press("esc")
+
+	var set bool
+	if ok, _ := st.Get("token.set", &set); !ok || !set {
+		t.Error("that a token is set should be stored")
 	}
-	d.RequireContains("[12 characters]") // opening the option jumped to its page
 }
 
 func TestSettingsSurviveARestart(t *testing.T) {
@@ -335,13 +349,14 @@ func TestLiveNoticeUpdatesWhileOpen(t *testing.T) {
 func TestDiceModalKeepsItsOwnState(t *testing.T) {
 	d := newApp(t, store.NewMemory())
 	open(d, "40")
+	d.RequireAbsent("[r] Clear")
 	d.Press("space", "space", "space")
 	d.RequireAbsent("no rolls yet")
-	d.RequireContains("History")
+	d.RequireContains("History", "[r] Clear")
 	d.Press("r")
 	d.RequireContains("no rolls yet")
 	d.Press("esc")
-	d.RequireAbsent("Space roll")
+	d.RequireAbsent("[Space] Roll")
 	open(d, "40") // a fresh modal starts empty
 	d.RequireContains("no rolls yet")
 }
@@ -365,17 +380,22 @@ func TestModalChainFlowsThroughThreeSteps(t *testing.T) {
 	d.RequireContains("Step 1 of 3")
 	d.Press("enter")
 	d.RequireContains("Step 2 of 3")
+	d.Press("esc") // back a step
+	d.RequireContains("Step 1 of 3")
+	d.Press("enter")
 	d.Type("Apollo")
 	d.Press("enter")
 	d.RequireContains("Step 3 of 3", `Project "Apollo" was created.`)
+	d.Press("esc")
+	d.RequireAbsent("Step ")
 }
 
-func TestExportReportIsHandledByAnOnResultHook(t *testing.T) {
+func TestExportReportOpensTheReport(t *testing.T) {
 	d := newApp(t, store.NewMemory())
 	open(d, "3")
 	d.RequireContains("Report", "[exported]", "CPU", "Memory", "Top processes")
-	if strings.Contains(d.Lines()[len(d.Lines())-1], "Building the report") {
-		t.Error("the hook handled the result, so the working message must be cleared")
+	if footer := d.Lines()[len(d.Lines())-1]; !strings.Contains(footer, "Report exported.") {
+		t.Errorf("the footer is %q, want the task's message", footer)
 	}
 	d.Press("esc")
 	d.RequireContains("Export Report")
@@ -475,9 +495,10 @@ func TestOutageMakesTheDashboardStaleAndRecovers(t *testing.T) {
 	d := newApp(t, st)
 	d.RequireContains("LIVE", "ONLINE")
 	open(d, "71")
-	d.RequireContains("Outage started")
+	d.RequireContains("Outage started", "[ON ✓]")
 	d.Advance(2 * time.Second)
-	d.RequireContains("STALE") // the header
+	d.RequireContains("[ON ✓]") // though no poll can say so
+	d.RequireContains("STALE")  // the header
 	d.RequireAbsent("ONLINE")
 	d.Press("tab", "tab")                           // back to the Monitor page, wrapping past Theme
 	d.RequireContains("System", "STALE", "no data") // the tab badge and widget badge too
@@ -528,9 +549,12 @@ func TestGlobalShortcuts(t *testing.T) {
 	d.RequireContains("Stop and exit?")
 	d.Press("esc")
 	open(d, "10")
-	d.Press("ctrl+q") // over another pop-up
+	d.Type("75")
+	d.Press("ctrl+q") // over another pop-up, which keeps what was typed
 	d.RequireContains("Stop and exit?")
-	d.Press("enter")
+	d.Press("esc")
+	d.RequireContains("Storage Limit", "75")
+	d.Press("ctrl+q", "enter")
 	if !d.Quit() {
 		t.Fatal("confirming should stop")
 	}
@@ -1019,7 +1043,8 @@ func TestStdaddonsSettingsAreOneLineEach(t *testing.T) {
 	open(d, "16")
 	d.Type("90")
 	d.Press("enter")
-	d.RequireContains("Log Retention set to 90 days.", "[90 days]")
+	d.RequireContains("Log Retention set to 90 days.", "[90 days]", "Restart the service?") // OnChange runs that row
+	d.Press("esc")
 
 	open(d, "17")
 	d.Press("down", "enter")
@@ -1040,7 +1065,7 @@ func TestViewEntriesNeedNoSeparateOption(t *testing.T) {
 	d := newApp(t, store.NewMemory())
 	d.RequireContains("[d] Diagnostics") // the row's HotkeyHint advertises the hotkey in the footer
 	d.Press("tab", "tab", "tab", "tab")
-	d.RequireContains("Diagnostics (d)", "Processes (p)", "Release Notes (n)")
+	d.RequireContains("Diagnostics (d)", "[✓ healthy]", "Processes (p)", "Release Notes (n)")
 	d.Press("d")
 	d.RequireContains("HEALTHY", "DIAGNOSTICS")
 }
@@ -1093,4 +1118,24 @@ func TestExamplesReadmeCountsAreTrue(t *testing.T) {
 			t.Errorf("examples/README.md says %q, but the showcase has %q", line, want)
 		}
 	}
+}
+
+// The guided setup, from the row that opens its window to the last step: a question, work
+// that fails the first time, a status that comes later, and an optional step included.
+func TestPracticeSetupLeadsThroughItsSteps(t *testing.T) {
+	d := newAppWith(t, dashboard.Options{Store: store.NewMemory(), Pace: time.Microsecond})
+	open(d, "56")
+	d.RequireContains("Practice Setup", "0/3 ready", "Lead Me Through It", "Install the Tools")
+	open(d, "1")
+	d.RequireContains("Set Up a Practice Server", "Do everything that is left (3)", "pretends to install 24 tools", "Left out: Send a Daily Report")
+	d.Press("end", "space", "home", "enter")
+	d.RequireContains("Name the Server")
+	d.Press("enter")
+	d.Advance(time.Second)
+	d.RequireContains("the invented package server did not answer", "Unpacking invented-tool-12", "tries again and goes on")
+	d.Press("enter")
+	for range 5 {
+		d.Advance(time.Second)
+	}
+	d.RequireContains("Nothing is left to do", "4/4 ready", "The practice server home is ready")
 }
