@@ -5,6 +5,8 @@ STATICCHECK   := honnef.co/go/tools/cmd/staticcheck@v0.8.2
 GOLANGCI_LINT := github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
 GOVULNCHECK   := golang.org/x/vuln/cmd/govulncheck@v1.9.0
 GOIMPORTS     := golang.org/x/tools/cmd/goimports@v0.52.0
+# The Go that go.mod names, which is the one CI builds with.
+TOOLCHAIN     := $(shell sed -n 's/^toolchain //p' go.mod)
 
 .PHONY: help check fmt fmt-check vet staticcheck lint vuln test race deletion-test template-test consumer-test app-check api-check tidy-check example examples run run-tty run-demo dist clean
 
@@ -39,8 +41,10 @@ staticcheck:
 lint:
 	go run $(GOLANGCI_LINT) run ./...
 
+# With the toolchain of go.mod: a distribution's own build of Go can have a version name that
+# govulncheck does not know (go1.27.4-X:nodwarf5), and it then finds nothing, without a word.
 vuln:
-	go run $(GOVULNCHECK) ./...
+	GOTOOLCHAIN=$(TOOLCHAIN) go run $(GOVULNCHECK) ./...
 
 test:
 	go test ./...
