@@ -521,6 +521,54 @@ func TestAJobsChangesAreReadFirst(t *testing.T) {
 	})
 }
 
+// A question of the application's own is asked wherever the changes would be, and before every try.
+func TestAJobWithAQuestionOfItsOwn(t *testing.T) {
+	t.Parallel()
+	done, fail := 0, errors.New("the lock is broken")
+	job := shopJob{ID: "job", Label: "Close for Good", MustFinish: true,
+		Ask: func(c *shopCtx) dashygotui.Modal[shop] {
+			if !c.State().open {
+				return nil // nothing to lose
+			}
+			return &modal.Typed[shop]{Title: "Really?", Word: "close", Prompt: "Type close:"}
+		},
+		Work: func(context.Context, shop) (string, error) { done++; return "Closed.", fail }}
+	a := newJobApp(t, job)
+	a.Press("enter")
+	if done != 1 {
+		t.Fatalf("with nothing to ask it was done %d times, want 1", done)
+	}
+	a.Press("esc")
+	a.open = true
+	a.Notify()
+	for i, keys := range [][]string{{"enter"}, {"e", "ctrl+b"}, {"enter", "r"}} { // its row, RunRow over an editor, and to try again
+		a.Press(keys...)
+		a.RequireContains("Really?", "Type close:")
+		a.RequireAbsent("This will happen:")
+		a.Type("no")
+		a.Press("enter", "esc")
+		if done != 1+i {
+			t.Fatalf("%v: it was done without an answer", keys)
+		}
+		if i == 1 {
+			a.Press("ctrl+b")
+		} else {
+			a.Press(keys[len(keys)-1])
+		}
+		a.Type("close")
+		a.Press("enter")
+		if done != 2+i {
+			t.Fatalf("%v: it was done %d times, want %d:\n%s", keys, done, 2+i, a.Screen())
+		}
+		a.Press("esc", "esc", "esc")
+	}
+
+	job.Changes = func(shop) []string { return []string{"The shop closes."} }
+	if _, err := dashygotui.New(a.config(job)); err == nil || !strings.Contains(err.Error(), "has both Changes and an Ask") {
+		t.Errorf("New = %v, want a complaint about two questions", err)
+	}
+}
+
 func inWindow(j shopJob) dashygotui.Addon[shop] {
 	return dashygotui.Page[shop]{ID: "window", Title: "Window", Panels: []dashygotui.Panel[shop]{{Title: "Inside", Items: []dashygotui.Addon[shop]{j}}}}
 }

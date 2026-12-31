@@ -2,7 +2,6 @@ package steps
 
 import (
 	"cmp"
-	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -68,21 +67,20 @@ type state[S any] struct {
 	unproven map[int]string // its work went well, but its status does not show it: what to say
 
 	// The run through the list.
-	at      int // the step under way, -1 for none
-	phase   phase
-	hand    bool         // it needs the user and shows nothing: it is they who do it
-	since   time.Time    // when its work ended
-	looks   int          // how often its status has been looked at since
-	all     bool         // go on with the next one
-	had     map[int]bool // the steps that this run has begun
-	follow  bool         // the cursor goes along with it: the user has not moved it away
-	stuck   int          // the step at which the last run failed, which goes on from there; -1 for none
-	refused error        // why the last run could not begin
+	at     int // the step under way, -1 for none
+	phase  phase
+	hand   bool         // it needs the user and shows nothing: it is they who do it
+	since  time.Time    // when its work ended
+	looks  int          // how often its status has been looked at since
+	all    bool         // go on with the next one
+	had    map[int]bool // the steps that this run has begun
+	follow bool         // the cursor goes along with it: the user has not moved it away
+	stuck  int          // the step at which the last run failed, which goes on from there; -1 for none
 }
 
 // on returns the list's state in this dashboard.
 func (l List[S]) on(c *dashygotui.Context[S]) *state[S] {
-	return dashygotui.LocalWith(c, l.tag(), func() *state[S] {
+	return dashygotui.LocalWith(c, "steps."+l.ID, func() *state[S] {
 		steps, _ := l.compile() // Addons has reported a mistake at the start
 		st := &state[S]{List: l, steps: steps, born: c.Now(), at: -1, stuck: -1,
 			chosen: map[int]bool{}, unproven: map[int]string{}, had: map[int]bool{}}
@@ -98,8 +96,6 @@ func known[S any](c *dashygotui.Context[S]) *work.Known { return dashygotui.Loca
 func (l *state[S]) stands(c *dashygotui.Context[S]) work.Run {
 	r := work.Run{Label: l.Title}
 	switch {
-	case l.starting(c):
-		r.Where = "starting"
 	case l.at < 0, l.phase == working && !l.all: // nothing, or one job by itself
 	case l.phase == asking && (l.takes(c, l.at) || l.inside(c, l.at)):
 		r.Needs = l.steps[l.at].label
@@ -129,18 +125,11 @@ func (l *state[S]) stopping(c *dashygotui.Context[S], i int) string {
 	return "x stops it."
 }
 
-// tag is what the list's state is kept under, and the tag of the task that sees to the
-// rights before a run.
-func (l List[S]) tag() string { return "steps." + l.ID }
-
 // looking reports whether nobody knows yet how things stand: the first poll is under
 // way. A dashboard that never polls is not waited for longer than a status is.
 func (l *state[S]) looking(c *dashygotui.Context[S]) bool {
 	return !c.Ready() && c.Err() == nil && c.Now().Sub(l.born) < settle
 }
-
-// starting reports whether the rights for a run are being seen to.
-func (l *state[S]) starting(c *dashygotui.Context[S]) bool { return c.Task(l.tag()).Running() }
 
 // task is the newest run of step i's work, whoever started it.
 func (l *state[S]) task(c *dashygotui.Context[S], i int) dashygotui.Task {
@@ -156,7 +145,9 @@ func (l *state[S]) status(c *dashygotui.Context[S], i int) dashygotui.Status {
 	case l.looking(c):
 		return dashygotui.Status{}
 	case s.status != nil:
-		return s.status(c.State())
+		st := s.status(c.State())
+		st.Text = dashygotui.Local[views.Where](c, "").Named(st.Text)
+		return st
 	case !t.Ended.IsZero() && t.Err == nil:
 		return dashygotui.Status{Tone: dashygotui.ToneGood, Text: "Done"}
 	}
@@ -207,6 +198,13 @@ func (l *state[S]) trouble(c *dashygotui.Context[S], i int) (why, word string) {
 		return l.unproven[i], "failed"
 	}
 	return "", ""
+}
+
+// checkUp reports whether the list is not a first setup: something is done, and a step that is
+// to be done warns, which says that it was done and is not as it should be any more.
+func (l *state[S]) checkUp(c *dashygotui.Context[S]) bool {
+	return l.count(func(i int) bool { return l.good(c, i) }) > 0 &&
+		l.count(func(i int) bool { return l.takes(c, i) && l.status(c, i).Tone == dashygotui.ToneWarn }) > 0
 }
 
 // count is how many steps is says yes to.
@@ -280,56 +278,15 @@ func hint[S any](c *dashygotui.Context[S], words string) {
 	dashygotui.Local[said.Footer](c, "").Hint(words)
 }
 
-// start does every step that is left. Rights are asked for now, once, so that the user
-// can walk away.
+// start does every step that is left. A job asks for its rights when its turn comes: after the
+// questions before it, which may be about another password. The jobs after it find them there.
 func (l *state[S]) start(c *dashygotui.Context[S]) tea.Cmd {
 	if l.remaining(c) == 0 {
 		hint(c, l.firstLine(c)+".")
 		return nil
 	}
-	l.had, l.follow, l.stuck, l.refused, l.touched = map[int]bool{}, true, -1, nil, time.Time{}
-	var jobs []*job.Spec[S]
-	for i, s := range l.steps {
-		if s.job != nil && s.job.Rights != nil && l.takes(c, i) {
-			jobs = append(jobs, s.job)
-		}
-	}
-	if len(jobs) == 0 {
-		return l.goOn(c)
-	}
-	s := c.State()
-	return c.RunTask(l.tag(), "", func(ctx context.Context) (string, error) { return "", rightsFor(ctx, s, jobs) },
-		func(c *dashygotui.Context[S], r dashygotui.TaskResult) tea.Cmd {
-			switch {
-			case errors.Is(r.Err, dashygotui.ErrStopped):
-				c.Flash("Stopped. Nothing was started.")
-				return nil
-			case r.Err != nil:
-				known(c).Ended(l.Title, r.Err.Error())
-				if l.refused = r.Err; l.sees(0) {
-					c.Flash("") // the window says it, until the user has read it
-				}
-				return nil
-			}
-			return l.goOn(c)
-		})
-}
-
-// rightsFor asks for the rights of jobs, off the update loop. The first command that asks
-// the user is the only one: a job whose rights it did not bring asks when its turn comes.
-func rightsFor[S any](ctx context.Context, s S, jobs []*job.Spec[S]) error {
-	for _, j := range jobs {
-		err := j.Rights(ctx, s)
-		if first, ok := errors.AsType[*dashygotui.RunFirst](err); ok {
-			ask := *first
-			ask.Then = func(context.Context) (string, error) { return "", nil }
-			return &ask
-		}
-		if err != nil {
-			return fmt.Errorf("%s: %w", j.Label, err)
-		}
-	}
-	return nil
+	l.had, l.follow, l.stuck, l.touched = map[int]bool{}, true, -1, time.Time{}
+	return l.goOn(c)
 }
 
 // goOn begins the next step: one whose work is under way already, or the first that is to
@@ -360,7 +317,7 @@ func (l *state[S]) goOn(c *dashygotui.Context[S]) tea.Cmd {
 
 // begin does step i, or asks the user to.
 func (l *state[S]) begin(c *dashygotui.Context[S], i int) tea.Cmd {
-	l.at, l.refused = i, nil
+	l.at = i
 	if l.all {
 		l.had[i] = true
 	}
@@ -503,7 +460,7 @@ func (l *state[S]) halt(c *dashygotui.Context[S]) {
 		hint(c, l.steps[i].label+" must not be stopped halfway. The list stops after it.")
 		return
 	}
-	if c.StopTask(l.tag()) || (i >= 0 && l.steps[i].job != nil && c.StopTask(l.steps[i].job.Tag)) {
+	if i >= 0 && l.steps[i].job != nil && c.StopTask(l.steps[i].job.Tag) {
 		return // its end is the end of the run
 	}
 	l.at = -1
@@ -523,7 +480,7 @@ func (l *state[S]) will(c *dashygotui.Context[S]) (out []string) {
 // unread reports whether some of that has not been on screen yet. As a modal.Confirm is, it is read
 // to its end before Enter starts it. What is left of it after a stop has been read.
 func (l *state[S]) unread(c *dashygotui.Context[S]) bool {
-	if l.cursor > 0 || l.refused != nil {
+	if l.cursor > 0 {
 		return false
 	}
 	will, size := l.will(c), c.Size()
@@ -558,8 +515,6 @@ func (l *state[S]) choose(c *dashygotui.Context[S]) tea.Cmd {
 	case user:
 		l.early = c.Now().Add(quiet) // a second press would undo it: its status does not show it yet
 		return l.open(c, i)
-	case l.starting(c):
-		return say("One moment: getting ready.")
 	case i < 0 && l.at < 0 && l.unread(c):
 		if l.scroll(c, 1); !l.unread(c) { // the key may be held down
 			dashygotui.Local[views.Where](c, "").Again()
@@ -668,7 +623,7 @@ func (l *state[S]) keys(c *dashygotui.Context[S], msg tea.KeyPressMsg) (tea.Cmd,
 		l.toggle(c)
 		return nil, true
 	case "x":
-		if at := l.underWay(c); (at >= 0 || l.starting(c)) && (l.all || !l.firm(c, at)) {
+		if at := l.underWay(c); at >= 0 && (l.all || !l.firm(c, at)) {
 			l.halt(c)
 			return nil, true
 		}

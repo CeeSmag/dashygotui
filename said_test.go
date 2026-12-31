@@ -455,6 +455,50 @@ func TestALongMessageOnASmallTerminal(t *testing.T) {
 	}
 }
 
+// A message that is cut off says which key shows all of it, where there is room for that and the
+// key does it.
+func TestAMessageThatIsCutOffSaysWhereTheRestIs(t *testing.T) {
+	const long = "the disk of the storage folder is full, and so nothing that was sent since this morning has been saved"
+	const more = "… [!] Read all"
+	s := newSpeaker(t)
+	s.says(failing(long))
+	for cols, want := range map[int]bool{100: true, 60: true, 46: true, 40: false, 150: false} {
+		s.Resize(cols, 20)
+		foot := lastLine(s.Driver)
+		if strings.HasSuffix(foot, more) != want || strings.Contains(foot, "Read all") != want || text.Width(foot) > cols {
+			t.Errorf("at %d columns the footer is %q, want %q at its end: %v", cols, foot, more, want)
+		}
+	}
+	s.Resize(100, 20)
+	s.Press("!")
+	s.RequireContains("has been saved") // the pop-up; and the key does nothing more now
+	if foot := lastLine(s.Driver); strings.Contains(foot, "Read all") {
+		t.Errorf("over a pop-up the footer is %q", foot)
+	}
+
+	s = newSpeaker(t, func(_ *cfg, r *reg) { r.Shortcut(dashygotui.Shortcut[state]{Key: "!", Do: func(*ctx) {}}) })
+	s.says(failing(long))
+	if foot := lastLine(s.Driver); strings.Contains(foot, "Read all") {
+		t.Errorf("the key is the application's, and the footer is %q", foot)
+	}
+
+	s = newSpeaker(t)
+	s.does(func(c *ctx) tea.Cmd {
+		return c.RunTask("task", long, func(context.Context) (string, error) {
+			if foot := lastLine(s.Driver); !strings.Contains(foot, "the disk") || strings.Contains(foot, "Read all") {
+				t.Errorf("a message for the time of a task is not kept, so there is no more of it to read, and the footer is %q", foot)
+			}
+			return "", nil
+		})
+	})
+	s.comes(failing("another one"))
+	s.Advance(time.Hour)
+	s.says(func(c *ctx) { c.Flash(long) })
+	if foot := lastLine(s.Driver); strings.Contains(foot, "Read all") || !strings.HasSuffix(foot, "[!] 1 error") {
+		t.Errorf("beside an error, which names the key, the footer is %q", foot)
+	}
+}
+
 func TestTheKeyOfTheMessagesGivesWay(t *testing.T) {
 	mine := ""
 	do := func(name string) func(*ctx) { return func(*ctx) { mine = name } }

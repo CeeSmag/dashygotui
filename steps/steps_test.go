@@ -386,38 +386,68 @@ func TestAfterARestart(t *testing.T) {
 
 // --- rights -----------------------------------------------------------------
 
-func TestRightsAreAskedForOnceAtTheStart(t *testing.T) {
+// The password of the computer is asked for when the first job that needs it is next: after
+// the questions, one of which may be for another password, and once.
+func TestRightsAreAskedForWhenTheyAreNeeded(t *testing.T) {
 	m := newMachine()
-	d := m.start(t, m.job("Tools"), m.admin("Server"), m.admin("Boot"))
-	d.RequireContains("you are asked for it once, at the start")
-	d.Press("enter", "enter")
-	requireFooter(t, d, "One moment: getting ready.")
+	d := m.start(t, m.question("Password"), m.job("Tools"), m.admin("Server"), m.admin("Boot"))
+	d.RequireContains("Before step 3 you may be asked for the administrator password of this computer, because that step changes the computer.",
+		"for once. Nothing shows while you type it.")
+	d.Press("enter")
+	d.RequireContains("The Password")
+	ticks(d, 5)
+	if len(d.Execs()) > 0 {
+		t.Fatal("asked for before the question was answered")
+	}
+	d.Press("enter")
+	ticks(d, 2)
+	m.requireDid(t, "Tools")
 	if got := d.Execs(); !slices.Equal(got, []string{"ask-password"}) {
 		t.Fatalf("Execs = %q, want the question once", got)
 	}
-	m.requireDid(t) // the rights come first of all
 	m.granted = true
-	m.during["Server"] = func() { m.granted = false } // they run out
+	m.during["Server"] = func() { // which is under way, so nothing more is said of it
+		d.Press("home")
+		d.RequireContains("After that:", "1. Boot")
+		d.RequireAbsent("administrator password")
+		d.Press("end", "up")
+		m.granted = false // they run out
+	}
 	d.FinishExec(nil)
-	ticks(d, 2)
 	m.requireDid(t, "Tools", "Server")
+	ticks(d, 1)
 	if len(d.Execs()) != 1 {
 		t.Fatal("rights that ran out are not asked for again")
 	}
 	d.FinishExec(errors.New("exit status 1"))
-	d.RequireContains("! the password was wrong", "Enter tries again and goes on", "! 2/3 ready, 1 not allowed")
+	d.RequireContains("! the password was wrong", "Enter tries again and goes on", "! 3/4 ready, 1 not allowed")
+
+	m = newMachine() // rights that are there are not asked for, by the second job either
+	d = m.start(t, m.admin("Server"), m.admin("Boot"))
+	d.RequireContains("Before step 1 you may")
+	d.Press("enter")
+	m.granted = true
+	d.FinishExec(nil)
+	ticks(d, 2)
+	m.requireDid(t, "Server", "Boot")
+	if len(d.Execs()) > 0 {
+		t.Error("asked for twice")
+	}
 }
 
 func TestRightsRefused(t *testing.T) {
 	m := newMachine()
-	d := m.start(t, m.admin("Server"))
-	d.Press("enter")
+	d := m.start(t, m.question("Name"), m.admin("Server"), m.job("Boot"))
+	d.Press("enter", "enter")
+	ticks(d, 1)
 	d.FinishExec(errors.New("exit status 1"))
 	ticks(d, 10)
-	d.RequireContains("✗ Not started: the password was wrong", "Enter tries again.", "Do everything that is left (1)")
+	m.requireDid(t)
+	d.RequireContains("! the password was wrong", "Enter tries again and goes on with the rest. Space leaves it out.", "1/3 ready, 1 not allowed")
 	m.granted = true
 	d.Press("enter")
-	ticks(d, 1)
+	ticks(d, 2)
+	m.requireDid(t, "Server", "Boot")
 	d.RequireContains("Nothing is left to do")
 	if len(d.Execs()) > 0 {
 		t.Error("rights that are there were asked for")
@@ -428,14 +458,63 @@ func TestRightsThatCannotBeHad(t *testing.T) {
 	m := newMachine()
 	j := m.job("Server")
 	j.Rights = func(context.Context, state) error { return errors.New("you are not an administrator") }
-	d := m.start(t, m.job("Tools"), j)
+	d := m.start(t, m.job("Tools"), j, m.job("Boot"))
 	d.Press("enter")
-	d.RequireContains("Not started: Server: you are not an administrator") // it says which step
-	d.Press("end", "space", "home")
+	ticks(d, 1)
+	d.RequireContains("❯ [x] ✗ Server", "✗ you are not an administrator")
+	d.Press("space", "home")
 	d.RequireAbsent("administrator password") // no step that is left needs it
 	d.Press("enter")
 	ticks(d, 1)
-	m.requireDid(t, "Tools")
+	m.requireDid(t, "Tools", "Boot")
+}
+
+// --- a check-up --------------------------------------------------------------
+
+// Once something that was done is off, the first screen says how each step stands, and not
+// only what will be done. Nothing is remembered: a warning on a step beside one that is done
+// says so.
+func TestACheckUp(t *testing.T) {
+	m := newMachine()
+	m.is["Folder"] = dashygotui.Status{Tone: dashygotui.ToneWarn, Text: "Disk photos is not connected"}
+	m.is["Name"], m.is["Boot"], m.is["Extra"] = good, good, off
+	m.is["Server"] = dashygotui.Status{Tone: dashygotui.ToneDanger, Text: "Stopped"}
+	server := m.job("Server")
+	server.Changes = func(state) []string { return []string{"Starts it."} }
+	d := m.start(t, m.question("Name"), m.question("Folder"), server, m.job("Boot"), m.job("Extra"))
+	d.RequireContains("Check-Up ┌", "Not everything is as it should be. Press Enter to put this right, in this order:",
+		"1. Folder: Disk photos is not connected", "asks you", "2. Server: Stopped", "   Starts it.",
+		"As it should be: Name, Boot.", "Left out: Extra.")
+	d.RequireAbsent("Before You Start")
+	d.Press("enter")
+	m.is["Folder"] = good
+	d.Press("esc") // the window of the list
+	ticks(d, 3)
+	m.requireDid(t, "Server")
+
+	setup := func(is map[string]dashygotui.Status) *dashtest.Driver {
+		m := newMachine()
+		m.is = is
+		return m.start(t, m.question("Name"), m.question("Folder"), m.job("Server"))
+	}
+	warn := dashygotui.Status{Tone: dashygotui.ToneWarn, Text: "Shut"}
+	for name, is := range map[string]map[string]dashygotui.Status{
+		"new":                            {},
+		"new, with something that warns": {"Server": warn},
+		"half done":                      {"Name": good, "Folder": good},
+		"done from the start":            {"Server": good},
+		"with an optional step":          {"Name": good, "Folder": off},
+	} {
+		d := setup(is)
+		if d.Contains("Check-Up") || !d.Contains("Before You Start") || d.Contains("Not set.") || d.Contains(": Not set") {
+			t.Errorf("%s: a first setup looks like a check-up:\n%s", name, d.Screen())
+		}
+	}
+	d = setup(map[string]dashygotui.Status{"Name": good, "Server": warn})
+	d.RequireContains("Check-Up", "1. Folder: Not set", "2. Server: Shut")
+	d.Press("end", "space", "home") // the user has said that it may stay like that
+	d.RequireContains("Before You Start", "1. Folder", "Left out: Server.")
+	d.RequireAbsent("Check-Up", "Folder: Not set")
 }
 
 // --- steps that need the user -----------------------------------------------
@@ -466,6 +545,42 @@ func TestTheUserIsAsked(t *testing.T) {
 
 // A step may be a window: the list goes on when the user comes back from it, not while
 // they are still in it.
+// A job with a question of its own cannot be done while nobody is there: it is a step that needs the
+// user, and its work begins with their answer.
+func TestAJobWithAQuestionOfItsOwnAsAStep(t *testing.T) {
+	m := newMachine()
+	wipe := m.job("Wipe")
+	wipe.Ask = func(*ctx) dashygotui.Modal[state] {
+		return &modal.Typed[state]{Title: "Really?", Word: "wipe", Prompt: "Type wipe:"}
+	}
+	d := m.start(t, m.job("A"), wipe, m.job("B"))
+	d.Press("enter") // everything
+	ticks(d, 5)
+	m.requireDid(t, "A")
+	d.RequireContains("Really?")
+	d.Type("wipe")
+	d.Press("enter")
+	ticks(d, 5)
+	m.requireDid(t, "A", "Wipe", "B")
+
+	wipe.Status = nil
+	if _, err := dashygotui.New(newMachine().config(wipe)); err == nil || !strings.Contains(err.Error(), "has no Status") {
+		t.Errorf("New = %v, want a complaint that nobody can tell when it is done", err)
+	}
+}
+
+func TestAStepsStatusNamesARow(t *testing.T) {
+	m := newMachine()
+	a := m.job("A")
+	a.ID = "a"
+	b := m.job("B")
+	m.is["B"] = dashygotui.Status{Tone: dashygotui.ToneWarn, Text: "after {row:a}"}
+	d := m.start(t, a, b)
+	d.Press("down", "down")
+	d.RequireAbsent("{row:")
+	d.RequireContains("after Home > [2] A")
+}
+
 func TestAWindowAsAStep(t *testing.T) {
 	m := newMachine()
 	page := dashygotui.Page[state]{Title: "Network", Row: row{Label: "Network", Status: m.status("Network")}, Panels: []dashygotui.Panel[state]{{Title: "Doors", Items: []addon{

@@ -3,6 +3,7 @@ package dashygotui_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -67,6 +68,79 @@ func rowsMap(keys ...shortcutT) mapT {
 		Views:     []viewT{textView("hidden", "Hidden Notes")},
 		Shortcuts: append(keys, shortcutT{Key: "h", Opens: "hidden"}),
 	}
+}
+
+// Where there is no Context a text names a row as {row:its ID}: in a status, and in what a task says.
+// It reads as RowRef writes it, for the user where they are. A name that nothing has stays as it is.
+func TestARowNamedWithoutAContext(t *testing.T) {
+	t.Parallel()
+	const says, want = "Saved. To use it: {row:restart}. Or {row:address}, {row:Log}, {row:nope}", "Saved. To use it: [2] Restart. Or [3] Network > [1] Address, Log, {row:nope}"
+	pages := func(m mapT) mapT { m.Pages[1].ID, m.Pages[1].Title = "Log", "Log"; return m } // called as its ID is
+	task := func(msg string, err error) func(*ctx) tea.Cmd {
+		return func(c *ctx) tea.Cmd {
+			return c.RunTask("t", "", func(context.Context) (string, error) { return msg, err })
+		}
+	}
+	for name, key := range map[string]shortcutT{
+		"the message of a task": everywhere("z", task(says, nil)),
+		"the error of a task":   everywhere("z", task("", errors.New(says))),
+		"a message":             {Key: "z", Do: func(c *ctx) { c.Flash(says) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d := dashtest.New(t, dashygotui.Config[state]{Map: pages(rowsMap(key))}, 140, 30)
+			d.Press("z")
+			d.RequireContains(want)
+			d.Press("!")
+			if n := strings.Count(d.Screen(), want); n != 2 { // in the list, and still in the footer
+				t.Errorf("it is on screen %d times, want 2:\n%s", n, d.Screen())
+			}
+		})
+	}
+
+	t.Run("in a window it says how to get there", func(t *testing.T) {
+		t.Parallel()
+		d := dashtest.New(t, dashygotui.Config[state]{Map: rowsMap(everywhere("z", task(says, nil)))}, 140, 30)
+		d.Press("3", "enter", "z")
+		d.RequireContains("To use it: Main > [2] Restart. Or [1] Address")
+	})
+
+	t.Run("a then and a hook get the words the user reads", func(t *testing.T) {
+		t.Parallel()
+		broken := errors.New("broken")
+		d := dashtest.New(t, dashygotui.Config[state]{Map: rowsMap(everywhere("z", func(c *ctx) tea.Cmd {
+			return c.RunTask("t", "", func(context.Context) (string, error) { return "", fmt.Errorf("%w, see {row:restart}", broken) },
+				func(_ *ctx, r dashygotui.TaskResult) tea.Cmd {
+					if !errors.Is(r.Err, broken) || r.Err.Error() != "broken, see [2] Restart" {
+						t.Errorf("then got %v", r.Err)
+					}
+					return nil
+				})
+		}))}, 140, 30)
+		d.Press("z")
+	})
+
+	t.Run("a status", func(t *testing.T) {
+		t.Parallel()
+		stale := dashygotui.Status{Tone: dashygotui.ToneWarn, Text: "Old, see {row:restart}"}
+		m := rowsMap()
+		m.Pages[1].Panels[0].Items = append(m.Pages[1].Panels[0].Items, option{Label: "Password", Run: noop, Status: func(state) dashygotui.Status { return stale }})
+		m.Pages[1].Panels[0].Items = append(m.Pages[1].Panels[0].Items, option{Label: "Key", Run: noop, Status: func(state) dashygotui.Status {
+			return dashygotui.Status{Tone: dashygotui.ToneWarn, Text: "It was made so long ago that nobody knows, see {row:restart}"}
+		}})
+		m.Pages[1].Badge = func(c *ctx) string { return c.StatusBadge(stale) }
+		d := dashtest.New(t, dashygotui.Config[state]{Map: m}, 140, 30)
+		d.Press("tab")
+		if n := strings.Count(d.Screen(), "[! Old, see [2] Restart]"); n != 2 { // on the tab and in the row
+			t.Errorf("it is on screen %d times, want 2:\n%s", n, d.Screen())
+		}
+		d.Press("down", "?")
+		d.RequireContains("[! Old, see [2] Restart]")
+		d.Press("esc", "down", "?")
+		d.Resize(40, 20) // over several lines
+		d.RequireContains("so long ago", "[2] Restart")
+		d.RequireAbsent("{row:")
+	})
 }
 
 // A reference follows the map, and says how to get to a row whose number does not work

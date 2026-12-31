@@ -62,20 +62,26 @@ func situations() []situation {
 	return []situation{
 		{"before starting", func(_ *machine, _ *dashtest.Driver, look func()) { look() }, []string{"Start"},
 			[]string{"Press Enter to start. This will happen, in this order:", "1. Password", "asks you", "2. Tools", changes, "3. Start Automatically with the Computer",
-				"Left out: Remote. To include one, move to it and press Space.", "you are asked for it once, at the start.", keeps}},
+				"Left out: Remote. To include one, move to it and press Space.", "Before step 2 you may be asked for the administrator password of this computer, because that step changes the computer. It is asked for once.", keeps}},
 		{"a step", func(_ *machine, d *dashtest.Driver, look func()) { d.Press("down", "down"); look() }, []string{"Do it"},
 			[]string{help, "✗ Not set", "maybe the administrator password", changes, "Enter does this step alone. Space leaves it out."}},
 		{"a step that asks", func(_ *machine, d *dashtest.Driver, look func()) { d.Press("down"); look() }, []string{"Open"},
 			[]string{"your answer", "Enter opens this step alone."}},
 		{"an optional step", func(_ *machine, d *dashtest.Driver, look func()) { d.Press("end"); look() }, []string{"Do it"},
 			[]string{"- Off", "Optional. Space includes it, Enter does it now."}},
-		{"the password is asked for", func(_ *machine, d *dashtest.Driver, look func()) { d.Press("enter"); look() }, []string{"Stop"},
-			[]string{"One moment. If a password is asked for, nothing shows while you type it. x stops it."}},
-		{"refused", func(_ *machine, d *dashtest.Driver, look func()) {
+		{"refused", func(m *machine, d *dashtest.Driver, look func()) {
+			m.is["Password"] = good
+			ticks(d, 1)
 			d.Press("enter")
 			d.FinishExec(errors.New("exit status 1"))
 			look()
-		}, []string{"Start"}, []string{"✗ Not started: the password was wrong", "Enter tries again. This will happen, in this order:", "1. Password", keeps}},
+		}, []string{"Again"}, []string{"! the password was wrong", "Enter tries again and goes on with the rest."}},
+		{"a check-up", func(m *machine, d *dashtest.Driver, look func()) {
+			m.is["Password"], m.is["Tools"] = good, dashygotui.Status{Tone: dashygotui.ToneWarn, Text: "The disk is not connected"}
+			ticks(d, 1)
+			look()
+		}, []string{"Esc"}, []string{"Not everything is as it should be. Press Enter to put this right, in this order:", "1. Tools: The disk is not connected", changes,
+			"2. Start Automatically with the Computer: Not set", "As it should be: Password.", "Left out: Remote."}},
 		{"the user is needed", func(m *machine, d *dashtest.Driver, look func()) {
 			m.granted = true
 			d.Press("enter", "esc")
@@ -380,15 +386,16 @@ func TestCopyingWhatIsNext(t *testing.T) {
 	}
 }
 
-// What is next has a link and, where there is room, a code for it, whole.
+// What is next has a link and, where there is room, a code for it, whole. It comes right after
+// the address: the rest is less important, and scrolls.
 func TestTheCodeOfWhatIsNext(t *testing.T) {
 	const to = "http://192.0.2.1"
 	for _, tt := range []struct {
 		cols, rows   int
 		unicode, tty bool // there is room for the code
 	}{
-		{40, 10, false, false}, {60, 23, false, false}, {60, 24, true, false}, {60, 29, true, false}, {60, 41, true, true}, {48, 45, true, false},
-		{80, 22, false, false}, {80, 23, true, false}, {100, 30, true, false}, {180, 40, true, true},
+		{40, 10, false, false}, {60, 20, false, false}, {60, 21, true, false}, {60, 29, true, false}, {60, 41, true, true}, {48, 45, true, false},
+		{80, 20, false, false}, {80, 21, true, false}, {100, 30, true, false}, {180, 40, true, true},
 	} {
 		for glyphs, room := range map[dashygotui.GlyphMode]bool{dashygotui.GlyphsUnicode: tt.unicode, dashygotui.GlyphsTTY: tt.tty} {
 			m := newMachine()
@@ -402,7 +409,12 @@ func TestTheCodeOfWhatIsNext(t *testing.T) {
 					t.Fatalf("%s at %dx%d: the code is shown: %v, whole or in part:\n%s", glyphs, tt.cols, tt.rows, !room, screen)
 				}
 			}
-			d.RequireContains("Open this:", to, "Remote. To include one")
+			d.RequireContains("Open this:", to)
+			said := read(t, d)
+			if code, rest := strings.LastIndex(said, "█"), strings.Index(said, "Left out: Remote."); rest < code || !strings.Contains(said, "To include one") {
+				t.Errorf("%s at %dx%d: what is less important comes before the code, or not at all: %q", glyphs, tt.cols, tt.rows, said)
+			}
+			d.Press("pgup", "pgup", "pgup")
 			if sent := strings.Contains(d.Raw(), ";"+to+"\a"+to+"\x1b]8;;\a"); sent == tty {
 				t.Errorf("%s at %dx%d: a link is sent: %v", glyphs, tt.cols, tt.rows, sent)
 			}

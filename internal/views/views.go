@@ -9,6 +9,8 @@ type Where struct {
 	// Way is Context.RowRef for a text that stays while the user moves on: the whole way to
 	// the row, from the tab.
 	Way func(id string) string
+	// Named is a text with the rows it names as {row:id} written as Context.RowRef does.
+	Named func(text string) string
 	// PopUps is how many pop-ups are open, as Context.ModalDepth is, but without the question
 	// whether to leave.
 	PopUps func() int

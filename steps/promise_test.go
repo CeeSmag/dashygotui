@@ -412,8 +412,8 @@ func TestAListIsReadBeforeItStarts(t *testing.T) {
 	_, d = open(80, 14, 9, func(m *machine, all []jobs) { all[0].Rights = m.admin("Step 1").Rights })
 	d.Press("pgdown", "pgdown", "pgdown", "enter")
 	d.FinishExec(errors.New("exit status 1"))
+	d.RequireContains("the password was wrong")
 	d.Press("home")
-	d.RequireContains("Not started")
 	requireFooter(t, d, "[↵] Start")
 	d.Press("enter")
 	if len(d.Execs()) != 1 {
@@ -483,4 +483,44 @@ func TestAllItsOutput(t *testing.T) {
 	m.requireDid(t, "Tools")
 	d.Press("o")
 	d.RequireContains("output of Tools", "[y] Copy")
+}
+
+// A step may offer a choice, the last of which opens the folders of the computer. They have no
+// row of their own, and the list waits for the step until one is chosen there.
+func TestAStepThatOpensTheFolders(t *testing.T) {
+	folder := t.TempDir()
+	if err := os.Mkdir(folder+"/films", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m := newMachine()
+	step := row{Label: "Folder", Status: m.status("Folder"), Modal: func(*ctx) dashygotui.Modal[state] {
+		return &modal.Choice[state]{Title: "Where?", Items: []modal.Item{{Label: "Another folder..."}}, OnSelect: func(c *ctx, _ int) tea.Cmd {
+			_ = c.OpenView("folders") // it is in the map
+			return nil
+		}}
+	}}
+	folders := stdaddons.DirBrowser[state]{ID: "folders", Title: "Another Folder", Start: func(*ctx) string { return folder },
+		OnSelect: func(*ctx, string) tea.Cmd { m.is["Folder"] = good; return nil }}
+	cfg := m.config(step, m.job("Server"))
+	panel := &cfg.Map.Pages[0].Panels[0]
+	panel.Items = append(panel.Items, folders)
+	d := dashtest.New(t, cfg, 120, 30)
+	d.Press("enter")
+	d.RequireContains("Where?")
+	d.Press("enter")
+	d.RequireContains("Another Folder", "films")
+	ticks(d, 3)
+	m.requireDid(t)
+	d.Press("down", "space")
+	d.Tick()
+	ticks(d, 2)
+	m.requireDid(t, "Server")
+	d.RequireContains("Nothing is left to do")
+
+	// Without a Label they are no step themselves: with one, and a Status, they are.
+	l := list{ID: "s", Title: "S", Items: []addon{folders}}
+	if _, err := dashygotui.New(dashygotui.Config[state]{Map: dashygotui.Map[state]{Pages: []dashygotui.Page[state]{
+		{Title: "Home", Panels: []dashygotui.Panel[state]{{Title: "Rows", Items: []addon{l}}}}}}}); err == nil || !strings.Contains(err.Error(), "makes no row") {
+		t.Errorf("error = %v", err)
+	}
 }

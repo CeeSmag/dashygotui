@@ -173,6 +173,7 @@ Column is one column of a [Table].
 | `Text` | `func(r R) string` | Text is what the column says of a thing, without styling. In the table it is one line, cut short where it has to be; the pop-up has all of it. Set Text or Status. |
 | `Status` | `func(r R) Status` | Status is how the thing stands, drawn with its mark: "✓ Running". Where there is no room for all of a long one it is cut short, but its mark and its first words stay. |
 | `Right` | `bool` | Right puts the column to the right, for numbers. It is never cut short. |
+| `Opened` | `bool` | Opened leaves the column to the pop-up with all of a thing: the table itself has more room for the others then. "/" finds what it says as well. The first column cannot have it. |
 
 ### `Shortcut`
 
@@ -204,7 +205,7 @@ Hook is an addon that reacts to the dashboard's events rather than drawing anyth
 
 ### `Status`
 
-Status is how what a row is about stands: a tone, and a few words such as "Running" or "Not set". ToneGood needs nothing more, ToneDanger is still to be done or has failed, ToneWarn is done but something is off, and ToneMuted is deliberately not used, which is fine. ToneDefault and ToneInfo with a text are just a value, such as the name of a branch. The zero value is not known yet, and draws nothing. Unlike a badge it can be read as well as drawn: a list of steps goes by it.
+Status is how what a row is about stands: a tone, and a few words such as "Running" or "Not set". ToneGood needs nothing more, ToneDanger is still to be done or has failed, ToneWarn is done but something is off, and ToneMuted is deliberately not used, which is fine. ToneDefault and ToneInfo with a text are just a value, such as the name of a branch. The zero value is not known yet, and draws nothing. Unlike a badge it can be read as well as drawn: a list of steps goes by it. The text can name another row, as {row:restart}: see [Context.RowRef].
 
 | Field | Type | What it does |
 | --- | --- | --- |
@@ -350,6 +351,7 @@ Toggle is an on/off setting. Opening the row flips it. It has no pop-up, so an e
 | `Help` | `string` | Help says in a sentence or two what the setting is for. Optional. |
 | `ID` | `string` | ID names the row for other features, as [dashygotui.Option.ID] does. Optional. |
 | `Status` | `func(s S) dashygotui.Status` | Status says how the setting stands, instead of the badge that shows the value. Optional. |
+| `Warn` | `func(s S) string` | Warn returns a few words of warning for the state, or "" for none. They stand beside the value, "[ON ✓] [! restart to use it]", and are the first to go on a narrow panel. Not with a Status, which can say all of it. Optional. |
 | `Get` | `func(s S) bool` | Get reads the value from the state, for a setting the application keeps. |
 | `Save` | `func(ctx context.Context, state S, on bool) (message string, err error)` | Save checks the new value and stores it, and returns a message for the footer or an error to show. It runs in the background with the state from when the row was opened, so it must not change what that points to. |
 | `Ask` | `func(ctx *dashygotui.Context[S], on bool) dashygotui.Modal[S]` | Ask returns a question to put before the new value is saved: a [modal.Confirm] with no OnAccept, say, or nil for none. Optional. |
@@ -370,6 +372,7 @@ Number is a whole-number setting, edited in a pop-up that validates the range.
 | `Help` | `string` | Help explains the setting in the pop-up. It defaults to a sentence naming the bounds. |
 | `ID` | `string` | ID names the row for other features, as [dashygotui.Option.ID] does. Optional. |
 | `Status` | `func(s S) dashygotui.Status` | Status says how the setting stands, instead of the badge that shows the value. Optional. |
+| `Warn` | `func(s S) string` | Warn returns a few words of warning for the state, or "" for none. They stand beside the value, "[ON ✓] [! restart to use it]", and are the first to go on a narrow panel. Not with a Status, which can say all of it. Optional. |
 | `Get` | `func(s S) int` | Get reads the value from the state, for a setting the application keeps. |
 | `Save` | `func(ctx context.Context, state S, n int) (message string, err error)` | Save checks the new value and stores it, and returns a message for the footer or an error to show in the pop-up. It runs in the background with the state from when the value was accepted, so it must not change what that points to. |
 | `Ask` | `func(ctx *dashygotui.Context[S], n int) dashygotui.Modal[S]` | Ask returns a question to put before the new value is saved: a [modal.Confirm] with no OnAccept, say, or nil for none. Optional. |
@@ -391,6 +394,7 @@ Pick is a setting chosen from a list, shown in a pop-up with the current choice 
 | `Help` | `string` | Help explains the setting above the list. Optional. |
 | `ID` | `string` | ID names the row for other features, as [dashygotui.Option.ID] does. Optional. |
 | `Status` | `func(s S) dashygotui.Status` | Status says how the setting stands, instead of the badge that shows the value. Optional. |
+| `Warn` | `func(s S) string` | Warn returns a few words of warning for the state, or "" for none. They stand beside the value, "[ON ✓] [! restart to use it]", and are the first to go on a narrow panel. Not with a Status, which can say all of it. Optional. |
 | `Get` | `func(s S) string` | Get reads the value from the state, for a setting the application keeps: what Save was given, or "" for none. |
 | `Save` | `func(ctx context.Context, state S, value string) (message string, err error)` | Save checks the chosen value and stores it, and returns a message for the footer or an error to show in the list. It runs in the background with the state from when the value was chosen, so it must not change what that points to. The value is never "". |
 | `Ask` | `func(ctx *dashygotui.Context[S], value string) dashygotui.Modal[S]` | Ask returns a question to put before the chosen value is saved: a [modal.Confirm] with no OnAccept, say, or nil for none. Optional. |
@@ -413,6 +417,7 @@ Text is a text setting, edited in a one-line pop-up. Secret masks the input and 
 | `Validate` | `func(value string) error` | Validate checks a value before it is saved. Optional. |
 | `ID` | `string` | ID names the row for other features, as [dashygotui.Option.ID] does. Optional. |
 | `Status` | `func(s S) dashygotui.Status` | Status says how the setting stands, instead of the badge that shows the value. Optional. |
+| `Warn` | `func(s S) string` | Warn returns a few words of warning for the state, or "" for none. They stand beside the value, "[ON ✓] [! restart to use it]", and are the first to go on a narrow panel. Not with a Status, which can say all of it. Optional. |
 | `Get` | `func(s S) string` | Get reads the value from the state, for a setting the application keeps: "" when there is none. |
 | `Save` | `func(ctx context.Context, state S, value string) (message string, err error)` | Save checks the new value and stores it, and returns a message for the footer or an error to show in the pop-up. It runs in the background with the state from when the value was accepted, so it must not change what that points to. |
 | `Ask` | `func(ctx *dashygotui.Context[S], value string) dashygotui.Modal[S]` | Ask returns a question to put before the new value is saved: a [modal.Confirm] with no OnAccept, say, or nil for none. Optional. |
@@ -476,13 +481,14 @@ DirBrowser is a full-screen directory picker and the row that opens it. Place it
 
 | Field | Type | What it does |
 | --- | --- | --- |
-| `Label` | `string` | Label is the row text. Required. |
+| `Label` | `string` | Label is the row text. Without one there is no row: something else opens the view by its ID with [dashygotui.Context.OpenView], such as the last entry of a choice, "Another folder...". Then it needs a Title. |
 | `Title` | `string` | Title is the view title. It defaults to Label. |
 | `ID` | `string` | ID names the view for Opens, and with it the row, as [dashygotui.Option.ID] does. It defaults to "stdaddons.dirbrowser"; a second DirBrowser needs one. |
 | `Badge` | `func(*dashygotui.Context[S]) string` | Badge, Status and Help are those of the row, as on [dashygotui.Option]: Status says how the choice stands, such as the folder that is chosen. Without a Help the row says that it shows folders to choose from. Optional. |
 | `Status` | `func(s S) dashygotui.Status` |  |
 | `Help` | `string` |  |
 | `Start` | `func(*dashygotui.Context[S]) string` | Start returns the directory to open when the view is entered. Empty or unset uses the user home directory. |
+| `Ask` | `func(ctx *dashygotui.Context[S], path string) dashygotui.Modal[S]` | Ask returns a question to put before OnSelect: a [modal.Confirm] with no OnAccept, say, or nil when there is nothing to ask about path. No goes back to the directories. Optional. |
 | `OnSelect` | `func(ctx *dashygotui.Context[S], path string) tea.Cmd` | OnSelect runs after the user selects a directory with Space or Ctrl+Enter. The view has already closed. path is the absolute path of the highlighted directory. Optional. |
 | `Pending` | `string` | Pending is the footer message while a create-directory Save runs. Defaults to "Creating the folder...". |
 
@@ -497,6 +503,7 @@ Job is a row that does something that takes a while: take a backup, install a pa
 | `Help` | `string` | Help says in a sentence or two what the job is for. Optional. |
 | `Status` | `func(s S) dashygotui.Status` | Status says how what the job is about stands, read from the state. The job is done when it says ToneGood, not when Work returned. Without one it is never done: the row does the work each time. Optional. |
 | `Changes` | `func(s S) []string` | Changes lists what Work will change, a line each. The user reads it before the work starts, each time and wherever it is started from, and says yes or no. Nothing listed, nothing asked. Optional. |
+| `Ask` | `func(ctx *dashygotui.Context[S]) dashygotui.Modal[S]` | Ask returns a question of your own in place of the one that Changes makes, asked wherever that would be: a [modal.Typed] with a word to type out, or a [modal.Confirm] with words of its own, neither with a callback; nil when there is nothing to ask this time. In a list of steps such a job is one that needs the user. Set Changes or Ask. Optional. |
 | `Rights` | `func(ctx context.Context, s S) error` | Rights is called before Work, in the background: nil when the application may do it, a [dashygotui.RunFirst] with the command that asks the user for administrator rights, or another reason why not. After that command comes Work, so a Then is not used, and Work cannot ask for a command of its own. Optional. |
 | `Pending` | `string` | Pending is the footer message meanwhile. It defaults to "Working: " and the Label. |
 | `Work` | `func(ctx context.Context, s S) (message string, err error)` | Work does the job, as the function of a [dashygotui.Context.RunTask] does. It must return when ctx is cancelled, because the user can stop it. It returns the message to show, or why it failed: with an error the message is not shown. Required. |
@@ -508,14 +515,14 @@ Job is a row that does something that takes a while: take a backup, install a pa
 
 ### `List`
 
-List is things to be done in order. Placed in a panel of the map it is their rows, each with how it stands, and a window that leads the user through them. There the user does one, or everything that is left, and can stop, try again and leave one out. An item is a [stdaddons.Job], or any row that has a Status: an option with a pop-up, a setting, a [stdaddons.DirBrowser], a page or a view. A row that is not a job needs the user. When its turn comes it is opened, if that shows something. One that does something at once, such as a switch or an option with a Do and no question, waits for the user to press Enter on it. The list goes on once the item's status is ToneGood; a job without a Status is done when it has run. An item whose status is ToneMuted is optional: it is left out unless the user includes it. One whose status is only a value, a text with ToneInfo or no tone, leaves nothing to do. What doing everything will do is read first: where it does not all fit, Enter goes on a page until its end has been on screen, and only then starts it. The rights that jobs need are asked for once, at the start, and again only by a job that finds they have run out. Nothing is remembered between runs of the program. Each item says how it stands, so after a restart the list goes on with what is left.
+List is things to be done in order. Placed in a panel of the map it is their rows, each with how it stands, and a window that leads the user through them. There the user does one, or everything that is left, and can stop, try again and leave one out. An item is a [stdaddons.Job], or any row that has a Status: an option with a pop-up, a setting, a [stdaddons.DirBrowser], a page or a view. A row that is not a job needs the user. When its turn comes it is opened, if that shows something. One that does something at once, such as a switch or an option with a Do and no question, waits for the user to press Enter on it. The list goes on once the item's status is ToneGood; a job without a Status is done when it has run. An item whose status is ToneMuted is optional: it is left out unless the user includes it. One whose status is only a value, a text with ToneInfo or no tone, leaves nothing to do. What doing everything will do is read first: where it does not all fit, Enter goes on a page until its end has been on screen, and only then starts it. The rights that jobs need are asked for when the first of them is next, after the questions that come before it, and again only by a job that finds they have run out. A step that was done and is not as it should be any more says so with ToneWarn. Then, beside one that is done, the first line is a check-up: it says how each step stands, and not only what will be done. Nothing is remembered between runs of the program. Each item says how it stands, so after a restart the list goes on with what is left.
 
 | Field | Type | What it does |
 | --- | --- | --- |
 | `ID` | `string` | ID names the window. Open it with an option's or a shortcut's Opens, or at the start with [dashygotui.Config.StartView]. Required. |
 | `Title` | `string` | Title is the window's title. Required. |
 | `Items` | `[]dashygotui.Addon[S]` | Items are the steps, in the order they are done. Required. |
-| `Next` | `func(s S) []string` | Next is what to do once every step is done, but for optional ones, a line each. y copies it. A web address in it is one to click on where the terminal can do that, and where there is room for it a QR code leads a phone there. Then y copies the address and nothing else; of several, code and y have the first. Optional. |
+| `Next` | `func(s S) []string` | Next is what to do once every step is done, but for optional ones, a line each. y copies it. A web address in it is one to click on where the terminal can do that, and where there is room for it a QR code leads a phone there, right after that line. Then y copies the address and nothing else; of several, code and y have the first. Optional. |
 
 ## Package panel
 

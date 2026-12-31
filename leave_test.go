@@ -279,10 +279,11 @@ func TestAQuestionIsAnsweredByTheUser(t *testing.T) {
 }
 
 // While the question can be seen, every key is its own but one that quits from anywhere. Nothing of
-// the application's runs, also when it has that key for itself everywhere.
+// the application's runs, also when it has that key for itself everywhere: ctrl+q means something
+// else to the user then, and does not leave either.
 func TestNothingOfTheApplicationsRunsOverTheQuestion(t *testing.T) {
 	t.Parallel()
-	for key, left := range map[string]bool{"x": true, "ctrl+q": true, "ctrl+c": true, "z": false, "ctrl+r": false, "l": false, "h": false} {
+	for key, left := range map[string]bool{"x": true, "ctrl+q": false, "ctrl+c": true, "z": false, "ctrl+r": false, "l": false, "h": false} {
 		t.Run(key, func(t *testing.T) {
 			t.Parallel()
 			var o *office
@@ -307,6 +308,9 @@ func TestNothingOfTheApplicationsRunsOverTheQuestion(t *testing.T) {
 				o.requireQuit(left)
 				if !left {
 					o.RequireContains("Still Running")
+				}
+				if key == "ctrl+q" {
+					o.RequireContains("[Ctrl+Q] does nothing here. Answer first.")
 				}
 				return nil
 			})

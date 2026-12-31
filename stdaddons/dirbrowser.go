@@ -64,7 +64,9 @@ import (
 // directory or closing the view stops the counting. A count that would take too
 // long is cut off and marked: "10000+".
 type DirBrowser[S any] struct {
-	// Label is the row text. Required.
+	// Label is the row text. Without one there is no row: something else opens the view by its
+	// ID with [dashygotui.Context.OpenView], such as the last entry of a choice, "Another
+	// folder...". Then it needs a Title.
 	Label string
 	// Title is the view title. It defaults to Label.
 	Title string
@@ -80,6 +82,10 @@ type DirBrowser[S any] struct {
 	// Start returns the directory to open when the view is entered. Empty or
 	// unset uses the user home directory.
 	Start func(*dashygotui.Context[S]) string
+	// Ask returns a question to put before OnSelect: a [modal.Confirm] with no OnAccept, say,
+	// or nil when there is nothing to ask about path. No goes back to the directories.
+	// Optional.
+	Ask func(ctx *dashygotui.Context[S], path string) dashygotui.Modal[S]
 	// OnSelect runs after the user selects a directory with Space or Ctrl+Enter.
 	// The view has already closed. path is the absolute path of the highlighted
 	// directory. Optional.
@@ -138,8 +144,9 @@ type dirCounted struct {
 
 // Addons implements [dashygotui.Addon].
 func (a DirBrowser[S]) Addons() []dashygotui.Addon[S] {
-	if strings.TrimSpace(a.Label) == "" {
-		return invalid[S]("stdaddons.DirBrowser has no Label")
+	row := strings.TrimSpace(a.Label) != ""
+	if !row && strings.TrimSpace(a.Title) == "" {
+		return invalid[S]("stdaddons.DirBrowser has no Label, and no Title to be opened without a row")
 	}
 	viewID := a.ID
 	if viewID == "" {
@@ -244,11 +251,17 @@ func (a DirBrowser[S]) Addons() []dashygotui.Addon[S] {
 				if !ok {
 					return nil, true
 				}
-				ctx.Back()
-				if a.OnSelect != nil {
-					return a.OnSelect(ctx, path), true
+				var question dashygotui.Modal[S]
+				if a.Ask != nil {
+					question = a.Ask(ctx, path)
 				}
-				return nil, true
+				return ctx.Ask(question, func(ctx *dashygotui.Context[S]) tea.Cmd {
+					ctx.Back()
+					if a.OnSelect == nil {
+						return nil
+					}
+					return a.OnSelect(ctx, path)
+				}), true
 			case browse.ActionCreate:
 				dir := nav.Dir()
 				display := nav.DisplayPath(dir)
@@ -310,6 +323,9 @@ func (a DirBrowser[S]) Addons() []dashygotui.Addon[S] {
 			}
 			return count(ctx)
 		},
+	}
+	if !row {
+		return []dashygotui.Addon[S]{view, counted}
 	}
 	option := dashygotui.Option[S]{
 		Label:  a.Label,

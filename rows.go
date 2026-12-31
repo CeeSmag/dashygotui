@@ -2,7 +2,9 @@ package dashygotui
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
+	"strings"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -78,6 +80,10 @@ func (d *Dashboard[S]) wayTo(i int, view string) string {
 //
 // A tab, and a view that no row opens, is named by its Title. An id that nothing has is
 // returned as it is; "dashygotui check" reports it (rule A15).
+//
+// Where there is no Context, write {row:restart} in the text: in the Status of a row, and in the
+// message or the error that a task or a Save returns. The dashboard puts the name there. In a
+// message it is the one for where the user was when it was said.
 func (c *Context[S]) RowRef(id string) string { return c.m.d.ref(id, c.m.view) }
 
 // ref is [Context.RowRef] for someone looking at view.
@@ -92,6 +98,24 @@ func (d *Dashboard[S]) ref(id, view string) string {
 		return d.pages[i].page.Title
 	}
 	return id
+}
+
+// rowName is how a text names a row where there is no Context: see [Context.RowRef].
+var rowName = regexp.MustCompile(`\{row:([^{}]+)\}`)
+
+// named is s with the rows it names as {row:id} written as [Context.RowRef] does, for the user where
+// they are now. A name that nothing has stays as it is.
+func (m *model[S]) named(s string) string {
+	if !strings.Contains(s, "{row:") {
+		return s
+	}
+	return rowName.ReplaceAllStringFunc(s, func(name string) string {
+		id := rowName.FindStringSubmatch(name)[1]
+		if _, view := m.d.views[id]; !view && m.d.findRow(id, m.view) < 0 && m.d.tab(id) < 0 {
+			return name
+		}
+		return m.d.ref(id, m.view)
+	})
 }
 
 // tab is the place of the tab page called id, or -1.

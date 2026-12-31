@@ -52,7 +52,7 @@ reviewer sees it. An allow comment with no reason is itself an error (X1).
 | A12 | No `init()` in an addons package. | Declare the addon as a value and place it in the map. |
 | A13 | The addons package has a map, `addons.go`, and every addon declared in a feature file is placed in the map (`addons.go` and the `<name>_map.go` files) exactly once. | Add it to a panel, `Shortcuts`, `Hooks` or `Views` in `addons.go`, or delete the file. A second row for a feature is an option with `Run: c.RunRow(id)`, and a second way into a view one with `Opens`. |
 | A14 | A window opens from a subpage: the `Row` of a `Page` placed as a row is the option of a `<name>_subpage.go`. An element of a subpage is named `<name>_<element>_sub<kind>.go` after it, and the map places it inside that subpage's window; nothing else is placed there. | Rename the file after its subpage, or move its line in the map into, or out of, the window. |
-| A15 | A row named in a text with `Context.RowRef`, or run with `Context.RunRow`, is one that something has the ID of: an option, a setting, a view, a page or a list of steps. | Write that `ID` in the row it means, or correct the name. |
+| A15 | A row named in a text with `Context.RowRef` or as `{row:id}`, or run with `Context.RunRow`, is one that something has the ID of: an option, a setting, a view, a page or a list of steps. | Write that `ID` in the row it means, or correct the name. |
 
 (A10, a variable captured in `init` and changed by a callback, was retired in v0.4.0:
 A12 forbids `init` altogether, and A3 forbids assigning to an addon value. A11, a

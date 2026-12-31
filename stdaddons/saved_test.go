@@ -78,6 +78,7 @@ type spec struct {
 	key       string // saved in the Store, not by the application
 	id, help  string
 	status    func(kept) dashygotui.Status
+	warn      func(kept) string
 	ask       func(c *keptCtx, v string) keptModal
 	onChange  func(c *keptCtx, v string)
 	noGet     bool
@@ -104,7 +105,7 @@ func kinds() []kind {
 		{
 			name: "Toggle", was: "[OFF ✗]", now: "[ON ✓]", value: "true", said: "Thing: on.", choose: []string{"enter"},
 			make: func(o spec) keptAddon {
-				return stdaddons.Toggle[kept]{Key: o.key, Label: "Thing", ID: o.id, Help: o.help, Status: o.status,
+				return stdaddons.Toggle[kept]{Key: o.key, Label: "Thing", ID: o.id, Help: o.help, Status: o.status, Warn: o.warn,
 					Get:  get(o, func(s kept) bool { return s.On }),
 					Save: save(o, func(a *app, v bool) { a.on = v }), Ask: ask[bool](o), OnChange: changed[bool](o)}
 			},
@@ -113,7 +114,7 @@ func kinds() []kind {
 			name: "Number", was: "[4 GB]", now: "[7 GB]", value: "7", said: "Thing: 7 GB.",
 			choose: []string{"enter", "7", "enter"}, stays: []string{"Current: 4 GB", "› 7"},
 			make: func(o spec) keptAddon {
-				n := stdaddons.Number[kept]{Key: o.key, Label: "Thing", ID: o.id, Help: o.help, Status: o.status, Unit: "GB", Min: 1, Max: 9,
+				n := stdaddons.Number[kept]{Key: o.key, Label: "Thing", ID: o.id, Help: o.help, Status: o.status, Warn: o.warn, Unit: "GB", Min: 1, Max: 9,
 					Get:  get(o, func(s kept) int { return s.N }),
 					Save: save(o, func(a *app, v int) { a.n = v }), Ask: ask[int](o), OnChange: changed[int](o)}
 				if o.key != "" {
@@ -140,7 +141,7 @@ func kinds() []kind {
 			name: "Text", was: "[low]", now: "[low1]", value: "low1", said: "Thing: saved.",
 			choose: []string{"enter", "1", "enter"}, stays: []string{"Current: low", "› low1"},
 			make: func(o spec) keptAddon {
-				x := stdaddons.Text[kept]{Key: o.key, Label: "Thing", ID: o.id, Help: o.help, Status: o.status,
+				x := stdaddons.Text[kept]{Key: o.key, Label: "Thing", ID: o.id, Help: o.help, Status: o.status, Warn: o.warn,
 					Secret: o.secret, Repeat: o.repeat, AllowEmpty: o.allowNone,
 					Get:  get(o, func(s kept) string { return s.Name }),
 					Save: save(o, func(a *app, v string) { a.name = v }), Ask: ask[string](o), OnChange: changed[string](o)}
@@ -154,7 +155,7 @@ func kinds() []kind {
 }
 
 func pick(o spec) stdaddons.Pick[kept] {
-	return stdaddons.Pick[kept]{Key: o.key, Label: "Thing", ID: o.id, Help: o.help, Status: o.status,
+	return stdaddons.Pick[kept]{Key: o.key, Label: "Thing", ID: o.id, Help: o.help, Status: o.status, Warn: o.warn,
 		Items: []modal.Item{{Label: "Low", Value: "low"}, {Label: "High", Value: "high"}},
 		Get:   get(o, func(s kept) string { return s.Name }),
 		Save:  save(o, func(a *app, v string) { a.name = v }), Ask: ask[string](o), OnChange: changed[string](o)}
@@ -253,6 +254,57 @@ func TestAnAnswerFromBeforeTheSaveChangesNothing(t *testing.T) {
 		d.RequireContains(k.now)
 		if !again {
 			t.Error("the state was not polled again after the save")
+		}
+	})
+}
+
+// A setting shows its value, and beside it a word of warning while there is one.
+func TestASettingWithAWarning(t *testing.T) {
+	t.Parallel()
+	const warning = " [! restart to use it: [2] Restart]"
+	eachKind(t, func(t *testing.T, k kind, a *app) {
+		o := spec{warn: func(s kept) string {
+			switch {
+			case s.app == nil:
+				return "asked before the first poll"
+			case s.app.n == 4:
+				return ""
+			}
+			return "restart to use it: {row:restart}"
+		}}
+		restart := dashygotui.Option[kept]{ID: "restart", Label: "Restart", Do: func(*keptCtx) {}}
+		cfg := keptConfig(a, store.NewMemory(), k.make(o), restart)
+		cfg.Initial = kept{}
+		poll, first := cfg.Poll, true
+		cfg.Poll = func(ctx context.Context) (kept, error) {
+			if first {
+				first = false
+				return kept{}, errors.New("not yet")
+			}
+			return poll(ctx)
+		}
+		d := dashtest.New(t, cfg, 140, 40)
+		d.RequireContains("Thing")
+		d.RequireAbsent("[!")
+		d.Notify()
+		d.RequireContains(k.was)
+		d.RequireAbsent("[!")
+		if k.name == "Number" {
+			k.was = "[5 GB]"
+		}
+		a.n = 5
+		d.Notify()
+		d.RequireContains(k.was + warning)
+		d.Resize(46, 20)
+		d.RequireContains(k.was + " [!")
+		d.Resize(140, 40)
+		a.n = 4
+		d.Notify()
+		d.RequireAbsent("[!")
+
+		o.status = func(kept) dashygotui.Status { return dashygotui.Status{Text: "x"} }
+		if _, err := dashygotui.New(keptConfig(a, store.NewMemory(), k.make(o))); err == nil || !strings.Contains(err.Error(), "both a Status and a Warn") {
+			t.Errorf("New = %v, want a complaint about a Status and a Warn", err)
 		}
 	})
 }

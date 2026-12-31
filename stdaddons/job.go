@@ -51,6 +51,11 @@ type Job[S any] struct {
 	// work starts, each time and wherever it is started from, and says yes or no.
 	// Nothing listed, nothing asked. Optional.
 	Changes func(s S) []string
+	// Ask returns a question of your own in place of the one that Changes makes, asked wherever
+	// that would be: a [modal.Typed] with a word to type out, or a [modal.Confirm] with words of
+	// its own, neither with a callback; nil when there is nothing to ask this time. In a list of
+	// steps such a job is one that needs the user. Set Changes or Ask. Optional.
+	Ask func(ctx *dashygotui.Context[S]) dashygotui.Modal[S]
 	// Rights is called before Work, in the background: nil when the application may do
 	// it, a [dashygotui.RunFirst] with the command that asks the user for administrator
 	// rights, or another reason why not. After that command comes Work, so a Then is not
@@ -82,7 +87,7 @@ type Job[S any] struct {
 // spec is the job for package job. A steps.List makes the same of it.
 func (j Job[S]) spec() job.Spec[S] {
 	return job.Spec[S]{Tag: job.Tag(j.ID, j.Label), Label: j.Label, Pending: cmp.Or(j.Pending, "Working: "+j.Label+"..."),
-		Changes: j.Changes, Rights: j.Rights, Work: j.Work, MustFinish: j.MustFinish, OnSuccess: j.OnSuccess}
+		Changes: j.Changes, Ask: j.Ask, Rights: j.Rights, Work: j.Work, MustFinish: j.MustFinish, OnSuccess: j.OnSuccess}
 }
 
 // Addons implements [dashygotui.Addon].
@@ -90,6 +95,8 @@ func (j Job[S]) Addons() []dashygotui.Addon[S] {
 	switch {
 	case strings.TrimSpace(j.Label) == "" || j.Work == nil:
 		return invalid[S]("stdaddons.Job %q needs a Label and a Work", strings.TrimSpace(j.Label))
+	case j.Changes != nil && j.Ask != nil:
+		return invalid[S]("stdaddons.Job %q has both Changes and an Ask, and there is one question: use one", j.Label)
 	case j.WhenDone != nil && j.Status == nil:
 		return invalid[S]("stdaddons.Job %q has a WhenDone but no Status that says when it is", j.Label)
 	}

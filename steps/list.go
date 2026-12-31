@@ -46,8 +46,12 @@ import (
 // What doing everything will do is read first: where it does not all fit, Enter goes on a page
 // until its end has been on screen, and only then starts it.
 //
-// The rights that jobs need are asked for once, at the start, and again only by a job
-// that finds they have run out.
+// The rights that jobs need are asked for when the first of them is next, after the questions
+// that come before it, and again only by a job that finds they have run out.
+//
+// A step that was done and is not as it should be any more says so with ToneWarn. Then, beside
+// one that is done, the first line is a check-up: it says how each step stands, and not only
+// what will be done.
 //
 // Nothing is remembered between runs of the program. Each item says how it stands, so
 // after a restart the list goes on with what is left.
@@ -61,8 +65,8 @@ type List[S any] struct {
 	Items []dashygotui.Addon[S]
 	// Next is what to do once every step is done, but for optional ones, a line each. y
 	// copies it. A web address in it is one to click on where the terminal can do that, and
-	// where there is room for it a QR code leads a phone there. Then y copies the address and
-	// nothing else; of several, code and y have the first. Optional.
+	// where there is room for it a QR code leads a phone there, right after that line. Then y
+	// copies the address and nothing else; of several, code and y have the first. Optional.
 	Next func(s S) []string
 }
 
@@ -165,6 +169,11 @@ func stepOf[S any](it dashygotui.Addon[S], id string, depth int) (step[S], error
 		s.place = v
 		return s, err
 	case stdaddons.Job[S]:
+		if v.Ask != nil { // a run cannot answer it
+			s, err := user(dashygotui.Option[S]{Status: v.Status, Help: v.Help}, v.Label)
+			s.row, s.ask, s.place = cmp.Or(v.ID, job.Tag(v.ID, v.Label)), v.Ask, v
+			return s, err
+		}
 		return step[S]{label: v.Label, help: v.Help, status: v.Status, place: v, job: &job.Spec[S]{Tag: job.Tag(v.ID, v.Label),
 			Label: v.Label, Pending: cmp.Or(v.Pending, "Working: "+v.Label+"..."), Changes: v.Changes, Rights: v.Rights, Work: v.Work,
 			MustFinish: v.MustFinish, OnSuccess: v.OnSuccess}}, nil

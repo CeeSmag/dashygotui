@@ -186,6 +186,41 @@ func TestAFailureSaysOnlyWhy(t *testing.T) {
 	}
 }
 
+// A command that the user has ended with Ctrl+C, as one ends a log that is followed, was stopped:
+// nothing went wrong, and nobody is told so. What comes next still sees that it has not run to its end.
+func TestACommandEndedWithCtrlC(t *testing.T) {
+	t.Parallel()
+	for how, want := range map[string]struct {
+		stopped bool
+		foot    string
+	}{
+		"signal: interrupt": {true, dashygotui.ErrStopped.Error()},
+		"exit status 130":   {true, dashygotui.ErrStopped.Error()}, // a shell says it so
+		"exit status 1":     {false, "exit status 1"},
+		"signal: killed":    {false, "signal: killed"},
+	} {
+		t.Run(how, func(t *testing.T) {
+			t.Parallel()
+			var got error
+			d := dashtest.New(t, baseConfig(shortcut(func(c *ctx) tea.Cmd {
+				return c.Exec(login(), "log", func(_ *ctx, r result) tea.Cmd { got = r.Err; return nil })
+			})), 100, 30)
+			d.Press("x")
+			d.FinishExec(errors.New(how))
+			if got == nil || errors.Is(got, dashygotui.ErrStopped) != want.stopped {
+				t.Errorf("then got %v, want ErrStopped: %v", got, want.stopped)
+			}
+			if foot := lastLine(d); !strings.Contains(foot, want.foot) {
+				t.Errorf("the footer says %q, want %q", foot, want.foot)
+			}
+			d.Press("!")
+			if d.Contains("went wrong") == want.stopped {
+				t.Errorf("it is an error: %v, want %v:\n%s", !want.stopped, want.stopped, d.Screen())
+			}
+		})
+	}
+}
+
 func TestAnErrorStaysOverTheNextTask(t *testing.T) {
 	t.Parallel()
 	var d *dashtest.Driver

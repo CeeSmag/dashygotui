@@ -13,14 +13,24 @@ import (
 
 // Exec suspends the dashboard, runs cmd attached to the terminal (for example a
 // pager, an editor or an interactive login), and resumes. The outcome arrives
-// as a [TaskResult] with the given tag, with Err set when the command failed. then,
+// as a [TaskResult] with the given tag, with Err set when the command failed. It is [ErrStopped]
+// when the user has ended it with Ctrl+C, as one ends a log that is followed. then,
 // if given, is what comes next, and takes that result, as [Context.RunTask] says.
 //
 // This is the only place the library touches os/exec, and it is only a wrapper
 // over Bubble Tea's own suspend-and-resume. [Config.Exec] runs it.
 func (c *Context[S]) Exec(cmd *exec.Cmd, tag string, then ...func(*Context[S], TaskResult) tea.Cmd) tea.Cmd {
 	t := c.m.newTask(tag, then) // made now: the callback runs off the update loop
-	return c.m.d.cfg.Exec(execCommand{cmd}, func(err error) tea.Msg { return taskMsg{task: t, err: err} })
+	return c.m.d.cfg.Exec(execCommand{cmd}, func(err error) tea.Msg { return taskMsg{task: t, err: stoppedByUser(err)} })
+}
+
+// stoppedByUser is err, the end of a command that had the terminal, or [ErrStopped] when the user
+// has ended it with Ctrl+C: the interrupt itself, or how a shell says it.
+func stoppedByUser(err error) error {
+	if err != nil && (err.Error() == "signal: interrupt" || err.Error() == "exit status 130") {
+		return ErrStopped
+	}
+	return err
 }
 
 // RunFirst is the error a task returns, before it has changed anything, when a

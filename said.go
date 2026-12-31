@@ -63,17 +63,17 @@ type hider[S any] interface {
 	Hidden(c *Context[S], ready bool) string
 }
 
-// masked is s without what a Secret hides. The engine asks for it wherever an application's words
-// come in, so that nothing behind that has to think of it.
+// masked is s without what a Secret hides, and with the rows it names (see [model.named]). The engine
+// asks for it wherever an application's words come in, so that nothing behind that has to think of it.
 func (m *model[S]) masked(s string) string {
 	secrets := slices.Clone(Local[said.Footer](m.ctx, "").Secrets)
 	for _, value := range m.d.reg.hidden {
 		secrets = append(secrets, value(m.ctx, m.ready || m.d.cfg.Poll == nil))
 	}
-	return said.Without(s, secrets...)
+	return m.named(said.Without(s, secrets...))
 }
 
-// maskedError is an error whose text had a secret in it.
+// maskedError is an error whose text had a secret in it, or named a row.
 type maskedError struct {
 	error
 	text string
@@ -82,7 +82,7 @@ type maskedError struct {
 func (e maskedError) Error() string { return e.text }
 func (e maskedError) Unwrap() error { return e.error }
 
-// maskErr is err itself, unless there is a secret in its text.
+// maskErr is err itself, unless there is a secret in its text, or it names a row.
 func (m *model[S]) maskErr(err error) error {
 	if err != nil {
 		if s := m.masked(err.Error()); s != err.Error() {

@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -116,6 +117,8 @@ func (a newApp) plan() (appPlan, error) {
 		addons = "dashboard/addons"
 		if found, err := addonsDirs("."); err != nil {
 			return p, err
+		} else if found, err = ownDashboards(found, cmp.Or(a.name, "my-dashboard")); err != nil {
+			return p, err
 		} else if len(found) > 0 {
 			return p, fmt.Errorf("there is a dashboard here already (%s): add to it with dashygotui new <kind> <name>, or pass -dir to start another", strings.Join(found, ", "))
 		}
@@ -135,6 +138,37 @@ func (a newApp) plan() (appPlan, error) {
 	}
 	p.files, err = starterFiles(p, pkg)
 	return p, err
+}
+
+// ownDashboards are those of the dashboards in dirs, below the current directory, that are not in
+// a module of their own: other projects. When there are only such ones, and no module here either,
+// this is the folder the user keeps projects in, and not the place for a new one. name is what the
+// new one may be called.
+func ownDashboards(dirs []string, name string) (own []string, err error) {
+	var others []string
+	for _, dir := range dirs {
+		project := dir
+		for ; project != "."; project = filepath.Dir(project) {
+			if _, err := os.Stat(filepath.Join(project, "go.mod")); err == nil {
+				break
+			}
+		}
+		switch {
+		case project == ".":
+			own = append(own, dir)
+		case !slices.Contains(others, project):
+			others = append(others, project)
+		}
+	}
+	if _, _, err := moduleOf("."); len(own) > 0 || len(others) == 0 || !errors.Is(err, errNoModule) {
+		return own, nil
+	}
+	const most = 3
+	list := strings.Join(others[:min(len(others), most)], ", ")
+	if more := len(others) - most; more > 0 {
+		list += fmt.Sprintf(" and %d more", more)
+	}
+	return nil, fmt.Errorf("this folder holds other projects (%s). Your dashboard needs a folder of its own:\n\n  mkdir %s\n  cd %[2]s\n\nThen run the same command there", list, name)
 }
 
 // goCodeIn reports whether the current directory has Go code already. In one of dirs,

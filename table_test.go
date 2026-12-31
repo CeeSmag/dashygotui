@@ -389,6 +389,32 @@ func TestTheColumnsThatHaveRoom(t *testing.T) {
 	}
 }
 
+// A column for the opened thing takes no room in the table, and nobody is told that it is missing.
+func TestAColumnForTheOpenedThing(t *testing.T) {
+	t.Parallel()
+	table := guestTable()
+	table.Columns[3].Opened = true // From
+	gs := many(3)
+	gs[0].Name = "a guest whose name is longer than most"
+	gs[1].From = "Utrecht"
+	d := newInn(t, inView(roomView{Table: table}), 66, 20, gs...)
+	if got := strings.Join(strings.Fields(headed(d.Driver)), " "); got != "Name State Bags" {
+		t.Errorf("the columns are %q\n%s", got, d.Screen())
+	}
+	d.RequireContains(gs[0].Name) // with that column there is no room for all of it
+	d.Press("/")
+	d.Type("utrecht")
+	d.RequireContains("guest 2")
+	d.RequireAbsent("guest 3")
+	d.Press("enter")
+	d.RequireContains("From", "Utrecht")
+
+	table.Columns[0].Opened = true
+	if _, err := dashygotui.New(inView(roomView{Table: table})); err == nil || !strings.Contains(err.Error(), "the first column names the thing") {
+		t.Errorf("New = %v, want a complaint about the first column", err)
+	}
+}
+
 // A column does not become narrower when what was wide has gone, but when the user has been away:
 // a dashboard runs for weeks, and a long word that was there once is no reason to leave others out.
 func TestTheColumnsDoNotJump(t *testing.T) {

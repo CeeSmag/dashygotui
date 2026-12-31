@@ -276,6 +276,17 @@ hook, and from a row, which is busy with it then and shows the same: that is how
 [a second one](COOKBOOK.md#a-row-in-two-places).
 Do not ask before it. With the ID of a tab or a view it goes there.
 
+**Where there is no Context**, in a `Status` and in the message or the error that a task or a `Save`
+returns, write `{row:restart}`. The dashboard puts the name there, so a package that knows nothing of
+the dashboard can send the user to a row:
+
+```go
+var ErrOldPassword = errors.New("the server still has the old password: {row:restart}")
+```
+
+What a message says stays as it was said, also in the list that `!` opens. A `Help`, the texts of a
+pop-up and the `Status` of a table's column are drawn as they are written.
+
 Two rows with one ID, or a row and a view, are a startup error. A name that nothing has
 is not: the text shows the name, `RunRow` says so in the footer, and `dashygotui check`
 reports it (rule A15).
@@ -326,6 +337,8 @@ What the row shows:
 - **A `Status`**, if there is one, and otherwise the value: the `Label` of a `Pick`'s item,
   `[not set]` for an empty one. With `Rows` it is the saved value itself, because the
   choices are known only while the pop-up is open.
+- **A `Warn`** beside the value, while it returns some words: `[ON ✓] [! restart to use it]`. It is for
+  what is saved and not in use yet. A `Status` can say that itself, so a setting has one or the other.
 - **After a change, the new value** in the next frame. With a `Get` that is the one that
   was saved, until a poll that began after the save is in: from then on it is what `Get`
   says, also where the application has made something else of it. A `Status` is read from
@@ -352,7 +365,7 @@ typed, as that of a `Text` does, wherever the value is kept. The error is shown 
 A setting that makes no sense is a startup error naming its place in the map, like any
 other mistake: neither a `Key` nor a `Save`, a `Key` with a `Get` or a `Save`, one of those
 two without the other (a `Secret` needs no `Get`), a `Default` with a `Get`, an empty
-number range, a `Pick` with no items or with two of the same label or value, a `Key`
+number range, a `Warn` with a `Status`, a `Pick` with no items or with two of the same label or value, a `Key`
 starting with `dashygotui.`, which the library keeps for its own settings, a `Validate` of a
 `Pick` with no `Own`.
 
@@ -468,6 +481,7 @@ var backupsView = dashboard.View{
 - **A thing that goes** leaves its row under the cursor, crossed out, until the user moves on, so
   that no key ever means the next one. A list that nobody has moved in shows its first row
   instead: with the newest on top, that is the newest.
+- **`Opened`** leaves a column to that pop-up, when the table needs the room for the others.
 - **`/` finds** in a view that is a table, in all columns, as in a [`Choice`](#long-lists). Esc
   shows all again, and then leads back. In a panel the key is not the table's.
 - **In a panel** the table takes the focus like a list of rows. With `Fields` it stands below
@@ -505,7 +519,8 @@ callback**: do not keep it or use it from another goroutine.
 `c.Flash` is for something to know, `c.FlashResult` for what was done or why not, and
 `c.FlashError` for what went wrong. Each is gone after a few seconds, but not lost: `!` opens a
 list of what was said, the newest first, where the highlighted message is shown whole and `y`
-copies it. You do nothing for that. So:
+copies it. One that is cut off there says so where it has room: `[!] Read all`. You do nothing for
+that. So:
 
 - **Say what it is about.** The next morning "Backup failed: the disk is full" helps, and "exit
   status 1" does not. The library puts the label of the row or the job before an error or a result
@@ -630,6 +645,9 @@ the user should see to `logs.TaskOutput(ctx)`, and returns when `ctx` is cancell
   itself. While the user is in another one it does not: the footer and the row say it.
 - **`Changes`** is asked wherever the job is started from: a hotkey, `c.RunRow` and the r of
   the pop-up too. It is asked each time, with the state of that moment.
+- **`Ask`** is a question of your own in place of the one that `Changes` makes: a `modal.Typed` with a
+  word to type out for what cannot be undone, or a `modal.Confirm` that says it in your words. It is
+  asked in the same places. See [Questions](#questions).
 - **`Rights`** comes before `Work`, once: nil, a `RunFirst` with the command that asks for
   the password, or another reason why not. When the user refuses, nothing has been changed,
   so the job has not failed. Nor has one that the user stopped.
@@ -658,7 +676,7 @@ task with a message in the footer. An author does nothing for this.
 | Enter | the dashboard closes by itself when all is done, with what comes next in a chain or a list |
 | x | the work is told to stop, and the dashboard closes |
 | Esc, or the Back or the Quit key | they stay |
-| a force-quit key again | the same as x, but not before the question could be read; it waits for what must not be stopped |
+| a force-quit key again | the same as x, but not before the question could be read; it waits for what must not be stopped. One that a `ScopeEverywhere` shortcut of yours has does nothing here, unless it was the key that asked to leave |
 
 - Under two seconds nobody is asked. The saving of a setting is waited for, and then the
   dashboard closes.
@@ -1414,6 +1432,7 @@ func setupNext(s dashboard.State) []string { return []string{"Everything runs. O
 | A step is | In the window |
 | --- | --- |
 | a `stdaddons.Job` | the window does its work, in view. Its `Changes` are read before starting |
+| a `stdaddons.Job` with an `Ask` and a `Status` | it asks the user when its turn comes, and their answer starts the work |
 | any row with a `Status` that shows something when it is opened: a pop-up, a question (`Ask`), a setting with an editor or a choice, a `DirBrowser`, a view, a page | it asks the user: it is opened when its turn comes |
 | any row with a `Status` that does something at once: a `Toggle`, an option with a `Do` or `Run` and no `Ask` | the user does it: the list stops there, says so, and waits for Enter on it. Once it is done, Enter does nothing |
 
@@ -1427,7 +1446,8 @@ the first line. To have a step asked about rather than pressed, give the option 
 | `Status` says | The step |
 | --- | --- |
 | `ToneGood` | is done |
-| `ToneDanger`, `ToneWarn` | is left to do |
+| `ToneDanger` | is left to do |
+| `ToneWarn` | is left to do as well: it was done, and is not as it should be any more. The text says why |
 | `ToneMuted` | is optional: left out unless the user includes it |
 | `ToneInfo`, `ToneDefault`, with a text | is only a value, such as the name of a branch: nothing is left to do |
 | the zero `Status` | is left to do, and shown as "not known yet" |
@@ -1451,15 +1471,18 @@ What the user has said with Space holds until the step is done. If it is undone 
 is a step like the others again, so that a check-up does not miss it.
 
 **What is next.** When all is done the first line shows what `Next` returns. An address in it can
-be clicked, `y` copies it without the words around it, and there is a QR code for a phone when
-there is room for one, if need be in place of the list. With several addresses, code and `y` have
-the first. Addresses in a `Help`, in `Changes`, in a status and in the reason of a failure can be
+be clicked, `y` copies it without the words around it, and right after its line there is a QR code
+for a phone when there is room for one, if need be in place of the list. What comes after the code
+may have to be scrolled to, so put the address in one of the first lines. With several addresses,
+code and `y` have the first. Addresses in a `Help`, in `Changes`, in a status and in the reason of a failure can be
 clicked too. More about them is under [An address to open](#an-address-to-open).
 
 **How a run goes.**
 
-- Rights are asked for once, at the start, so that the user can walk away. A job whose turn
-  comes when they have run out asks again. If they are refused at the start, nothing begins.
+- Rights are asked for when the first job that needs them is next, and the jobs after it find
+  them there. One that finds they have run out asks again. So put the questions first: the user
+  answers them, gives the password of the computer, and can walk away. The first line says before
+  which step it may be asked for. If it is refused, the run ends at that job, as at a failure.
 - A step is done when its `Status` says so, not when its `Work` returned. The status has ten
   seconds to follow; after that the step has failed, with the words of the status. The list
   moves on with the refresh, so give a setup an `Interval` of a second or so.
@@ -1490,8 +1513,10 @@ return cfg
 ```
 
 **Later the same list is a check-up.** Its statuses come from `Poll`, so a server that has
-stopped is a step that is left to do, and Enter mends it. Keep the row that opens the window,
-or give it a hotkey. For checks that are of no use in a setup, write a second list.
+stopped is a step that is left to do, and Enter mends it. Give `ToneWarn` and the reason to what
+was done and is not right any more: "Disk photos is not connected". Beside a step that is done, that
+tells a check-up from a first setup, and the first line then says how each step stands, not only
+what will be done. Keep the row that opens the window, or give it a hotkey. For checks that are of no use in a setup, write a second list.
 
 **Where the library stops.** It knows order, state, questions, output, stopping and trying
 again. It does not know packages, files, templates, operating systems, undo, variables, other
@@ -1598,12 +1623,11 @@ func TestSetup(t *testing.T) {
 	cfg := dashboard.Config(&server.Server{}, store.NewMemory(), addons.Map())
 	cfg.StartView = []string{"setup"}
 	d := dashtest.New(t, cfg, 110, 34)
-	d.Press("enter")  // does everything that is left
-	d.FinishExec(nil) // the command that asks for the password was given the right one
-	d.Type("attic")   // the editor of the first step is open
+	d.Press("enter") // does everything that is left
+	d.Type("attic")  // the editor of the first step is open
 	d.Press("enter")
-	d.Tick()          // the name is there: the job is next
-	d.FinishExec(nil) // without sudo nobody remembers the password, so it is asked for again
+	d.Tick()          // the name is there: the job is next, which needs the administrator
+	d.FinishExec(nil) // the command that asks for the password was given the right one
 	d.Tick()          // the tools are there: the last step needs the user
 	d.RequireContains("2/3 ready, needs you")
 	d.Advance(2 * time.Second) // before that a step that acts at once takes no Enter

@@ -82,6 +82,13 @@ func (j jump) Addons() []dashboard.Addon { return []dashboard.Addon{dashboard.Op
 		{name: "data with an ID is not a row", body: `c.RowRef("restrat")`, want: 1, more: []guard.Source{dash(`type Build struct{ ID string }
 func build(id string) Build { return Build{ID: id} }`)}},
 
+		{name: "a text names rows", body: `c.Flash("see {row:restart} or {row:network}")`},
+		{name: "a text with a typing mistake", body: `c.Flash("see {row:restart} or {row:restrat}, {row:nope}")`, want: 2},
+		{name: "a text that is put together", body: `id := "x"; c.Flash("see {row:" + id + "}")`},
+		{name: "a status names a row", want: 1, more: []guard.Source{feature("old_opt.go", `var oldOpt = dashboard.Option{Status: func(dashboard.State) dashygotui.Status { return dashygotui.Status{Text: "old, {row:restrat}"} }}`)}},
+		{name: "a package that knows nothing of the library", want: 1, more: []guard.Source{
+			mapSrc(t, "internal/server/server.go", "package server\nimport \"errors\"\nvar ErrOld = errors.New(\"old; see {row:restart} or {row:restrat}\")")}},
+
 		{name: "another RunRow", body: `c.State().DB.RunRow("select 1")`},
 		{name: "a RunRow of something that is no Context", more: []guard.Source{dash(`type DB interface{ RunRow(string) error }
 func query(db DB) { db.RunRow("select 1") }`)}},
@@ -129,5 +136,18 @@ func TestA15CanBeExcused(t *testing.T) {
 	}
 	if len(rep.Exceptions) != 1 {
 		t.Errorf("exceptions = %v", rep.Exceptions)
+	}
+}
+
+func TestA15SaysWhichTextIsMeant(t *testing.T) {
+	t.Parallel()
+	var got string
+	for _, f := range guard.CheckApp(refApp(t, `c.Flash("see {row:restrat}")`)).Findings {
+		if f.Rule == "A15" {
+			got = f.String()
+		}
+	}
+	if want := `asks_opt.go:3: A15: a text names the row "restrat", but nothing has that ID`; !strings.Contains(got, want) {
+		t.Errorf("got %q, want %q in it", got, want)
 	}
 }

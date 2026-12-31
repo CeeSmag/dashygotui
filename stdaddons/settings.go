@@ -48,6 +48,7 @@ type setting[S any, T comparable] struct {
 	def      T
 	hidden   bool // the value is not shown, so the application need not tell it
 	status   func(S) dashygotui.Status
+	warn     func(S) string
 	get      func(S) T
 	save     func(context.Context, S, T) (string, error)
 	ask      func(*dashygotui.Context[S], T) dashygotui.Modal[S]
@@ -67,6 +68,22 @@ func (s *setting[S, T]) row(also string, o dashygotui.Option[S]) []dashygotui.Ad
 	if s.status != nil {
 		o.Badge = nil
 	}
+	if s.warn != nil {
+		value := o.Badge
+		o.Badge = func(c *dashygotui.Context[S]) string {
+			var badges []string
+			if value != nil {
+				badges = append(badges, value(c))
+			}
+			// Before the first poll the state is empty, and there is nothing to warn of.
+			if n := dashygotui.Local[polls.Count](c, ""); n.Last == 0 || n.Seen > 0 {
+				if words := s.warn(c.State()); words != "" {
+					badges = append(badges, c.StatusBadge(dashygotui.Status{Tone: dashygotui.ToneWarn, Text: words}))
+				}
+			}
+			return strings.Join(badges, " ")
+		}
+	}
 	return []dashygotui.Addon[S]{o}
 }
 
@@ -85,6 +102,8 @@ func (s *setting[S, T]) problem() string {
 		return "it has a Default, which goes with a Key: here the Get says what the value is"
 	case !mine && strings.TrimSpace(s.key) == "":
 		return "it has no Key to keep the value in the Store, and no Get and Save to keep it in the application"
+	case s.warn != nil && s.status != nil:
+		return "it has both a Status and a Warn: a Status can say all of it"
 	case strings.HasPrefix(s.key, dashygotui.ReservedKeyPrefix):
 		return fmt.Sprintf("it has the Key %q: %q is reserved for the library's own settings", s.key, dashygotui.ReservedKeyPrefix)
 	}
@@ -270,6 +289,10 @@ type Toggle[S any] struct {
 	// Status says how the setting stands, instead of the badge that shows the value.
 	// Optional.
 	Status func(s S) dashygotui.Status
+	// Warn returns a few words of warning for the state, or "" for none. They stand beside the
+	// value, "[ON ✓] [! restart to use it]", and are the first to go on a narrow panel. Not
+	// with a Status, which can say all of it. Optional.
+	Warn func(s S) string
 	// Get reads the value from the state, for a setting the application keeps.
 	Get func(s S) bool
 	// Save checks the new value and stores it, and returns a message for the footer or an
@@ -285,7 +308,7 @@ type Toggle[S any] struct {
 
 // Addons implements [dashygotui.Addon].
 func (t Toggle[S]) Addons() []dashygotui.Addon[S] {
-	s := &setting[S, bool]{"Toggle", t.Label, t.Key, t.ID, t.Help, t.Default, false, t.Status, t.Get, t.Save, t.Ask, t.OnChange}
+	s := &setting[S, bool]{"Toggle", t.Label, t.Key, t.ID, t.Help, t.Default, false, t.Status, t.Warn, t.Get, t.Save, t.Ask, t.OnChange}
 	return s.row("", dashygotui.Option[S]{
 		Badge: func(c *dashygotui.Context[S]) string { return c.OnOff(s.value(c)) },
 		Run: func(c *dashygotui.Context[S]) tea.Cmd {
@@ -331,6 +354,10 @@ type Number[S any] struct {
 	// Status says how the setting stands, instead of the badge that shows the value.
 	// Optional.
 	Status func(s S) dashygotui.Status
+	// Warn returns a few words of warning for the state, or "" for none. They stand beside the
+	// value, "[ON ✓] [! restart to use it]", and are the first to go on a narrow panel. Not
+	// with a Status, which can say all of it. Optional.
+	Warn func(s S) string
 	// Get reads the value from the state, for a setting the application keeps.
 	Get func(s S) int
 	// Save checks the new value and stores it, and returns a message for the footer or an
@@ -346,7 +373,7 @@ type Number[S any] struct {
 
 // Addons implements [dashygotui.Addon].
 func (n Number[S]) Addons() []dashygotui.Addon[S] {
-	s := &setting[S, int]{"Number", n.Label, n.Key, n.ID, n.Help, n.Default, false, n.Status, n.Get, n.Save, n.Ask, n.OnChange}
+	s := &setting[S, int]{"Number", n.Label, n.Key, n.ID, n.Help, n.Default, false, n.Status, n.Warn, n.Get, n.Save, n.Ask, n.OnChange}
 	bounds := ""
 	switch {
 	case n.Min >= n.Max:
@@ -405,6 +432,10 @@ type Pick[S any] struct {
 	// Status says how the setting stands, instead of the badge that shows the value.
 	// Optional.
 	Status func(s S) dashygotui.Status
+	// Warn returns a few words of warning for the state, or "" for none. They stand beside the
+	// value, "[ON ✓] [! restart to use it]", and are the first to go on a narrow panel. Not
+	// with a Status, which can say all of it. Optional.
+	Warn func(s S) string
 	// Get reads the value from the state, for a setting the application keeps: what Save
 	// was given, or "" for none.
 	Get func(s S) string
@@ -421,7 +452,7 @@ type Pick[S any] struct {
 
 // Addons implements [dashygotui.Addon].
 func (p Pick[S]) Addons() []dashygotui.Addon[S] {
-	s := &setting[S, string]{"Pick", p.Label, p.Key, p.ID, p.Help, p.Default, false, p.Status, p.Get, p.Save, p.Ask, p.OnChange}
+	s := &setting[S, string]{"Pick", p.Label, p.Key, p.ID, p.Help, p.Default, false, p.Status, p.Warn, p.Get, p.Save, p.Ask, p.OnChange}
 	if p.Key != "" && p.Default == "" && len(p.Items) > 0 {
 		s.def = valueOf(p.Items[0])
 	}
@@ -570,6 +601,10 @@ type Text[S any] struct {
 	// Status says how the setting stands, instead of the badge that shows the value.
 	// Optional.
 	Status func(s S) dashygotui.Status
+	// Warn returns a few words of warning for the state, or "" for none. They stand beside the
+	// value, "[ON ✓] [! restart to use it]", and are the first to go on a narrow panel. Not
+	// with a Status, which can say all of it. Optional.
+	Warn func(s S) string
 	// Get reads the value from the state, for a setting the application keeps: "" when
 	// there is none.
 	Get func(s S) string
@@ -586,7 +621,7 @@ type Text[S any] struct {
 
 // Addons implements [dashygotui.Addon].
 func (t Text[S]) Addons() []dashygotui.Addon[S] {
-	s := &setting[S, string]{"Text", t.Label, t.Key, t.ID, t.Help, t.Default, t.Secret, t.Status, t.Get, t.Save, t.Ask, t.OnChange}
+	s := &setting[S, string]{"Text", t.Label, t.Key, t.ID, t.Help, t.Default, t.Secret, t.Status, t.Warn, t.Get, t.Save, t.Ask, t.OnChange}
 	badge := func(c *dashygotui.Context[S]) string {
 		v := s.value(c)
 		if t.Secret && v != "" {

@@ -104,6 +104,14 @@ func TestNewAppRefuses(t *testing.T) {
 			say: "a dashboard here already (internal/ui/addons): add to it with dashygotui new <kind> <name>"},
 		"two dashboards are here": {files: map[string]string{"a/addons/addons.go": "package addons\n", "b/addons/addons.go": "package addons\n"},
 			say: "a dashboard here already (a/addons, b/addons)"},
+		"other projects are here": {files: map[string]string{"blog/go.mod": "module blog\n", "blog/ui/addons/addons.go": "package addons\n",
+			"shop/go.mod": "module shop\n", "shop/a/addons/addons.go": "package addons\n", "shop/b/addons/addons.go": "package addons\n"},
+			say: "nothing written: this folder holds other projects (blog, shop). Your dashboard needs a folder of its own:\n\n  mkdir my-dashboard\n  cd my-dashboard\n\nThen run the same command there\n"},
+		"more of them than there is room for": {files: map[string]string{"a/go.mod": "module a\n", "a/addons/a.go": "package addons\n", "b/go.mod": "module b\n", "b/addons/a.go": "package addons\n",
+			"c/go.mod": "module c\n", "c/addons/a.go": "package addons\n", "d/go.mod": "module d\n", "d/addons/a.go": "package addons\n", "e/go.mod": "module e\n", "e/addons/a.go": "package addons\n"},
+			args: []string{"garden"}, say: "(a, b, c and 2 more). Your dashboard needs a folder of its own:\n\n  mkdir garden\n  cd garden\n"},
+		"a dashboard here and in another project": {files: map[string]string{"blog/go.mod": "module blog\n", "blog/ui/addons/addons.go": "package addons\n", "ui/addons/addons.go": "package addons\n"},
+			say: "a dashboard here already (ui/addons): add to it"},
 		"a file it would write": {files: map[string]string{"dashboard/dashboard.go": "package dashboard\n"},
 			say: "dashboard/dashboard.go exists already: pass -dir"},
 		"another package where it would write": {files: map[string]string{"dashboard/server.go": "package web\n"},
@@ -363,5 +371,17 @@ func TestTheConsumerScriptFitsTheStarter(t *testing.T) {
 	args, _, found := strings.Cut(after, "#")
 	if !found || !strings.Contains(mainGo, "dashboard.Run("+args) {
 		t.Errorf("the script replaces %q, which the starter's main.go does not have", "Run("+args)
+	}
+}
+
+// A module of its own below this one is another project, and its dashboard is not in the way here.
+func TestNewAppAboveAnotherProject(t *testing.T) {
+	offline(t)
+	files := localModule(t, "example.com/m")
+	files["tools/go.mod"], files["tools/ui/addons/addons.go"] = "module tools\n", "package addons\n"
+	inFolder(t, "m", files)
+	var out, errOut bytes.Buffer
+	if code := (newApp{own: "v0.0.0", stdout: &out, stderr: &errOut}).run(); !writtenOffline(code, errOut.String()) || !strings.Contains(out.String(), "wrote main.go") {
+		t.Fatalf("code %d, stdout %q, stderr %q", code, out.String(), errOut.String())
 	}
 }

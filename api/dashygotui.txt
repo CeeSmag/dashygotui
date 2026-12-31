@@ -156,6 +156,7 @@ dashygotui: const ToneMuted
 dashygotui: const ToneWarn
 dashygotui: field AddonError.Msg string
 dashygotui: field AddonError.Site string
+dashygotui: field Column.Opened bool
 dashygotui: field Column.Right bool
 dashygotui: field Column.Status func(r R) Status
 dashygotui: field Column.Text func(r R) string
@@ -651,6 +652,7 @@ panel: func VStack(blocks ...[]string) []string
 panel: type Field struct
 panel: type Hint struct
 panel: type Segment struct
+stdaddons: field DirBrowser.Ask func(ctx *dashygotui.Context[S], path string) dashygotui.Modal[S]
 stdaddons: field DirBrowser.Badge func(*dashygotui.Context[S]) string
 stdaddons: field DirBrowser.Help string
 stdaddons: field DirBrowser.ID string
@@ -660,6 +662,7 @@ stdaddons: field DirBrowser.Pending string
 stdaddons: field DirBrowser.Start func(*dashygotui.Context[S]) string
 stdaddons: field DirBrowser.Status func(s S) dashygotui.Status
 stdaddons: field DirBrowser.Title string
+stdaddons: field Job.Ask func(ctx *dashygotui.Context[S]) dashygotui.Modal[S]
 stdaddons: field Job.Changes func(s S) []string
 stdaddons: field Job.Help string
 stdaddons: field Job.ID string
@@ -687,6 +690,7 @@ stdaddons: field Number.OnChange func(ctx *dashygotui.Context[S], n int) tea.Cmd
 stdaddons: field Number.Save func(ctx context.Context, state S, n int) (message string, err error)
 stdaddons: field Number.Status func(s S) dashygotui.Status
 stdaddons: field Number.Unit string
+stdaddons: field Number.Warn func(s S) string
 stdaddons: field Pick.Ask func(ctx *dashygotui.Context[S], value string) dashygotui.Modal[S]
 stdaddons: field Pick.Default string
 stdaddons: field Pick.Get func(s S) string
@@ -701,6 +705,7 @@ stdaddons: field Pick.Rows func(ctx *dashygotui.Context[S]) []modal.Item
 stdaddons: field Pick.Save func(ctx context.Context, state S, value string) (message string, err error)
 stdaddons: field Pick.Status func(s S) dashygotui.Status
 stdaddons: field Pick.Validate func(value string) error
+stdaddons: field Pick.Warn func(s S) string
 stdaddons: field Text.AllowEmpty bool
 stdaddons: field Text.Ask func(ctx *dashygotui.Context[S], value string) dashygotui.Modal[S]
 stdaddons: field Text.Default string
@@ -716,6 +721,7 @@ stdaddons: field Text.Save func(ctx context.Context, state S, value string) (mes
 stdaddons: field Text.Secret bool
 stdaddons: field Text.Status func(s S) dashygotui.Status
 stdaddons: field Text.Validate func(value string) error
+stdaddons: field Text.Warn func(s S) string
 stdaddons: field Toggle.Ask func(ctx *dashygotui.Context[S], on bool) dashygotui.Modal[S]
 stdaddons: field Toggle.Default bool
 stdaddons: field Toggle.Get func(s S) bool
@@ -726,6 +732,7 @@ stdaddons: field Toggle.Label string
 stdaddons: field Toggle.OnChange func(ctx *dashygotui.Context[S], on bool) tea.Cmd
 stdaddons: field Toggle.Save func(ctx context.Context, state S, on bool) (message string, err error)
 stdaddons: field Toggle.Status func(s S) dashygotui.Status
+stdaddons: field Toggle.Warn func(s S) string
 stdaddons: func (a BackgroundPicker[S]) Addons() []dashygotui.Addon[S]
 stdaddons: func (a DirBrowser[S]) Addons() []dashygotui.Addon[S]
 stdaddons: func (a DisplayPicker[S]) Addons() []dashygotui.Addon[S]

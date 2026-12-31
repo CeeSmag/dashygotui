@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/CeeSmag/dashygotui"
 	"github.com/CeeSmag/dashygotui/dashtest"
+	"github.com/CeeSmag/dashygotui/modal"
 	"github.com/CeeSmag/dashygotui/stdaddons"
 	"github.com/CeeSmag/dashygotui/store"
 )
@@ -514,5 +516,66 @@ func TestDirBrowserSearchTakesAPaste(t *testing.T) {
 	d.RequireContains("alpha", "my photos") // the field took it, not the search
 	if len(picked) != 0 {
 		t.Errorf("picked %q", picked)
+	}
+}
+
+// A question can be put before the chosen folder is used. No goes back to the folders, where
+// the user was.
+func TestDirBrowserAsksFirst(t *testing.T) {
+	root := dirTree(t, "films/", "photos/")
+	var picked []string
+	p := picker("Folder", root, &picked)
+	p.Ask = func(_ *dashygotui.Context[state], path string) dashygotui.Modal[state] {
+		if filepath.Base(path) == "films" {
+			return nil // nothing to ask about this one
+		}
+		return &modal.Confirm[state]{Title: "Use " + filepath.Base(path) + "?"}
+	}
+	d := dashtest.New(t, pickerConfig("", p), 100, 30)
+	d.Press("enter", "down", "space")
+	d.RequireContains("Use photos?", "films")
+	d.Press("esc")
+	d.RequireContains("films")
+	d.RequireAbsent("Use photos?", "[1] Folder")
+	if len(picked) > 0 {
+		t.Fatalf("picked %q, but the answer was no", picked)
+	}
+	d.Press("space", "enter")
+	d.RequireContains("[1] Folder")
+	d.Press("enter", "down", "up", "space")
+	d.RequireContains("[1] Folder")
+	if want := []string{filepath.Join(root, "photos"), filepath.Join(root, "films")}; !slices.Equal(picked, want) {
+		t.Errorf("picked %q, want %q", picked, want)
+	}
+}
+
+// Without a Label there is no row: another row, a pop-up say, opens it by its ID.
+func TestDirBrowserWithoutARow(t *testing.T) {
+	root := dirTree(t, "films/")
+	var picked []string
+	p := picker("", root, &picked)
+	p.ID, p.Title = "folder", "Another Folder"
+	choose := dashygotui.Option[state]{Label: "Choose", Modal: func(*dashygotui.Context[state]) dashygotui.Modal[state] {
+		return &modal.Choice[state]{Title: "Where?", Items: []modal.Item{{Label: "Here"}, {Label: "Another folder..."}},
+			OnSelect: func(c *dashygotui.Context[state], i int) tea.Cmd {
+				if err := c.OpenView("folder"); i != 1 || err != nil {
+					t.Errorf("item %d: %v", i, err)
+				}
+				return nil
+			}}
+	}}
+	d := dashtest.New(t, pickerConfig("", choose, p, dashygotui.Option[state]{Label: "Next", Do: func(*dashygotui.Context[state]) {}}), 100, 30)
+	d.RequireContains("[1] Choose", "[2] Next")
+	d.RequireAbsent("Another Folder")
+	d.Press("enter", "2", "enter")
+	d.RequireContains("Another Folder", "films")
+	d.Press("down", "space")
+	if len(picked) != 1 {
+		t.Errorf("picked %q", picked)
+	}
+
+	p.Title = ""
+	if _, err := dashygotui.New(pickerConfig("", p)); err == nil || !strings.Contains(err.Error(), "stdaddons.DirBrowser has no Label, and no Title to be opened without a row") {
+		t.Errorf("error = %v", err)
 	}
 }

@@ -126,12 +126,19 @@ func (m *model[S]) footer(cols int, mode string, hints []panel.Hint) string {
 	}
 	budget := cols - text.Width(left) - text.Width(right) - 3
 	body := m.fitHints(hints, budget)
+	rest := "" // the key that shows all of a message, where it is cut off and there is room to say so
+	if key := m.offered(m.d.keys.Messages, hints); m.flashID != 0 && text.Width(m.flash) > budget && right == "" && len(m.popups) == 0 && !m.asks() && key != "" {
+		rest = " " + th.Key.Render("["+key+"]") + " Read all"
+	}
+	if budget-text.Width(rest) < 20 {
+		rest = ""
+	}
 	if m.flash != "" {
 		style := th.Mint
 		if m.flashBad {
 			style = th.Amber
 		}
-		body = style.Render(th.Trunc(m.flash, max(budget, 0)))
+		body = style.Render(th.Trunc(m.flash, max(budget-text.Width(rest), 0))) + rest
 	}
 	row := left + th.Border.Render(" │ ") + body
 	return text.Fit(text.Pad(row, cols-text.Width(right))+right, cols)
@@ -667,7 +674,7 @@ func (m *model[S]) rowBadge(o Option[S], room int) string {
 		if !m.ready && m.d.cfg.Poll != nil {
 			return "" // nobody has looked yet
 		}
-		return o.Status(m.state).badge(m.th, room)
+		return m.standing(o.Status(m.state)).badge(m.th, room)
 	case o.Note != "":
 		return m.cutBadge(m.th.Muted.Render("["+o.Note+"]"), room)
 	}

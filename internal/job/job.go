@@ -30,7 +30,8 @@ import (
 // Spec is a job, whoever starts it.
 type Spec[S any] struct {
 	Tag, Label, Pending string
-	Changes             func(S) []string // see Question; the pop-up asks it before it does the work again
+	Changes             func(S) []string                                 // see Question; the pop-up asks it before it does the work again
+	Ask                 func(*dashygotui.Context[S]) dashygotui.Modal[S] // the question in place of that
 	Rights              func(context.Context, S) error
 	Work                func(context.Context, S) (string, error)
 	MustFinish          bool
@@ -51,9 +52,12 @@ func (j Spec[S]) memory(c *dashygotui.Context[S]) *memory {
 	return dashygotui.Local[memory](c, j.Tag)
 }
 
-// Question lists what the work will change, to be accepted before Start. It is nil when
-// there is nothing to list.
+// Question is the application's own, or lists what the work will change, to be accepted before
+// Start. It is nil when there is nothing to ask.
 func (j Spec[S]) Question(c *dashygotui.Context[S]) dashygotui.Modal[S] {
+	if j.Ask != nil {
+		return j.Ask(c)
+	}
 	if j.Changes == nil {
 		return nil
 	}

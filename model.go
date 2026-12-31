@@ -183,8 +183,8 @@ func newModel[S any](run context.Context, d *Dashboard[S]) *model[S] {
 		In: func(id string) bool {
 			return id == m.view || slices.ContainsFunc(m.stack, func(c covered) bool { return c.view == id })
 		},
-		Way: func(id string) string { return d.ref(id, "?") }, // no view has that ID and a row in it
-
+		Way:    func(id string) string { return d.ref(id, "?") }, // no view has that ID and a row in it
+		Named:  m.named,
 		PopUps: func() int { return len(m.popups) },
 		Again: func() {
 			if top := m.topPopup(); top != nil {

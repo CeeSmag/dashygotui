@@ -228,10 +228,10 @@ that is for hints about a key and for the pending message of a task.
 a `Hook`, and keeps its state in `Local`. It uses no more of the engine than they can.
 
 ```
-start ──▶ rights ──▶ goOn ──▶ begin ──▶ working ──▶ proving ──▶ goOn ──▶ ... ──▶ the end
-          (a task)     ▲               (its job)   (its Status)  │
-                       │                   └────────────┴──▶ fail, which ends the run
-                       └── asking ◀── a row that needs the user
+start ──▶ goOn ──▶ begin ──▶ working ──▶ proving ──▶ goOn ──▶ ... ──▶ the end
+           ▲               (its job)   (its Status)  │
+           │                   └────────────┴──▶ fail, which ends the run
+           └── asking ◀── a row that needs the user
 ```
 
 - **A run is one position and what it waits for**: the work, the status, or the user. The
@@ -239,7 +239,8 @@ start ──▶ rights ──▶ goOn ──▶ begin ──▶ working ──�
   ends even when two steps undo each other.
 - **The task says what happened, the status whether it is done.** The list starts a job
   through `internal/job`, as the job's own row does, with the same tag. So it waits for work
-  that was started from the row, and the row shows the work of the list.
+  that was started from the row, and the row shows the work of the list. Rights are the job's
+  too: the first one asks, when its turn comes, and the others find them there.
 - **The window never acts behind the user's back.** The cursor follows the run until the user
   moves it. A row is opened for them only while they look at its step, in no pop-up, and have
   left the keys alone for two seconds, because the next key would answer a question nobody

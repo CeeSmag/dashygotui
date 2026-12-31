@@ -4,13 +4,14 @@ import (
 	"fmt"
 	"go/ast"
 	"go/token"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 )
 
 // refFindings applies A15 to an application: a row that a file names in a text with
-// Context.RowRef, or runs with Context.RunRow, is one that something has the ID of. The
+// Context.RowRef or as {row:id}, or runs with Context.RunRow, is one that something has the ID of. The
 // name is a string, so that no feature uses another (A2), and only this rule sees a typing
 // mistake in it before the user does.
 //
@@ -33,25 +34,38 @@ func refFindings(srcs []Source) []Finding {
 		}
 	}
 	var out []Finding
-	for _, s := range used {
-		ast.Inspect(s.File, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
-			if !ok || !namesRow(call) {
-				return true
-			}
+	for _, s := range srcs {
+		look := func(who, id string, at token.Pos) {
 			// The rows of package stdaddons that take no ID have one of the library's own.
-			id, known := stringOf(call.Args[0], s, consts)
-			if known && !ids[id] && !strings.HasPrefix(id, "stdaddons.") {
-				method := call.Fun.(*ast.SelectorExpr).Sel.Name
-				out = append(out, Finding{Rule: "A15", File: s.Rel, Line: s.Line(call.Pos()),
-					Msg:  fmt.Sprintf("%s names the row %q, but nothing has that ID", method, id),
+			if !ids[id] && !strings.HasPrefix(id, "stdaddons.") {
+				out = append(out, Finding{Rule: "A15", File: s.Rel, Line: s.Line(at),
+					Msg:  fmt.Sprintf("%s names the row %q, but nothing has that ID", who, id),
 					Hint: fmt.Sprintf("write ID: %q in that row's option, setting, view or page, or correct the name", id)})
+			}
+		}
+		calls := InAddons(s.Rel) || importsLibrary(s.File)
+		ast.Inspect(s.File, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.CallExpr:
+				if calls && namesRow(n) {
+					if id, known := stringOf(n.Args[0], s, consts); known {
+						look(n.Fun.(*ast.SelectorExpr).Sel.Name, id, n.Pos())
+					}
+				}
+			case *ast.BasicLit: // also in what has nothing to do with the library: it only writes a text
+				words, _ := stringLit(n)
+				for _, name := range rowInText.FindAllStringSubmatch(words, -1) {
+					look("a text", name[1], n.Pos())
+				}
 			}
 			return true
 		})
 	}
 	return out
 }
+
+// rowInText is how a text names a row where there is no Context: see dashygotui.Context.RowRef.
+var rowInText = regexp.MustCompile(`\{row:([^{}]+)\}`)
 
 // namesRow reports whether call is Context.RowRef or Context.RunRow: a method with that
 // name and one argument, called on a variable that can be a Context, which is a pointer.

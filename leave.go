@@ -99,6 +99,7 @@ func firm(now []going) string {
 // application opens or closes meanwhile takes it away: a pop-up that comes later is over it.
 type leaving[S any] struct {
 	info   ExitInfo    // what the dashboard ends with
+	by     string      // the key that asked for it
 	over   []*popup[S] // the pop-ups that were open before
 	opened *popup[S]   // what is known of the key that opened it, see popup.early
 
@@ -154,7 +155,7 @@ func (m *model[S]) goAway(msg leaveMsg) tea.Cmd {
 		l.info, l.wait = msg.info, l.why == "" // both want to leave
 		return nil
 	}
-	l.info, l.over, l.opened = msg.info, slices.Clone(m.popups), m.newPopup(nil)
+	l.info, l.by, l.over, l.opened = msg.info, m.key, slices.Clone(m.popups), m.newPopup(nil)
 	l.opened.sudden = msg.typing
 	return nil
 }
@@ -191,7 +192,8 @@ func (m *model[S]) early(name string) bool {
 }
 
 // answer handles a key press while the question is on screen, whatever else has that key. Only what
-// it offers is an answer, and a force-quit key.
+// it offers is an answer, and a force-quit key. One that a [ScopeEverywhere] shortcut has taken means
+// something else to the user, "stop the server" say, and is none unless it asked to leave itself.
 func (m *model[S]) answer(msg tea.KeyPressMsg) tea.Cmd {
 	l, name := m.leaving, strings.ToLower(msg.String())
 	now, needs := m.goingOn()
@@ -199,6 +201,8 @@ func (m *model[S]) answer(msg tea.KeyPressMsg) tea.Cmd {
 	switch {
 	case name == "esc":
 		m.leaving = nil
+	case key.Matches(msg, m.d.keys.Force) && name != l.by && slices.ContainsFunc(m.d.reg.shortcuts, func(s Shortcut[S]) bool { return s.Key == name }): // no other scope may have it
+		m.nudge(pressed(msg) + " does nothing here. Answer first.")
 	case key.Matches(msg, m.d.keys.Force):
 		return m.insist()
 	case m.early(name):

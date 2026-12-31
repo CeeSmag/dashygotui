@@ -69,6 +69,9 @@ type Column[R any] struct {
 	Status func(r R) Status
 	// Right puts the column to the right, for numbers. It is never cut short.
 	Right bool
+	// Opened leaves the column to the pop-up with all of a thing: the table itself has more room
+	// for the others then. "/" finds what it says as well. The first column cannot have it.
+	Opened bool
 }
 
 // words is what the column says of r, over as many lines as that has, and in which style. A text
@@ -112,7 +115,10 @@ func tableProblem[S any](t tableOf[S]) string {
 	return t.problem()
 }
 
-func (t Table[S, R]) open(c *Context[S]) list { return &listOf[S, R]{t: t, c: c} }
+func (t Table[S, R]) open(c *Context[S]) list {
+	drawn := slices.DeleteFunc(slices.Clone(t.Columns), func(col Column[R]) bool { return col.Opened })
+	return &listOf[S, R]{t: t, c: c, drawn: drawn}
+}
 
 func (t Table[S, R]) problem() string {
 	switch {
@@ -122,6 +128,8 @@ func (t Table[S, R]) problem() string {
 		return "the table has no Key, which tells which row is which when the list changes"
 	case len(t.Columns) == 0:
 		return "the table has no Columns"
+	case t.Columns[0].Opened:
+		return "the first column names the thing, so it cannot be for the opened one only"
 	}
 	for i, col := range t.Columns {
 		if (col.Text == nil) == (col.Status == nil) {
@@ -180,8 +188,9 @@ func (s *spot) rows() int {
 // listOf is a [Table] in one place.
 type listOf[S, R any] struct {
 	spot
-	t Table[S, R]
-	c *Context[S]
+	t     Table[S, R]
+	c     *Context[S]
+	drawn []Column[R] // the columns that are not for the opened thing only
 
 	data   []R
 	order  []int  // while something is looked for, the places in data of what is shown
@@ -365,12 +374,12 @@ func (l *listOf[S, R]) about() (name, does string) {
 // the others do not jump about when it changes.
 func (l *listOf[S, R]) measure(news bool) {
 	if l.widths == nil {
-		for _, col := range l.t.Columns {
+		for _, col := range l.drawn {
 			l.widths = append(l.widths, text.Width(col.Title))
 		}
 	}
 	widen := func(r R) {
-		for n, col := range l.t.Columns {
+		for n, col := range l.drawn {
 			words, _, _ := col.cell(l.c.m.th, r)
 			l.widths[n] = max(l.widths[n], text.Width(words))
 		}
@@ -397,7 +406,7 @@ const (
 
 // fit is how wide the columns are that have room in w cells, and what says how many have none.
 func (l *listOf[S, R]) fit(w int) (widths []int, missing string) {
-	all := len(l.t.Columns)
+	all := len(l.drawn)
 	if widths = l.share(w); len(widths) == all {
 		return widths, ""
 	}
@@ -409,7 +418,7 @@ func (l *listOf[S, R]) fit(w int) (widths []int, missing string) {
 // number gets all it needs, and what is left goes to the others, cell by cell.
 func (l *listOf[S, R]) share(w int) (out []int) {
 	left, gap := max(w, 0), 0
-	for n, col := range l.t.Columns {
+	for n, col := range l.drawn {
 		need, least := l.widths[n], tableText
 		if n == 0 || col.Status != nil {
 			least = tableName
@@ -473,7 +482,7 @@ func (l *listOf[S, R]) draw(w int, pos scroll.Pos, titles, focus bool) (out []st
 		return out
 	}
 	widths, missing := l.fit(w - tableLead)
-	columns, gap := l.t.Columns[:len(widths)], strings.Repeat(" ", tableGap)
+	columns, gap := l.drawn[:len(widths)], strings.Repeat(" ", tableGap)
 	cells := make([]string, len(widths))
 	if titles {
 		for n, col := range columns {

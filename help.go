@@ -326,7 +326,7 @@ func (m *model[S]) rowHead(o Option[S], w int) []string {
 	case text.Width(lines[last])+1+text.Width(badge) <= w:
 		lines[last] += " " + badge
 	case text.Width(badge) > w && o.Status != nil && badge == m.ctx.StatusBadge(o.Status(m.state)):
-		st := o.Status(m.state) // such as a reason, which is worth reading to its end
+		st := m.standing(o.Status(m.state)) // such as a reason, which is worth reading to its end
 		mark, style := st.Tone.mark(th)
 		for _, l := range text.Wrap("["+strings.TrimSpace(mark+" "+harmless.Line(st.Text))+"]", w) {
 			lines = append(lines, style.Render(l))

@@ -18,7 +18,8 @@ import (
 //
 // The zero value is not known yet, and draws nothing.
 //
-// Unlike a badge it can be read as well as drawn: a list of steps goes by it.
+// Unlike a badge it can be read as well as drawn: a list of steps goes by it. The text can name
+// another row, as {row:restart}: see [Context.RowRef].
 type Status struct {
 	Tone Tone
 	Text string
@@ -29,7 +30,15 @@ type Status struct {
 // ToneMuted, or the mark alone without a text. The other tones have no mark, and the
 // zero Status draws nothing. An [Option] with a Status is drawn like this already; this
 // is for the badge of a page, a panel or a widget.
-func (c *Context[S]) StatusBadge(st Status) string { return st.badge(c.m.th, math.MaxInt) }
+func (c *Context[S]) StatusBadge(st Status) string {
+	return c.m.standing(st).badge(c.m.th, math.MaxInt)
+}
+
+// standing is st with the rows it names.
+func (m *model[S]) standing(st Status) Status {
+	st.Text = m.named(st.Text)
+	return st
+}
 
 // badge draws st in at most room cells: its text is cut short to fit, then left out. It
 // is "" when there is nothing to draw, or no room for it.

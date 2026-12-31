@@ -105,10 +105,10 @@ func TestRightsRefusedToWhoWaits(t *testing.T) {
 	d := m.start(t, m.admin("Tools"))
 	d.Press("enter")
 	d.Press("ctrl+c")
-	d.RequireContains("Still Running", "Set Up", "starting")
+	d.RequireContains("Still Running", "Set Up", "step 1 of 1", "Tools")
 	d.FinishExec(dashygotui.ErrStopped)
 	requireQuit(t, d, false)
-	d.RequireContains("Set Up failed: the password was wrong.")
+	d.RequireContains("Tools failed: the password was wrong.")
 }
 
 // An application that leaves at the end of the last step of a list leaves at once, with its

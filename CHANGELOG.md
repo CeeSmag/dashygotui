@@ -5,6 +5,44 @@ All notable changes to this project are recorded here. The format follows
 [Semantic Versioning](https://semver.org/). Until 1.0, a minor version may change
 the API; each such change is listed under **Changed** or **Removed**.
 
+## [Unreleased]
+
+What CloudVault, the first application to move to 0.7.0, was missing. Applications on 0.7.0 compile and
+behave as before, but for the two faults under **Fixed** and what is under **Changed**.
+
+### Added
+
+- **`stdaddons.Job.Ask`**: a question of your own in place of the one that `Changes` makes, such as a
+  word to type out.
+- **`Warn`** on `stdaddons.Toggle`, `Number`, `Pick` and `Text`: a few words beside the value, as in
+  `[ON ✓] [! restart to use it]`.
+- **`{row:restart}`** in a `Status`, and in the message or error of a task or a `Save`, names a row
+  where there is no `Context`, as `Context.RowRef` does. Rule A15 finds a name that nothing has.
+- **`stdaddons.DirBrowser.Ask`**: a question before the chosen folder is used. A `DirBrowser` without a
+  `Label` has no row and is opened with `Context.OpenView`.
+- **`Column.Opened`**: a column that only the pop-up of an opened thing shows.
+- A message that is cut off in the footer says `[!] Read all`, where there is room.
+
+### Changed
+
+- **`steps.List` asks for administrator rights when the first job that needs them is next**, after the
+  questions that come before it, and not at the start: people mixed up the two passwords. A test calls
+  `FinishExec` there, not after the first Enter.
+- **A list of steps is a check-up** when something is done and a step that is to be done has a
+  `ToneWarn`: it says how each step stands. Keep that tone for what was done once and is not as it
+  should be any more.
+- The QR code on the last screen of a list of steps comes right after the address, before less
+  important text.
+- `dashygotui new app` says what to do in a folder that holds other projects, and in a module of its
+  own no longer minds dashboards of other modules below it.
+
+### Fixed
+
+- **A force-quit key that a `ScopeEverywhere` shortcut has taken**, such as Ctrl+Q for "stop the
+  server", closed the dashboard over the question whether to leave.
+- A command that the user ended with Ctrl+C, such as a log that is followed, counted as an error. It
+  ends with `ErrStopped`.
+
 ## [0.7.0] - 2026-12-31
 
 ### Added

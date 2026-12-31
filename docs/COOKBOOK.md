@@ -141,7 +141,8 @@ return c.RunRow("restart")                            // as if the user had open
 ```
 
 Never a number in a text: numbers are the map's. `RunRow` asks what the row asks. A row
-that opens a view or a window goes by that one's ID.
+that opens a view or a window goes by that one's ID. Where there is no Context, in a `Status` and in
+what a task or a `Save` returns, write `"Saved. To apply it: {row:restart}"`.
 
 ## Give a row a hotkey
 
@@ -298,6 +299,8 @@ row than the value, add a `Status`.
 - **Hundreds of choices:** nothing to do. `/` finds one by the words in its `Label` or `Detail`,
   and "current" finds the one that is chosen.
 - **Ask before some values:** `Ask`, as in "Ask before a value is saved". It gets the new value.
+- **Saved, but not in use yet:** `Warn: func(s State) string {...}` returns "restart to use it", or "" when
+  there is nothing to say. It stands beside the value.
 
 ## Run something in the background
 
@@ -316,7 +319,7 @@ var backupOpt = stdaddons.Job[State]{Label: "Back Up Now",
 The row shows `[63% 0:42]`. Opened again it shows what `BackUp` writes to
 `logs.TaskOutput(ctx)`, and x stops it there. When it fails, that opens by itself with the
 reason. Add a `Status` for a thing that is done or not, and `Changes` for what the user must
-know and accept first.
+know and accept first, or an `Ask` for a question of your own, such as a word to type out.
 
 ## Leave after an update
 
@@ -615,6 +618,30 @@ stdaddons.DirBrowser[State]{
 		})
 	},
 }
+```
+
+`Ask` beside `OnSelect` puts a question first, or returns `nil`: no goes back to the folders.
+
+```go
+Ask: func(c *Ctx, path string) Modal { return &modal.Confirm[State]{Title: "Move your files to " + path + "?"} },
+```
+
+With a `Status` it is a step of a [setup](#lead-the-user-through-a-setup) as it is. To open it from
+something else, the last entry of a choice say, leave out the `Label`: it then has no row. Place it
+in the panel all the same, `folderPicker` beside `setupSteps()`:
+
+```go
+var folderPicker = stdaddons.DirBrowser[State]{ID: "folder", Title: "Another Folder", OnSelect: folderUse}
+```
+
+```go
+OnSelect: func(c *Ctx, i int) tea.Cmd { // of the modal.Choice of the step
+	if i == 2 { // "Another folder..."
+		_ = c.OpenView("folder") // it is in the map
+		return nil
+	}
+	return c.RunTask("folder", "Saving...", c.State().UseDisk(i))
+},
 ```
 
 Enter opens, Space selects the highlighted directory, Ctrl+B goes up, Ctrl+S or `/`

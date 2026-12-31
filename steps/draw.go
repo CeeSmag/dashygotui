@@ -285,8 +285,6 @@ func (l *state[S]) firstLine(c *dashygotui.Context[S]) string {
 	switch {
 	case l.looking(c):
 		return "Looking at how things stand..."
-	case l.starting(c):
-		return "Getting ready..."
 	case l.waits(c):
 		return fmt.Sprintf("Step %d of %d needs you", nth, of)
 	case at >= 0:
@@ -480,8 +478,6 @@ func (l *state[S]) aboutAll(c *dashygotui.Context[S], p *pane) {
 	l.stale(c, p)
 	p.title = "Before You Start"
 	switch {
-	case l.starting(c):
-		p.say(th.White, true, "One moment. If a password is asked for, nothing shows while you type it. x stops it.")
 	case l.waits(c):
 		p.title = "Your Turn"
 		words := l.steps[at].label + " needs you. Press " + enter + " to open it."
@@ -492,9 +488,9 @@ func (l *state[S]) aboutAll(c *dashygotui.Context[S], p *pane) {
 	case at >= 0:
 		p.title = "Under Way"
 		p.say(th.White, true, l.steps[at].label+" is being done. "+l.stopping(c, at)+" You can leave this window: the work goes on.")
-	case left > 0 && l.refused != nil:
-		p.say(th.Red, true, th.G.Cross+" Not started: "+text.OneLine(l.refused.Error()))
-		p.say(th.White, false, enter+" tries again. This will happen, in this order:")
+	case left > 0 && l.checkUp(c):
+		p.title = "Check-Up"
+		p.say(th.White, true, "Not everything is as it should be. Press "+enter+" to put this right, in this order:")
 	case left > 0:
 		p.say(th.White, true, "Press "+enter+" to start. This will happen, in this order:")
 	case l.skipped(c) > 0:
@@ -502,14 +498,12 @@ func (l *state[S]) aboutAll(c *dashygotui.Context[S], p *pane) {
 		p.say(plain, true, "Everything else is done.")
 	case l.Next != nil:
 		p.title = "What Is Next"
-		for i, line := range l.next(c) {
-			p.say(plain, i == 0, line)
-		}
+		l.aboutNext(c, p)
 	default:
 		p.title = "All Done"
 		p.say(plain, true, "Everything is done. You can come back at any time: this list always shows how things stand.")
 	}
-	after, rights := "", false
+	after, rights := "", 0
 	switch {
 	case at >= 0 && l.all:
 		after = "After that:"
@@ -520,24 +514,26 @@ func (l *state[S]) aboutAll(c *dashygotui.Context[S], p *pane) {
 		if after != "" {
 			p.say(plain, true, after)
 		}
-		rights = l.order(c, p, at) && at < 0
+		rights = l.order(c, p, at)
 		p.will = len(p.lines)
 	}
-	var out []string
+	var fine, out []string
 	for i, s := range l.steps {
-		if i != at && !l.good(c, i) && !l.takes(c, i) {
+		if l.good(c, i) {
+			fine = append(fine, s.label)
+		} else if i != at && !l.takes(c, i) {
 			out = append(out, s.label)
 		}
+	}
+	if at < 0 && l.checkUp(c) {
+		p.say(plain, true, "As it should be: "+strings.Join(fine, ", ")+".")
 	}
 	if len(out) > 0 {
 		p.say(plain, true, "Left out: "+strings.Join(out, ", ")+". To include one, move to it and press Space.")
 	}
-	to := l.address(c)
-	if cols, rows := qr.Size(to, th.ASCII); rows > 0 && cols <= p.inner() && len(p.lines)+1+rows <= p.room() {
-		p.lines = append(append(p.lines, ""), qr.Lines(to, th.ASCII)...)
-	}
-	if rights {
-		p.say(plain, true, "If the administrator password is needed, you are asked for it once, at the start. Nothing shows while you type it.")
+	if rights > 0 && at < 0 {
+		p.say(plain, true, fmt.Sprintf("Before step %d you may be asked for the administrator password of this computer, because that step changes the computer. "+
+			"It is asked for once. Nothing shows while you type it.", rights))
 	}
 	if left > 0 && at < 0 {
 		words := "x stops the work at any time. What is done stays done."
@@ -548,9 +544,25 @@ func (l *state[S]) aboutAll(c *dashygotui.Context[S], p *pane) {
 	}
 }
 
-// order adds the steps that doing everything does, but for the one under way. It reports
-// whether one of them may need the administrator.
-func (l *state[S]) order(c *dashygotui.Context[S], p *pane, at int) (rights bool) {
+// aboutNext is what to do once all is done. The code for a phone comes right after the line with
+// the address, if it fits there whole: what comes after it is less important, and scrolls.
+func (l *state[S]) aboutNext(c *dashygotui.Context[S], p *pane) {
+	coded := false
+	for i, line := range l.next(c) {
+		p.say(lipgloss.NewStyle(), i == 0 || coded && p.lines[len(p.lines)-1] != "" && line != "", line)
+		if to := link.Find(line); len(to) > 0 && !coded {
+			if cols, rows := qr.Size(to[0], p.th.ASCII); rows > 0 && cols <= p.inner() && len(p.lines)+1+rows <= p.room() {
+				p.lines = append(append(p.lines, ""), qr.Lines(to[0], p.th.ASCII)...)
+				coded = true
+			}
+		}
+	}
+}
+
+// order adds the steps that doing everything does, but for the one under way, and in a
+// check-up how each stands. It returns the number of the first that may need the administrator,
+// or 0.
+func (l *state[S]) order(c *dashygotui.Context[S], p *pane, at int) (rights int) {
 	th, n := c.Theme(), 0
 	digits := len(strconv.Itoa(len(l.steps)))
 	indent := strings.Repeat(" ", digits+2)
@@ -565,7 +577,11 @@ func (l *state[S]) order(c *dashygotui.Context[S], p *pane, at int) (rights bool
 			continue
 		}
 		n++
-		add(fmt.Sprintf("%*d. ", digits, n), lipgloss.NewStyle(), s.label)
+		words := s.label
+		if at < 0 && l.checkUp(c) {
+			words += ": " + l.statusText(c, i)
+		}
+		add(fmt.Sprintf("%*d. ", digits, n), lipgloss.NewStyle(), words)
 		if s.job == nil {
 			words := "asks you"
 			if s.acts {
@@ -577,8 +593,8 @@ func (l *state[S]) order(c *dashygotui.Context[S], p *pane, at int) (rights bool
 			} else {
 				p.lines = append(p.lines, indent+asks)
 			}
-		} else if s.job.Rights != nil {
-			rights = true
+		} else if s.job.Rights != nil && rights == 0 {
+			rights = n
 		}
 		for _, change := range l.changes(c, s) {
 			add(indent, th.Muted, change)
@@ -608,7 +624,7 @@ func (l *state[S]) hints(c *dashygotui.Context[S]) []dashygotui.Hint {
 	switch {
 	case l.firm(c, at) && l.all:
 		hint("x", "Stop after it", dashygotui.ToneDanger, 95)
-	case !l.firm(c, at) && (l.starting(c) || at >= 0 && !l.task(c, at).Stopping):
+	case !l.firm(c, at) && at >= 0 && !l.task(c, at).Stopping:
 		hint("x", "Stop", dashygotui.ToneDanger, 95)
 	}
 	if i >= 0 && !l.good(c, i) && !l.task(c, i).Running() {
@@ -643,12 +659,12 @@ func (l *state[S]) does(c *dashygotui.Context[S]) string {
 		return ""
 	case i >= 0 && l.steps[i].job == nil:
 		return "Do it"
-	case i < 0 && l.at < 0 && l.remaining(c) > 0 && !l.starting(c):
+	case i < 0 && l.at < 0 && l.remaining(c) > 0:
 		if l.unread(c) {
 			return "More"
 		}
 		return "Start"
-	case i < 0, l.starting(c), l.underWay(c) >= 0:
+	case i < 0, l.underWay(c) >= 0:
 		return ""
 	}
 	if why, _ := l.trouble(c, i); why != "" {
