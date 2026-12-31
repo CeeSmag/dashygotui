@@ -235,6 +235,51 @@ func TestScrollingViewStartsAtTheTopEachTime(t *testing.T) {
 	d.RequireContains("row-001")
 }
 
+// twoViews is a view with 100 rows, "l", and one that follows its *n rows, "t". Each can be opened
+// over the other.
+func twoViews(t *testing.T, n *int) *dashtest.Driver {
+	f := newFixture(t)
+	for key, rows := range map[string]*int{"l": new(100), "t": n} {
+		f.reg.View(dashygotui.View[state]{ID: key, Title: key, Scroll: true, Tail: key == "t",
+			Body: func(*ctx, dashygotui.Size) []string { return numberedLines("row", 1, *rows) }})
+		f.reg.Shortcut(dashygotui.Shortcut[state]{Key: "ctrl+" + key, Scope: dashygotui.ScopeEverywhere, Opens: key})
+	}
+	return f.driver(60, 20) // 18 rows
+}
+
+// A view that another one was opened over is where it was left, like the cursor of a page.
+func TestAScrollingViewIsWhereItWasOnTheWayBack(t *testing.T) {
+	n := 100
+	d := twoViews(t, &n)
+	d.Press("ctrl+l", "down", "down", "ctrl+t")
+	d.RequireContains("row-0100") // the other has a place of its own
+	d.Press("up", "up", "up", "up", "up", "ctrl+l")
+	d.RequireContains("row-0001")
+	n = 130 // rows arrive beneath
+	d.Advance(time.Second)
+	d.Press("esc")
+	d.RequireContains("row-0078", "row-0095")
+	d.RequireAbsent("row-0096")
+	d.Press("esc")
+	d.RequireContains("row-0003", "row-0020")
+	d.Press("esc", "ctrl+l") // left and opened again it starts afresh
+	d.RequireContains("row-0001")
+}
+
+// One that follows its end still does, and none is scrolled further than its rows go now.
+func TestATailViewFollowsOnTheWayBack(t *testing.T) {
+	n := 100
+	d := twoViews(t, &n)
+	d.Press("ctrl+t", "ctrl+l")
+	n = 130
+	d.Press("esc")
+	d.RequireContains("row-0130", "row-0113")
+	d.Press("home", "ctrl+l")
+	n = 20
+	d.Press("esc")
+	d.RequireContains("row-0001", "row-0018")
+}
+
 func TestScrollingViewSurvivesEverySize(t *testing.T) {
 	f := newFixture(t)
 	longView(f, 100, nil)

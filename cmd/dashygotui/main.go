@@ -20,8 +20,9 @@
 //	dashygotui check [-changed] [dir]   lint the addons under dir (default .); exits 1 on findings; -changed also applies the one-file rule to the git change set
 //	dashygotui new app [name]           write a small dashboard in this folder: it runs, passes check and has an audit test
 //	dashygotui new <kind> <name>        write addons/<name>_<kind>.go from a template and say where it goes in the map
-//	                                    (opt, widget, view, page, modal, shortcut, hook, subpage, subopt, subwidget, subview, submodal, job, setting, map, steps);
-//	                                    a job and a setting are rows, in a <name>_opt.go; steps, things to be done in order, are a piece of the map, in a <name>_map.go
+//	                                    (opt, widget, view, page, modal, shortcut, hook, subpage, subopt, subwidget, subview, submodal, job, setting, table, map, steps);
+//	                                    a job and a setting are rows, in a <name>_opt.go; a table is a view, in a <name>_view.go; steps, things to be done in order, are a piece of the map, in a <name>_map.go;
+//	                                    what is inside a window begins with the window's name, <window>_<name>, and its file is a _subopt.go or _subview.go
 //	dashygotui init [-claude]           write AGENTS.md, CLAUDE.md and GAPS.md for the application; -claude adds a Claude Code skill and a check-after-edit hook;
 //	                                    run again after an upgrade, it updates the command in the files that exist and nothing else
 package main
@@ -56,8 +57,10 @@ commands:
                          test; nothing that exists is changed but go.mod and go.sum
   new <kind> <name>      write a new feature file from a template and say where it goes in the map;
                          kinds: ` + strings.Join(kinds(), ", ") + `
-                         (a job and a setting are rows, in a <name>_opt.go; steps, things to be done in
-                         order, are a piece of the map, in a <name>_map.go)
+                         (a job and a setting are rows, in a <name>_opt.go; a table is a view, in a
+                         <name>_view.go; steps, things to be done in order, are a piece of the map,
+                         in a <name>_map.go; what is inside a window begins with the window's name,
+                         as in new setting <window>_<name>, and its file is a _subopt.go or _subview.go)
   init [-claude]         write AGENTS.md, CLAUDE.md and GAPS.md; -claude adds a Claude Code skill and hook;
                          run it again after an upgrade to update the command in them
 

@@ -23,11 +23,11 @@ type Layout = layout.Mode
 
 // The page layouts. LayoutAuto is the zero value and picks the natural
 // arrangement for the panel count: 1 full, 2 side by side, 3 one above two,
-// 4 a 2x2 grid, more stacked.
+// 4 a 2x2 grid, more in rows of two, or of three from 150 columns.
 const (
 	LayoutAuto            = layout.Auto
 	LayoutColumns         = layout.Columns         // all panels side by side
-	LayoutRows            = layout.Rows            // all panels stacked
+	LayoutRows            = layout.Rows            // all panels stacked, however wide the terminal
 	LayoutOneTopTwoBottom = layout.OneTopTwoBottom // three panels: one above two
 	LayoutTwoTopOneBottom = layout.TwoTopOneBottom // three panels: two above one
 	LayoutGrid2x2         = layout.Grid2x2         // four panels in a 2x2 grid
@@ -152,7 +152,7 @@ const (
 	ScopePages Scope = iota
 	// ScopeEverywhere makes the shortcut work on pages, in views and over
 	// pop-ups, taking precedence over everything else, including the force-quit
-	// keys. Its Modal or Ask opens over an open pop-up, which keeps what was typed
+	// keys, but not over the question whether to leave while something is under way. Its Modal or Ask opens over an open pop-up, which keeps what was typed
 	// into it; pressed again while that is up, the key does nothing. With only a Run
 	// or Do it is called every time. Like every key but those that quit, it does
 	// nothing while the terminal is too small to draw the dashboard.
@@ -222,7 +222,7 @@ type Hint struct {
 	// Tone colours the hint. The default is the plain key style.
 	Tone Tone
 	// Prio is the priority; lower is dropped first when the strip does not fit.
-	// Default 30.
+	// Default 30. One below 0 is never in the strip: only the help screen names the key.
 	Prio int
 }
 
@@ -231,7 +231,8 @@ type Shortcut[S any] struct {
 	// Key is the key name as Bubble Tea reports it, e.g. "d" or "ctrl+r". It
 	// must not collide with a navigation key or a digit.
 	Key string
-	// Label is the footer hint text. Leave it empty for no hint.
+	// Label is the footer hint text, and what the help screen says the key does. Leave it
+	// empty for no hint; the help screen then names the key only when it opens a view.
 	Label string
 	// Display is how the key is written in the footer hint, such as "Ctrl+Q"
 	// for the key "ctrl+q". It defaults to Key.
@@ -239,7 +240,8 @@ type Shortcut[S any] struct {
 	// Tone colours the hint, key and label together, so a dangerous shortcut can
 	// look dangerous. The default is the plain key style.
 	Tone Tone
-	// Prio is the hint's priority; lower is dropped first. Default 30.
+	// Prio is the hint's priority; lower is dropped first. Default 30. With one below 0
+	// the key is only on the help screen.
 	Prio int
 	// Scope says where the shortcut is active. The default is the dashboard
 	// pages. An [ScopeEverywhere] shortcut may use a force-quit key such as

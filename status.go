@@ -5,6 +5,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 
+	"github.com/CeeSmag/dashygotui/internal/harmless"
 	"github.com/CeeSmag/dashygotui/text"
 	"github.com/CeeSmag/dashygotui/theme"
 )
@@ -34,7 +35,7 @@ func (c *Context[S]) StatusBadge(st Status) string { return st.badge(c.m.th, mat
 // is "" when there is nothing to draw, or no room for it.
 func (st Status) badge(th *theme.Theme, room int) string {
 	mark, style := st.Tone.mark(th)
-	sep, words := "", text.OneLine(st.Text)
+	sep, words := "", harmless.Line(st.Text)
 	if mark != "" && words != "" {
 		sep = " "
 	}

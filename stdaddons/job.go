@@ -10,6 +10,7 @@ import (
 
 	"github.com/CeeSmag/dashygotui"
 	"github.com/CeeSmag/dashygotui/internal/job"
+	"github.com/CeeSmag/dashygotui/internal/work"
 	"github.com/CeeSmag/dashygotui/modal"
 )
 
@@ -55,7 +56,7 @@ type Job[S any] struct {
 	// rights, or another reason why not. After that command comes Work, so a Then is not
 	// used, and Work cannot ask for a command of its own. Optional.
 	Rights func(ctx context.Context, s S) error
-	// Pending is the footer message meanwhile. It defaults to the Label.
+	// Pending is the footer message meanwhile. It defaults to "Working: " and the Label.
 	Pending string
 	// Work does the job, as the function of a [dashygotui.Context.RunTask] does. It
 	// must return when ctx is cancelled, because the user can stop it. It returns the
@@ -65,12 +66,23 @@ type Job[S any] struct {
 	// is called as the Run of an option is. By default the row only says that there is
 	// nothing to do. It needs a Status. Optional.
 	WhenDone func(ctx *dashygotui.Context[S]) tea.Cmd
+	// OnSuccess runs once each time Work has succeeded, with its message, wherever it was
+	// started from: to leave the dashboard after an update, say. It comes after everything
+	// else that the end of the work does. Work that ends when the dashboard is gone has
+	// none. Optional.
+	OnSuccess func(ctx *dashygotui.Context[S], message string) tea.Cmd
+	// MustFinish says that Work leaves something broken when it is stopped halfway, such as
+	// an update of the system. The user is not offered to stop it, its ctx is never
+	// cancelled, and who wants to leave can only wait for its end; so does
+	// [dashygotui.Dashboard.Run], also when the terminal is closed (see there for the line
+	// that this needs in main). Give what may hang a time limit of your own. Optional.
+	MustFinish bool
 }
 
 // spec is the job for package job. A steps.List makes the same of it.
 func (j Job[S]) spec() job.Spec[S] {
-	return job.Spec[S]{Tag: job.Tag(j.ID, j.Label), Label: j.Label, Pending: cmp.Or(j.Pending, j.Label+"..."),
-		Changes: j.Changes, Rights: j.Rights, Work: j.Work}
+	return job.Spec[S]{Tag: job.Tag(j.ID, j.Label), Label: j.Label, Pending: cmp.Or(j.Pending, "Working: "+j.Label+"..."),
+		Changes: j.Changes, Rights: j.Rights, Work: j.Work, MustFinish: j.MustFinish, OnSuccess: j.OnSuccess}
 }
 
 // Addons implements [dashygotui.Addon].
@@ -83,7 +95,7 @@ func (j Job[S]) Addons() []dashygotui.Addon[S] {
 	}
 	r := jobRow[S]{Job: j, spec: j.spec()}
 	return []dashygotui.Addon[S]{dashygotui.Option[S]{
-		ID:    cmp.Or(j.ID, r.spec.Tag), // so that two jobs with one tag are a startup error
+		ID:    r.id(),
 		Label: j.Label, Help: j.Help, Status: j.Status,
 		Badge: r.badge, Ask: r.first, Run: r.run,
 	}}
@@ -94,6 +106,10 @@ type jobRow[S any] struct {
 	Job[S]
 	spec job.Spec[S]
 }
+
+// id is the row's ID. Without one of its own it is the tag, so that two jobs with one tag are a
+// startup error.
+func (j jobRow[S]) id() string { return cmp.Or(j.ID, j.spec.Tag) }
 
 // underWay reports whether the work is, or was until a moment ago: the row does not go
 // back to what Status said before it.
@@ -109,8 +125,24 @@ func (j jobRow[S]) status(c *dashygotui.Context[S]) dashygotui.Status {
 	return j.Status(c.State())
 }
 
+// does is what opening the row does now, for the help screen: "" when run starts the work.
+func (j jobRow[S]) does(c *dashygotui.Context[S]) string {
+	switch done := j.status(c).Tone == dashygotui.ToneGood; {
+	case j.underWay(c):
+		return "shows how far it is, and what it writes"
+	case !done && j.spec.Unread(c):
+		return "shows why it failed"
+	case done:
+		return "does not do it again: it is done"
+	}
+	return ""
+}
+
 // badge is how the job stands.
 func (j jobRow[S]) badge(c *dashygotui.Context[S]) string {
+	if row := dashygotui.Local[work.Row](c, j.id()); row.Does == nil {
+		row.Does = func() string { return j.does(c) }
+	}
 	t, st := c.Task(j.spec.Tag), j.status(c)
 	stopped := errors.Is(t.Err, dashygotui.ErrStopped)
 	switch {

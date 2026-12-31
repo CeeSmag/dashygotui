@@ -97,6 +97,31 @@ func TestHotkeysAreValidated(t *testing.T) {
 	}
 }
 
+// A key that the dashboard has itself: the error says where in the map it is given, and what it does
+// already.
+func TestAReservedKeySaysWhereAndWhatFor(t *testing.T) {
+	keys := map[string]string{"b": "leads back", "q": "quits", "5": "goes to a row", "up": "moves up", "k": "moves up", "pgdown": "moves a page down",
+		"end": "goes to the end", "right": "goes to the next panel", "tab": "turns to the next page", "space": "opens the row", "-": "refreshes less often", "ctrl+c": "quits from anywhere"}
+	for name, does := range keys {
+		r := collect.New[state]()
+		r.Row("actions", dashygotui.Hotkey[state]{Key: name, Item: option{Label: "Back Up", Run: noop}})
+		if got, want := errText(t, baseConfig(r)), "Setup > Quick Actions > row 1: option \"Back Up\" hotkey \""+name+"\" is reserved: it "+does; !strings.Contains(got, want) {
+			t.Errorf("error %q, want %q", got, want)
+		}
+		c := baseConfig(nil)
+		c.Map.Shortcuts = []dashygotui.Shortcut[state]{{Key: "e", Run: noop}, {Key: name, Run: noop}}
+		if got, want := errText(t, c), "Map.Shortcuts[1]: shortcut \""+name+"\" is reserved: it "+does; !strings.Contains(got, want) {
+			t.Errorf("error %q, want %q", got, want)
+		}
+	}
+	c := baseConfig(nil) // with keys of its own it goes by those
+	c.Keys.Back = bind("z")
+	c.Map.Shortcuts = []dashygotui.Shortcut[state]{{Key: "b", Run: noop}, {Key: "z", Run: noop}}
+	if got := errText(t, c); !strings.Contains(got, `shortcut "z" is reserved: it leads back`) || strings.Contains(got, `"b"`) {
+		t.Errorf("error %q", got)
+	}
+}
+
 func TestEverywhereShortcutMayTakeAForceKey(t *testing.T) {
 	r := collect.New[state]()
 	r.Shortcut(dashygotui.Shortcut[state]{Key: "ctrl+q", Scope: dashygotui.ScopeEverywhere, Run: noop})

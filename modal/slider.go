@@ -8,13 +8,15 @@ import (
 	"github.com/CeeSmag/dashygotui"
 	"github.com/CeeSmag/dashygotui/chart"
 	"github.com/CeeSmag/dashygotui/internal/keylabel"
-	"github.com/CeeSmag/dashygotui/text"
+	"github.com/CeeSmag/dashygotui/internal/link"
 )
 
 // Slider lets the user pick an integer between Min and Max. Left and down
 // decrease, right and up increase, Home and End jump to the ends, Enter keeps
 // the value and Esc restores the original. So do the dashboard's own bindings
-// for moving and for Back ([dashygotui.KeyMap]), and + and - always adjust.
+// for moving and for Back ([dashygotui.KeyMap]), and + and - always adjust. A Help that does
+// not fit above the slider scrolls with the page keys, and the border says which of its lines
+// are on screen.
 type Slider[S any] struct {
 	// Title is shown in the pop-up's top border.
 	Title string
@@ -64,7 +66,7 @@ func (s *Slider[S]) set(ctx *dashygotui.Context[S], v int) {
 // HandleKey implements dashygotui.Modal.
 func (s *Slider[S]) HandleKey(ctx *dashygotui.Context[S], msg tea.KeyPressMsg) tea.Cmd {
 	s.ensure()
-	switch sliderRules(ctx.Keys()).action(msg.String()) {
+	switch does := sliderRules(ctx.Keys()).action(msg.String()); does {
 	case actDown:
 		s.set(ctx, s.Value-1)
 	case actUp:
@@ -73,6 +75,8 @@ func (s *Slider[S]) HandleKey(ctx *dashygotui.Context[S], msg tea.KeyPressMsg) t
 		s.set(ctx, s.Min)
 	case actLast:
 		s.set(ctx, s.Max)
+	case actPageUp, actPageDown:
+		scrollText(ctx, s.box(ctx, ctx.Size()), does)
 	case actAccept:
 		if s.OnDone == nil {
 			return accept(ctx)
@@ -92,14 +96,17 @@ func (s *Slider[S]) HandleKey(ctx *dashygotui.Context[S], msg tea.KeyPressMsg) t
 // Render implements dashygotui.Modal.
 func (s *Slider[S]) Render(ctx *dashygotui.Context[S], size dashygotui.Size) []string {
 	s.ensure()
+	return s.box(ctx, size).draw(ctx.Theme(), size.Rows, ctx.ModalScroll())
+}
+
+func (s *Slider[S]) box(ctx *dashygotui.Context[S], size dashygotui.Size) tall {
 	th := ctx.Theme()
 	w := width(size.Cols, 66)
 	inner := w - 4
 
-	var body []string
+	var help, body []string
 	if s.Help != "" {
-		body = append(body, text.Wrap(s.Help, inner)...)
-		body = append(body, "")
+		help, body = link.Wrap(th, s.Help, inner), []string{""}
 	}
 	value := fmt.Sprintf("%d", s.Value)
 	if s.Unit != "" {
@@ -112,9 +119,10 @@ func (s *Slider[S]) Render(ctx *dashygotui.Context[S], size dashygotui.Size) []s
 		"",
 		th.White.Render(th.Trunc(value, inner)),
 		"",
-		keys(th,
-			keylabel.Pair(th.G, rs.first(k.Left, actDown, "left"), rs.first(k.Right, actUp, "right")), "Adjust",
-			"Enter", "Keep", rs.back(k), "Restore"),
 	)
-	return popup(th, s.Title, "", w, size.Rows, body)
+	body = append(body, keyRows(th, inner,
+		keylabel.Pair(th.G, rs.first(k.Left, actDown, "left"), rs.first(k.Right, actUp, "right")), "Adjust",
+		"Enter", "Keep", rs.back(k), "Restore")...)
+	return tall{title: s.Title, w: w, text: help, rest: body,
+		by: keylabel.Pair(th.G, rs.first(k.PageUp, actPageUp, "pgup"), rs.first(k.PageDown, actPageDown, "pgdown"))}
 }

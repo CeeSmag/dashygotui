@@ -10,6 +10,7 @@ package layout
 import (
 	"strings"
 
+	"github.com/CeeSmag/dashygotui/internal/place"
 	"github.com/CeeSmag/dashygotui/panel"
 	"github.com/CeeSmag/dashygotui/text"
 )
@@ -24,11 +25,11 @@ const (
 	// StatusPanelH is the default height of a widget panel: nine rows of
 	// content plus the two borders.
 	StatusPanelH = 11
-	// WideCols is the width from which four panels may sit side by side.
-	WideCols = 100
+	// WideCols is the width from which four panels or more may sit side by side.
+	WideCols = place.WideCols
 	// TightCols is the width from which two or three panels may sit side by
-	// side when stacking them would not fit.
-	TightCols = 80
+	// side.
+	TightCols = place.TightCols
 	// MenuTwoColCols is the width a menu needs to be laid out in two columns.
 	MenuTwoColCols = 76
 )

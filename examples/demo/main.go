@@ -12,6 +12,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"syscall"
 
 	"github.com/CeeSmag/dashygotui"
 	"github.com/CeeSmag/dashygotui/examples/demo/dashboard"
@@ -27,7 +28,8 @@ func main() {
 }
 
 func run() error {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	// SIGHUP is the closed terminal: work is told to stop, or ends by itself if it must finish.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGHUP)
 	defer stop()
 
 	// Settings live in ~/.config/dashygotui-demo/dashboard.json. If that is not

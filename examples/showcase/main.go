@@ -22,6 +22,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"syscall"
 
 	"github.com/CeeSmag/dashygotui"
 	"github.com/CeeSmag/dashygotui/examples/showcase/dashboard"
@@ -73,7 +74,8 @@ func run(args []string) error {
 		return fmt.Errorf("unknown -background %q (want terminal, paint, off or transparent)", *background)
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	// SIGHUP is the closed terminal: work is told to stop, or ends by itself if it must finish.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGHUP)
 	defer stop()
 
 	// Settings live in ~/.config/dashygotui-showcase/dashboard.json. If that is

@@ -27,6 +27,16 @@ func TestOpenTheBuildLogFromItsHotkey(t *testing.T) {
 	d.RequireContains("Pipelines")
 }
 
+// The pipelines are a table: Enter opens one, with what can be done with it.
+func TestAPipelineCanBeOpened(t *testing.T) {
+	d := newApp(t)
+	d.RequireContains("Pipeline  Status", "✗ failed")
+	d.Press("down", "enter")
+	d.RequireContains("Pipeline web", "Build    #101", "[r] Run Again")
+	d.Press("r")
+	d.RequireContains("Running web again")
+}
+
 func TestSettingsAreOneLineEach(t *testing.T) {
 	st := store.NewMemory()
 	d := dashtest.New(t, dashboard.Config(st, addons.Map()), 120, 36)
@@ -36,7 +46,7 @@ func TestSettingsAreOneLineEach(t *testing.T) {
 	d.Press("enter")
 	d.Type("80")
 	d.Press("enter")
-	d.RequireContains("Builds to Keep set to 80 builds.", "[80 builds]")
+	d.RequireContains("Builds to Keep: 80 builds.", "[80 builds]")
 }
 
 func TestCancelAllAsksFirst(t *testing.T) {

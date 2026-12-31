@@ -10,8 +10,9 @@
 #      fail with exactly that rule
 #   5. a newcomer's whole way in, with the commands the README prints: an empty folder,
 #      `new app`, its checks, then features added and placed in the map, and the checks again
-#   6. the same application gets a service of its own and a setup of two steps, a setting it
-#      keeps itself and a job, with the code the cookbook prints, and the checks again
+#   6. the same application gets a service of its own and a setup of three steps, a setting it
+#      keeps itself, a job and an option, with the code the cookbook prints, and the checks
+#      again, with the test that docs/ADDONS.md prints
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -200,15 +201,15 @@ else
 	bad "after the features: $(cat "$scratch/out")"
 fi
 
-# 6. a service and a setup, as the cookbook has them
-sample() { # <first words of a sample in the cookbook> <file to write> <import>...
+# 6. a service and a setup, as the documents have them
+sample() { # <first words of a sample in the cookbook or the guide> <file to write> <import>...
 	local words="$1" file="$2"
 	shift 2
 	{
 		echo "package $(basename "$(dirname "$file")")"
 		printf 'import %s\n' "$@"
-		awk -v words="$words" '/^```/ { on = 0 } on { print } index($0, words) == 1 { on = 1; found = 1 } END { exit !found }' "$root/docs/COOKBOOK.md"
-	} >"$file" || bad "the cookbook has no sample that begins: $words"
+		awk -v words="$words" '/^```/ { on = 0 } on { print } index($0, words) == 1 { on = 1; found = 1 } END { exit !found }' "$root/docs/COOKBOOK.md" "$root/docs/ADDONS.md"
+	} >"$file" || bad "the documents have no sample that begins: $words"
 	gofmt -w "$file" || bad "$file"
 }
 lib="github.com/CeeSmag/dashygotui"
@@ -227,7 +228,7 @@ import (
 )
 
 // Info is how the server stands.
-type Info struct{ Name, Tools string }
+type Info struct{ Name, Tools, Address string }
 
 // Server is a server that is only made up.
 type Server struct {
@@ -255,8 +256,12 @@ func (s *Server) SetName(_ context.Context, name string) error {
 func (s *Server) InstallTools(context.Context) error {
 	return s.change(func(now *Info) { now.Tools = "2.4" })
 }
+
+func (s *Server) Start(context.Context) (string, error) {
+	return "The server runs.", s.change(func(now *Info) { now.Address = "http://attic.home" })
+}
 GO
-sed -i 's#"statusboard/dashboard"#"statusboard/dashboard"\n\t"statusboard/server"#; s#Run(context.Background(), #&\&server.Server{}, #' main.go
+sed -i 's#"statusboard/dashboard"#"statusboard/dashboard"\n\t"statusboard/server"#; s#Run(ctx, #&\&server.Server{}, #' main.go
 cat >dashboard/dashboard_test.go <<'GO'
 package dashboard_test
 
@@ -275,34 +280,29 @@ func TestAudit(t *testing.T) {
 	dashtest.Audit(t, dashboard.Config(&server.Server{}, store.NewMemory(), addons.Map()))
 }
 
-func TestSetup(t *testing.T) {
-	cfg := dashboard.Config(&server.Server{}, store.NewMemory(), addons.Map())
-	if cfg.Initial.Server == nil {
+func TestTheStateHasItsServerAtOnce(t *testing.T) {
+	if dashboard.Config(&server.Server{}, store.NewMemory(), addons.Map()).Initial.Server == nil {
 		t.Error("the state has no server before the first poll")
 	}
-	cfg.StartView = []string{"setup"}
-	d := dashtest.New(t, cfg, 110, 34)
-	d.RequireContains("0/2 ready", "Name the Server", "Install the Tools")
-	d.Press("down", "enter")
-	d.Type("attic")
-	d.Press("enter")
-	d.RequireContains("The server is called attic.")
-	d.Tick()
-	d.RequireContains("1/2 ready")
 }
 GO
 # the starter's own setting and widget go: the state is another one now
 rm dashboard/addons/name_opt.go dashboard/addons/process_widget.go
 sed -i '/nameSetting,/d; /processWidget/d' dashboard/addons/addons.go
-for feature in "setting name" "job tools" "steps setup" "opt setup"; do
+sample "// dashboard/setup_test.go: " dashboard/setup_test.go '"testing"' '"time"' "\"$lib/dashtest\"" "\"$lib/store\"" '"statusboard/dashboard"' '"statusboard/dashboard/addons"' '"statusboard/server"'
+sed -i '1s/.*/package dashboard_test/' dashboard/setup_test.go # the map imports the dashboard
+for feature in "setting name" "job tools" "opt start" "steps setup" "opt setup" "opt menu_start"; do
 	# shellcheck disable=SC2086 # the kind and the name
 	go tool dashygotui new $feature >"$scratch/out" 2>&1 || bad "new $feature: $(cat "$scratch/out")"
 done
 sample "// name_opt.go: " dashboard/addons/name_opt.go '"context"' "\"$lib\"" "\"$lib/stdaddons\"" '"statusboard/dashboard"'
 sample "// tools_opt.go: " dashboard/addons/tools_opt.go '"context"' "\"$lib\"" '"statusboard/dashboard"'
+sample "// start_opt.go: " dashboard/addons/start_opt.go 'tea "charm.land/bubbletea/v2"' "\"$lib\"" '"statusboard/dashboard"'
+sample "// menu_start_opt.go" dashboard/addons/menu_start_opt.go 'tea "charm.land/bubbletea/v2"' "\"$lib\"" '"statusboard/dashboard"'
 sample "// setup_opt.go: " dashboard/addons/setup_opt.go '"statusboard/dashboard"'
 sample "// setup_map.go: " dashboard/addons/setup_map.go '"statusboard/dashboard"'
 python3 "$root/scripts/place-in-map.py" dashboard/addons/addons.go map setup
+python3 "$root/scripts/place-in-map.py" dashboard/addons/addons.go opt menuStart
 gofmt -w dashboard main.go
 holds "the application with a service and a setup"
 

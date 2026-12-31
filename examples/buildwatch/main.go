@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"syscall"
 
 	"github.com/CeeSmag/dashygotui/examples/buildwatch/dashboard"
 	"github.com/CeeSmag/dashygotui/examples/buildwatch/dashboard/addons"
@@ -25,7 +26,8 @@ func main() {
 }
 
 func run() error {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	// SIGHUP is the closed terminal: work is told to stop, or ends by itself if it must finish.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGHUP)
 	defer stop()
 
 	st, err := store.Open("dashygotui-buildwatch")

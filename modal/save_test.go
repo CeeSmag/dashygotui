@@ -378,9 +378,9 @@ func TestASecretInAMessage(t *testing.T) {
 	d.Press("enter")
 	d.RequireContains(`✗ "***" starts with x`)
 	d.Press("ctrl+u")
-	d.Type("x12") // a word this short is in many others
+	d.Type("x12") // so short that the whole word goes, with its quotes
 	d.Press("enter")
-	d.RequireContains(`"x12" starts with x`)
+	d.RequireContains("✗ *** starts with x")
 	d.Press("ctrl+u")
 	d.Type("hunter2")
 	refuse = fmt.Errorf("login -phunter2: %w", errors.New("exit status 1"))
@@ -397,6 +397,22 @@ func TestASecretInAMessage(t *testing.T) {
 }
 
 // The reason why is what helps: it is not cut off at the border.
+func TestAnErrorIsOnlyText(t *testing.T) {
+	bad := errors.New("\x1bPq#0\x1b\\\x1b[8mtar:\n\u202eno space")
+	pops := savers(saver{save: func(context.Context) (string, error) { return "", bad }})
+	pops["validated"] = &modal.Edit[state]{Title: "Popup", Initial: "typed", Validate: func(string) error { return bad }}
+	for name, pop := range pops {
+		d := open(t, pop)
+		d.Press("enter")
+		for line := range strings.SplitSeq(d.Raw(), "\n") {
+			if strings.Contains(line, "│") && strings.Contains(line, "space") && (!strings.Contains(line, "tar: no space") || strings.Contains(line, "\x1b[8m")) {
+				t.Errorf("%s: %q is on the screen", name, line)
+			}
+		}
+		d.RequireContains("│ ✗ tar: no space ")
+	}
+}
+
 func TestALongErrorIsWrapped(t *testing.T) {
 	why := "the server at db.example.com:5432 refused the new name, because another machine with the same name has been there since yesterday"
 	refuse := saver{save: func(context.Context) (string, error) { return "", errors.New(why) }}
@@ -514,5 +530,24 @@ func TestTheWordMustBeTypedAgain(t *testing.T) {
 	d.RequireContains("Type the word go exactly")
 	if went != 1 {
 		t.Errorf("went on %d times, want once", went)
+	}
+}
+
+// An address in the reason why leads somewhere, also where the reason is cut off.
+func TestAnAddressInTheReason(t *testing.T) {
+	const to = "https://example.com/errors/42"
+	for _, more := range []string{"", strings.Repeat(" and "+to, 20)} {
+		d := open(t, &modal.Edit[state]{Title: "Popup", Validate: func(string) error { return errors.New("see " + to + more) }})
+		d.Type("x")
+		d.Press("enter")
+		d.RequireContains("✗ see " + to)
+		if raw := d.Raw(); !strings.Contains(raw, ";"+to+"\a") || strings.Count(raw, "\x1b]8;") != 2*strings.Count(raw, "\x1b]8;;\a") {
+			t.Errorf("the address is no link, or one is left open:\n%q", raw)
+		}
+		for _, line := range d.Lines() {
+			if text.Width(line) != 120 {
+				t.Fatalf("a line of %d cells: %q", text.Width(line), line)
+			}
+		}
 	}
 }

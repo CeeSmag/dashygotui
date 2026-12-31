@@ -74,7 +74,9 @@ func TestNumberJumpPrefersAnExactNumber(t *testing.T) {
 				t.Errorf("typing %s selected [%s], want [%s]:\n%s", tt.typed, got, tt.want, d.Screen())
 			}
 			d.Press("esc")
-			d.RequireAbsent("#")
+			if strings.Contains(lastLine(d), "Row") {
+				t.Errorf("the footer says %q", lastLine(d))
+			}
 		})
 	}
 }
@@ -100,6 +102,122 @@ func TestNumberJumpInAWindowPrefersAnExactNumber(t *testing.T) {
 	d.Press("enter")
 	d.Type("5") // the row that opened the window is not one of its rows
 	d.RequireContains("No option [5]")
+}
+
+// A panel longer than its place shows the same rows after the focus has moved on.
+func TestAPanelStaysWhereItIsWhenTheFocusMovesOn(t *testing.T) {
+	t.Parallel()
+	d := dashtest.New(t, cfg{Map: mapT{Pages: []pageT{{Title: "Main", Panels: []panelT{numbered(1, 40), numbered(50, 2)}}}}}, 120, 20)
+	d.Type("30")
+	rows := func() string { return regexp.MustCompile(`Row \d+`).FindString(strings.Join(d.Lines()[3:], "")) }
+	first := rows()
+	d.Press("right")
+	if got := selected(d); got != "50" {
+		t.Fatalf("Right goes to [%s], want [50]", got)
+	}
+	d.RequireContains("Row 30")
+	if got := rows(); got != first || got == "Row 1" {
+		t.Errorf("the panel begins with %q once the focus has left it, and began with %q", got, first)
+	}
+	d.Press("left")
+	if got := selected(d); got != "30" {
+		t.Errorf("back in the panel the cursor is on [%s], want [30]", got)
+	}
+}
+
+// Whatever is opened from a page or window, the user comes back to the row they were on.
+func TestTheCursorIsWhereItWasOnTheWayBack(t *testing.T) {
+	t.Parallel()
+	inner := pageT{ID: "inner", Title: "Inner", Panels: []panelT{numbered(1, 9)}}
+	outer := pageT{ID: "outer", Title: "Outer", Panels: []panelT{numbered(1, 5), {Title: "More", Number: 10, Items: []addonT{
+		option{Label: "Plain", Run: noop}, inner,
+		option{Label: "Away", Run: func(c *ctx) tea.Cmd { _ = c.GotoPage("second"); return nil }},
+		option{Label: "Here", Run: func(c *ctx) tea.Cmd { _ = c.GotoPage("first"); return nil }},
+	}}}}
+	c := cfg{Map: mapT{
+		Pages: []pageT{
+			{ID: "first", Title: "First", Panels: []panelT{numbered(20, 3), {Title: "Windows", Number: 30, Items: []addonT{option{Label: "Plain", Run: noop}, outer}}}},
+			{ID: "second", Title: "Second", Panels: []panelT{numbered(40, 3)}},
+		},
+		Views: []viewT{{ID: "text", Title: "Text", Body: func(*ctx, dashygotui.Size) []string { return []string{"words"} }}},
+		Shortcuts: []dashygotui.Shortcut[state]{
+			{Key: "v", Scope: dashygotui.ScopeEverywhere, Do: func(c *ctx) { _ = c.OpenView("text") }},
+			{Key: "h", Scope: dashygotui.ScopeEverywhere, Do: func(c *ctx) { _ = c.GotoPage("first") }},
+		},
+	}}
+	tests := []struct {
+		name string
+		keys []string // from the first page, with [31] "Outer" highlighted
+		want string
+	}{
+		{"a window from a page", []string{"enter", "down", "esc"}, "31"},
+		{"a window starts at its first row", []string{"enter"}, "1"},
+		{"opened anew it does so again", []string{"enter", "down", "esc", "enter"}, "1"},
+		{"a window from a window", []string{"enter", "1", "1", "enter", "down", "esc"}, "11"},
+		{"its other panels too", []string{"enter", "down", "down", "right", "down", "enter", "esc", "left"}, "3"},
+		{"a view from a window", []string{"enter", "4", "v", "esc"}, "4"},
+		{"a view from a window from a window", []string{"enter", "1", "1", "enter", "7", "v", "esc"}, "7"},
+		{"and on from there", []string{"enter", "1", "1", "enter", "7", "v", "esc", "esc", "esc"}, "31"},
+		{"another tab from a window", []string{"enter", "1", "2", "enter", "tab"}, "31"},
+		{"the tab itself from a window", []string{"enter", "1", "3", "enter"}, "31"},
+		{"the tab itself from the tab", []string{"left", "down", "h"}, "21"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			d := dashtest.New(t, c, 120, 40)
+			d.Type("31")
+			d.Press(tt.keys...)
+			if got := selected(d); got != tt.want {
+				t.Errorf("the cursor is on [%s], want [%s]:\n%s", got, tt.want, d.Screen())
+			}
+		})
+	}
+}
+
+// A page has no rows while the terminal is too small for them. They come back with the
+// cursor where it was, whatever the user did meanwhile.
+func TestTheCursorOutlastsTheRows(t *testing.T) {
+	t.Parallel()
+	small := func(p pageT) pageT {
+		p.Fallback = func(*ctx, dashygotui.Size) []string { return []string{"summary"} }
+		p.FallbackBelow = dashygotui.Size{Rows: 15}
+		return p
+	}
+	window := small(pageT{Title: "Window", Panels: []panelT{numbered(1, 9)}})
+	c := cfg{Map: mapT{
+		Pages: []pageT{
+			small(pageT{ID: "first", Title: "First", Panels: []panelT{numbered(20, 9), {Title: "Windows", Number: 30, Items: []addonT{window}}}}),
+			{ID: "second", Title: "Second", Panels: []panelT{numbered(40, 3)}},
+		},
+		Views:     []viewT{{ID: "text", Title: "Text", Body: func(*ctx, dashygotui.Size) []string { return []string{"words"} }}},
+		Shortcuts: []dashygotui.Shortcut[state]{{Key: "v", Scope: dashygotui.ScopeEverywhere, Do: func(c *ctx) { _ = c.OpenView("text") }}},
+	}}
+	for _, tt := range []struct {
+		name          string
+		before, small []string // the keys before the terminal is small, and while it is
+		want          string
+	}{
+		{"on a page", []string{"2", "6"}, nil, "26"},
+		{"after moving", []string{"2", "6"}, []string{"down", "right", "home"}, "26"},
+		{"after another page", []string{"2", "6"}, []string{"tab", "tab"}, "26"},
+		{"after a view", []string{"2", "6"}, []string{"v", "esc"}, "26"},
+		{"in a window", []string{"3", "0", "enter", "7"}, []string{"v", "esc"}, "7"},
+		{"behind a window", []string{"3", "0", "enter", "7"}, []string{"esc"}, "30"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			d := dashtest.New(t, c, 120, 40)
+			d.Press(tt.before...)
+			d.Resize(120, 14)
+			d.Press(tt.small...)
+			d.RequireContains("summary")
+			d.Resize(120, 40)
+			if got := selected(d); got != tt.want {
+				t.Errorf("the cursor is on [%s], want [%s]:\n%s", got, tt.want, d.Screen())
+			}
+		})
+	}
 }
 
 // smallSizes are known sizes at which only the "too small" notice is drawn.

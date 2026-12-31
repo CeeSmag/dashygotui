@@ -60,4 +60,6 @@ type (
 	Hook     = dashygotui.Hook[State]
 	Job      = stdaddons.Job[State]
 	Steps    = steps.List[State]
+
+	Table[R any] = dashygotui.Table[State, R]
 )

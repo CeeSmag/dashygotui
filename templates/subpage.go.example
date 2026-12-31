@@ -3,12 +3,15 @@ package addons
 import "example.com/yourapp/dashboard"
 
 // A window, opened from this row. The map says what is inside it, and what is inside
-// is named after it: dashygotui new subwidget my_feature_<name>, or subopt, subview,
-// submodal or subpage.
+// is named after it: dashygotui new subwidget my_feature_<name>, or setting, job, table,
+// subopt, subview, submodal or subpage.
 //
 // A badge beside its title, and a session, work that runs only while it is open, are
 // functions in this file which the map gives to the window's Page:
 //
 //	Badge:   func(c *dashboard.Ctx) string
 //	Session: func(c *dashboard.Ctx) (stop func())
-var myFeatureSubpage = dashboard.Option{Label: "My Feature"}
+var myFeatureSubpage = dashboard.Option{
+	Label: "My Feature",
+	Help:  "Say here what the user finds inside, in a sentence or two.",
+}

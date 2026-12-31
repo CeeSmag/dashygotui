@@ -13,7 +13,7 @@ import (
 // a window: dashygotui new subpage <name>.
 var myFeatureView = dashboard.View{
 	ID: "my_feature", Title: "My Feature", Scroll: true, Framed: true,
-	Row: dashboard.Option{Note: "full screen"},
+	Row: dashboard.Option{Note: "full screen", Help: "Say here what the user finds there, in a sentence or two."},
 	Body: func(*dashboard.Ctx, dashygotui.Size) []string {
 		return []string{"The lines of My Feature.", "As many as you like."}
 	},

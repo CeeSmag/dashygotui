@@ -102,7 +102,7 @@ type kind struct {
 func kinds() []kind {
 	return []kind{
 		{
-			name: "Toggle", was: "[OFF ✗]", now: "[ON ✓]", value: "true", said: "Thing on.", choose: []string{"enter"},
+			name: "Toggle", was: "[OFF ✗]", now: "[ON ✓]", value: "true", said: "Thing: on.", choose: []string{"enter"},
 			make: func(o spec) keptAddon {
 				return stdaddons.Toggle[kept]{Key: o.key, Label: "Thing", ID: o.id, Help: o.help, Status: o.status,
 					Get:  get(o, func(s kept) bool { return s.On }),
@@ -110,7 +110,7 @@ func kinds() []kind {
 			},
 		},
 		{
-			name: "Number", was: "[4 GB]", now: "[7 GB]", value: "7", said: "Thing set to 7 GB.",
+			name: "Number", was: "[4 GB]", now: "[7 GB]", value: "7", said: "Thing: 7 GB.",
 			choose: []string{"enter", "7", "enter"}, stays: []string{"Current: 4 GB", "› 7"},
 			make: func(o spec) keptAddon {
 				n := stdaddons.Number[kept]{Key: o.key, Label: "Thing", ID: o.id, Help: o.help, Status: o.status, Unit: "GB", Min: 1, Max: 9,
@@ -123,12 +123,12 @@ func kinds() []kind {
 			},
 		},
 		{
-			name: "Pick", was: "[Low]", now: "[High]", value: "high", said: "Thing set to High.",
+			name: "Pick", was: "[Low]", now: "[High]", value: "high", said: "Thing: High.",
 			choose: []string{"enter", "2", "enter"}, stays: []string{"[now Low]", "Low [current]", "❯ [2] High"},
 			make: func(o spec) keptAddon { return pick(o) },
 		},
 		{
-			name: "Pick, a value of the user's own", was: "[Low]", now: "[me]", value: "me", said: "Thing set to me.",
+			name: "Pick, a value of the user's own", was: "[Low]", now: "[me]", value: "me", said: "Thing: me.",
 			choose: []string{"enter", "3", "enter", "m", "e", "enter"}, stays: []string{"Current: Low", "Type it", "› me"},
 			make: func(o spec) keptAddon {
 				p := pick(o)
@@ -137,7 +137,7 @@ func kinds() []kind {
 			},
 		},
 		{
-			name: "Text", was: "[low]", now: "[low1]", value: "low1", said: "Thing saved.",
+			name: "Text", was: "[low]", now: "[low1]", value: "low1", said: "Thing: saved.",
 			choose: []string{"enter", "1", "enter"}, stays: []string{"Current: low", "› low1"},
 			make: func(o spec) keptAddon {
 				x := stdaddons.Text[kept]{Key: o.key, Label: "Thing", ID: o.id, Help: o.help, Status: o.status,
@@ -269,6 +269,63 @@ func TestAValueTheApplicationKeepsAnotherWay(t *testing.T) {
 	a.name = "elsewhere" // and changed without the setting
 	d.Notify()
 	d.RequireContains("[elsewhere]")
+}
+
+// The value may change elsewhere while its editor is open. The editor says so, and Enter alone does
+// not put the old one back: until there was a key, its field has what the value is now.
+func TestAValueThatChangesWhileItsEditorIsOpen(t *testing.T) {
+	t.Parallel()
+	text := func(secret bool) dashygotui.Addon[kept] {
+		return stdaddons.Text[kept]{Label: "Thing", Secret: secret, Get: func(s kept) string { return s.Name },
+			Save: func(_ context.Context, s kept, v string) (string, error) { s.app.name = v; return "", nil }}
+	}
+	number := stdaddons.Number[kept]{Label: "Thing", Unit: "GB", Min: 1, Max: 9, Get: func(s kept) int { return s.N },
+		Save: func(_ context.Context, s kept, n int) (string, error) { s.app.n = n; return "", nil }}
+	pick := stdaddons.Pick[kept]{Label: "Thing", Items: []modal.Item{{Label: "Low", Value: "low"}, {Label: "High", Value: "high"}},
+		Own: modal.Item{Label: "Your own"}, Get: func(s kept) string { return s.Name },
+		Save: func(_ context.Context, s kept, v string) (string, error) { s.app.name = v; return "", nil }}
+	for name, tt := range map[string]struct {
+		of    dashygotui.Addon[kept]
+		open  string // after Enter on the row
+		press string // before it changes
+		says  string // then
+		after string
+		name  string // in the end
+		n     int
+	}{
+		"a text, Enter alone":      {of: text(false), says: "Current: high", after: "enter", name: "high", n: 7},
+		"a text, and more":         {of: text(false), says: "Current: high", after: "! enter", name: "high!", n: 7},
+		"a text, typed before":     {of: text(false), press: "!", says: "Current: high", after: "enter", name: "low!", n: 7},
+		"a secret fills no field":  {of: text(true), says: "Thing", after: "enter", name: "high", n: 7},
+		"a number, Enter alone":    {of: number, says: "Current: 7 GB", after: "enter", name: "high", n: 7},
+		"a number, typed before":   {of: number, press: "5", says: "Current: 7 GB", after: "enter", name: "high", n: 5},
+		"a pick's own value":       {of: pick, open: "end enter", says: "Current: High", after: "enter", name: "high", n: 7},
+		"a pick's own, and typed":  {of: pick, open: "end enter", press: "z", says: "Current: High", after: "enter", name: "z", n: 7},
+		"a text, pasted before it": {of: text(false), press: "paste", says: "Current: high", after: "enter", name: "lowz", n: 7},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			a := &app{n: 4, name: "low"}
+			d := keptDash(t, a, tt.of)
+			d.Press(append([]string{"enter"}, strings.Fields(tt.open)...)...)
+			if tt.press == "paste" {
+				d.Send(tea.PasteMsg{Content: "z"})
+			} else {
+				d.Press(strings.Fields(tt.press)...)
+			}
+			a.name, a.n = "high", 7
+			d.Notify()
+			d.RequireContains(tt.says)
+			if strings.Contains(name, "secret") {
+				d.RequireContains("›  ")
+				d.RequireAbsent("high", "••")
+			}
+			d.Press(strings.Fields(tt.after)...)
+			if a.name != tt.name || a.n != tt.n {
+				t.Errorf("it is %q and %d now, want %q and %d", a.name, a.n, tt.name, tt.n)
+			}
+		})
+	}
 }
 
 // Something that calls Notify all the time does not keep the application's answer away.
@@ -704,7 +761,7 @@ func TestATextThatIsAskedForTwice(t *testing.T) {
 	d.Press("enter")
 	d.RequireContains("Really?")
 	d.Press("enter")
-	d.RequireContains("Thing saved.", "[set]")
+	d.RequireContains("Thing: saved.", "[set]")
 	if asked != 1 || len(a.saves) != 1 || a.name != "pass" {
 		t.Errorf("asked %d times, saved %q", asked, a.saves)
 	}
@@ -716,7 +773,7 @@ func TestAnEmptyTextIsSavedAsItIs(t *testing.T) {
 	a := &app{name: "low"}
 	d := keptDash(t, a, kinds()[4].make(spec{allowNone: true}))
 	d.Press("enter", "ctrl+u", "enter")
-	d.RequireContains("Thing saved.", "[not set]")
+	d.RequireContains("Thing: saved.", "[not set]")
 	if len(a.saves) != 1 || a.saves[0] != "" {
 		t.Errorf("saved %q, want the empty value once", a.saves)
 	}
@@ -764,7 +821,7 @@ func TestAPickWhoseChoicesAreFoundOut(t *testing.T) {
 		d.Press("enter")
 		d.RequireContains("❯ [250] Choice 250 [current]", "[now Choice 250]")
 		d.Press("end", "enter")
-		d.RequireContains("Thing set to Choice 300.", "[v300]")
+		d.RequireContains("Thing: Choice 300.", "[v300]")
 	})
 	t.Run("they change meanwhile", func(t *testing.T) {
 		t.Parallel()
@@ -777,7 +834,7 @@ func TestAPickWhoseChoicesAreFoundOut(t *testing.T) {
 		d.Notify()
 		d.RequireContains("❯ [2] b [current]", "[now b]") // the choices stay, how it stands does not
 		d.Press("enter")
-		d.RequireContains("Thing set to b.")
+		d.RequireContains("Thing: b.")
 		d.Press("enter")
 		d.RequireContains("[2] c")
 		if calls != 2 || a.saves[0] != "b" {
@@ -820,6 +877,35 @@ func TestAValueThatIsNoneOfTheChoices(t *testing.T) {
 	d.RequireContains("[Low]") // typed, it is still the choice
 }
 
+// What the user types for Own is checked where it is typed, whoever keeps the value. The items
+// of the list are not.
+func TestAPicksOwnValueIsChecked(t *testing.T) {
+	t.Parallel()
+	for _, key := range []string{"", "thing"} {
+		a := &app{name: "low"}
+		p := pick(spec{key: key})
+		p.Own = modal.Item{Label: "Another...", Detail: "A name without spaces"}
+		p.Validate = func(v string) error {
+			if strings.Contains(v, " ") || v == "high" {
+				return errors.New("no spaces, please")
+			}
+			return nil
+		}
+		d := keptDash(t, a, p)
+		d.Press("enter", "3", "enter")
+		d.Type("my own")
+		d.Press("enter")
+		d.RequireContains("✗ no spaces, please", "› my own", "A name without spaces")
+		if len(a.saves) != 0 {
+			t.Errorf("saved %q", a.saves)
+		}
+		d.Press("backspace", "backspace", "backspace", "backspace", "enter")
+		d.RequireContains("Thing: my.", "[my]")
+		d.Press("enter", "2", "enter")
+		d.RequireContains("Thing: High.", "[High]")
+	}
+}
+
 func TestAnItemsOwnBadgeStays(t *testing.T) {
 	t.Parallel()
 	d := keptDash(t, &app{name: "a"}, rowsPick(func() []modal.Item { return []modal.Item{{Label: "a", Badge: "[fast]"}} }))
@@ -850,12 +936,13 @@ func TestAPickInTheStoreWithoutAValue(t *testing.T) {
 func TestPicksThatMakeNoSense(t *testing.T) {
 	t.Parallel()
 	for want, change := range map[string]func(*stdaddons.Pick[kept]){
-		"has both Items and Rows":                 func(p *stdaddons.Pick[kept]) { p.Rows = func(*keptCtx) []modal.Item { return nil } },
-		`has two items with the Value "low"`:      func(p *stdaddons.Pick[kept]) { p.Items[1].Value = "low" },
-		`has two items labelled "Low"`:            func(p *stdaddons.Pick[kept]) { p.Items[1].Label = "Low" },
-		"has an item with no Label":               func(p *stdaddons.Pick[kept]) { p.Items[1].Label = "" },
-		"has no Items":                            func(p *stdaddons.Pick[kept]) { p.Items = nil },
-		`Default "medium" is not one of its item`: func(p *stdaddons.Pick[kept]) { p.Key, p.Get, p.Save, p.Default = "k", nil, nil, "medium" },
+		"has both Items and Rows":                                        func(p *stdaddons.Pick[kept]) { p.Rows = func(*keptCtx) []modal.Item { return nil } },
+		`has two items with the Value "low"`:                             func(p *stdaddons.Pick[kept]) { p.Items[1].Value = "low" },
+		`has two items labelled "Low"`:                                   func(p *stdaddons.Pick[kept]) { p.Items[1].Label = "Low" },
+		"has an item with no Label":                                      func(p *stdaddons.Pick[kept]) { p.Items[1].Label = "" },
+		"has a Validate, which checks what is typed for Own, but no Own": func(p *stdaddons.Pick[kept]) { p.Validate = func(string) error { return nil } },
+		"has no Items":                                                   func(p *stdaddons.Pick[kept]) { p.Items = nil },
+		`Default "medium" is not one of its item`:                        func(p *stdaddons.Pick[kept]) { p.Key, p.Get, p.Save, p.Default = "k", nil, nil, "medium" },
 	} {
 		p := pick(spec{})
 		change(&p)

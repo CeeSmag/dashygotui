@@ -7,7 +7,7 @@ import "github.com/CeeSmag/dashygotui/examples/starter/dashboard"
 func Map() dashboard.Map {
 	return dashboard.Map{
 		Pages: []dashboard.Page{
-			{Title: "Overview", Panels: []dashboard.Panel{
+			{Title: "Overview", Help: "How this program is doing, and a few things to try.", Panels: []dashboard.Panel{
 				{Widget: processWidget},
 				{Title: "Actions", Items: []dashboard.Addon{
 					helloOpt,

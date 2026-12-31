@@ -319,7 +319,7 @@ func TestNewAppRuns(t *testing.T) {
 			if strings.HasPrefix(kind, "sub") && kind != "subpage" {
 				name = "disk_part"
 			}
-			if kind == "job" || kind == "setting" || kind == "steps" {
+			if kind == "job" || kind == "setting" || kind == "table" || kind == "steps" {
 				name = "disk_" + kind // their file is one of another kind
 			}
 			if code, out, errOut := runCLI(t, "new", kind, name); code != exitOK || !strings.Contains(out, "then run: go tool dashygotui check\n") {
@@ -352,5 +352,16 @@ func TestNewWithoutADashboardPointsToNewApp(t *testing.T) {
 	inFolder(t, "empty", map[string]string{"go.mod": "module example.com/m\n"})
 	if code, _, errOut := runCLI(t, "new", "opt", "backup"); code != exitUsage || !strings.Contains(errOut, "start a dashboard with dashygotui new app") {
 		t.Errorf("code %d, stderr %q", code, errOut)
+	}
+}
+
+// scripts/consumer-test.sh turns the starter's main.go into that of an application with a service, by
+// replacing a text in it. This says so sooner when the text is not there any more.
+func TestTheConsumerScriptFitsTheStarter(t *testing.T) {
+	script, mainGo := read(t, "../../scripts/consumer-test.sh"), read(t, "../../examples/starter/main.go")
+	_, after, _ := strings.Cut(script, "; s#Run(")
+	args, _, found := strings.Cut(after, "#")
+	if !found || !strings.Contains(mainGo, "dashboard.Run("+args) {
+		t.Errorf("the script replaces %q, which the starter's main.go does not have", "Run("+args)
 	}
 }

@@ -20,6 +20,7 @@ type registry[S any] struct {
 	onTick    []func(*Context[S], time.Time) tea.Cmd
 	onResult  []func(*Context[S], TaskResult) (bool, tea.Cmd)
 	onMsg     []func(*Context[S], tea.Msg) tea.Cmd
+	hidden    []func(*Context[S], bool) string // the values of Secret settings, see hider
 
 	// Where each unique thing was first placed, for duplicate messages.
 	viewIDs     map[string]string
@@ -52,8 +53,18 @@ func (v View[S]) register(r *registry[S], site string) {
 		r.fail(site, "view %q has no Title", v.ID)
 		ok = false
 	}
-	if v.Body == nil && v.sub == nil {
-		r.fail(site, "view %q has no Body to draw", v.ID)
+	switch {
+	case v.Table != nil && v.Body != nil:
+		r.fail(site, "view %q sets both Body and Table", v.ID)
+		ok = false
+	case v.Table != nil:
+		if msg := tableProblem(v.Table); msg != "" {
+			r.fail(site, "view %q: %s", v.ID, msg)
+			ok = false
+		}
+		v.sub = &pageDef[S]{panels: []panelDef[S]{{widget: &Widget[S]{Title: v.Title, Badge: v.Badge, Table: v.Table}}}}
+	case v.Body == nil && v.sub == nil:
+		r.fail(site, "view %q has no Body to draw, nor a Table", v.ID)
 		ok = false
 	}
 	if (v.Follow || v.Framed) && v.Body == nil {
@@ -145,12 +156,13 @@ type registered[S any] struct {
 	onTick    []func(*Context[S], time.Time) tea.Cmd
 	onResult  []func(*Context[S], TaskResult) (bool, tea.Cmd)
 	onMsg     []func(*Context[S], tea.Msg) tea.Cmd
+	hidden    []func(*Context[S], bool) string // the values of Secret settings, see hider
 }
 
 // contents returns what was collected.
 func (r *registry[S]) contents() registered[S] {
 	return registered[S]{
 		options: r.options, views: r.views, shortcuts: r.shortcuts,
-		onTick: r.onTick, onResult: r.onResult, onMsg: r.onMsg,
+		onTick: r.onTick, onResult: r.onResult, onMsg: r.onMsg, hidden: r.hidden,
 	}
 }

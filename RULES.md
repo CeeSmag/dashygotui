@@ -83,8 +83,8 @@ addons   --imports-->  dashboard  --imports-->  dashygotui (this library)
 - Interfaces are small, defined where they are **consumed**, and introduced only
   when there is a second implementation or a test seam. Accept interfaces,
   return concrete types.
-- Use generics only where the application state type `S` flows. Never add a type
-  parameter "for flexibility".
+- Use generics only where the application state type `S` flows, or what a list of the
+  state holds (the `R` of a `Table`). Never add a type parameter "for flexibility".
 - Prefer plain struct literals for configuration (`Config[S]`, `Option[S]`,
   `Widget[S]`). Do not add fluent builders. Use functional options only for APIs
   with several optional, independent arguments.

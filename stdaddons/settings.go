@@ -137,30 +137,32 @@ type change[S any, T comparable] struct {
 	*setting[S, T]
 	to    T
 	was   T      // what Get said before, if there is one
-	said  string // the message for it, if Save has none
+	words string // what the message says of it, if Save has none
 	state S
 	store dashygotui.Store
 }
 
-func (s *setting[S, T]) change(c *dashygotui.Context[S], to T, said string) change[S, T] {
-	n := change[S, T]{setting: s, to: to, said: said, state: c.State(), store: c.Store()}
+func (s *setting[S, T]) change(c *dashygotui.Context[S], to T, words string) change[S, T] {
+	n := change[S, T]{setting: s, to: to, words: words, state: c.State(), store: c.Store()}
 	if s.get != nil {
 		n.was = s.get(n.state)
 	}
 	return n
 }
 
-// run saves it, off the update loop.
+// run saves it, off the update loop. The message for it fits any label, also one that says
+// what to do: "Name the Server: saved."
 func (n change[S, T]) run(ctx context.Context) (string, error) {
+	said := n.label + ": " + n.words + "."
 	if n.save == nil {
 		if err := n.store.Set(n.key, n.to); err != nil {
 			return "", fmt.Errorf("saving %s: %w", n.label, err)
 		}
-		return n.said, nil
+		return said, nil
 	}
 	msg, err := n.save(ctx, n.state, n.to)
 	if err == nil {
-		msg = cmp.Or(msg, n.said)
+		msg = cmp.Or(msg, said)
 	}
 	return msg, err
 }
@@ -182,21 +184,72 @@ func (n change[S, T]) done(c *dashygotui.Context[S]) tea.Cmd {
 	return n.onChange(c, n.to)
 }
 
-// editor makes ed, which has the texts, the pop-up that changes the setting. read turns
-// what was typed into a value and the message for it, or says what is wrong with it.
-func (s *setting[S, T]) editor(ed *modal.Edit[S], read func(typed string) (T, string, error)) dashygotui.Modal[S] {
+// editor makes ed, which has the texts and may have a Validate, the pop-up that changes the
+// setting. show is a value as a text. read turns what was typed into a value and the words for it,
+// or says what is wrong with it.
+func (s *setting[S, T]) editor(ed *modal.Edit[S], show func(T) string, read func(typed string) (T, string, error)) dashygotui.Modal[S] {
 	var to T
-	var said string
+	var words string
 	var n change[S, T]
 	ed.Title, ed.Pending = s.label, s.pending()
-	ed.Validate = func(typed string) (err error) { to, said, err = read(typed); return err }
+	validate := ed.Validate
+	ed.Validate = func(typed string) (err error) {
+		if validate != nil {
+			if err := validate(typed); err != nil {
+				return err
+			}
+		}
+		to, words, err = read(typed)
+		return err
+	}
 	ed.Ask = func(c *dashygotui.Context[S], _ string) dashygotui.Modal[S] {
-		n = s.change(c, to, said)
+		n = s.change(c, to, words)
 		return n.ask(c, n.to)
 	}
 	ed.Save = func(ctx context.Context, _ string) (string, error) { return n.run(ctx) }
 	ed.OnSaved = func(c *dashygotui.Context[S], _ string) tea.Cmd { return n.done(c) }
-	return ed
+	return &live[S]{Edit: ed, fills: !ed.Secret && ed.Initial == ed.Current,
+		now: func(c *dashygotui.Context[S]) string { return show(s.value(c)) }}
+}
+
+// live is an editor that goes along with its value, which may change elsewhere while it is open. It
+// says what that is now, and one that fills its field with it does so until the first key: Enter
+// alone never puts an older value back.
+type live[S any] struct {
+	*modal.Edit[S]
+	now   func(*dashygotui.Context[S]) string
+	fills bool
+	used  bool
+}
+
+// look sees how the value is now; key says that there is one, or a paste.
+func (e *live[S]) look(c *dashygotui.Context[S], key bool) {
+	if e.Current = e.now(c); e.fills && !e.used {
+		e.Initial = e.Current
+	}
+	e.used = e.used || key
+}
+
+// Render implements [dashygotui.Modal]. An Edit fills its field when it is first drawn, so until
+// there was a key it is a copy that is.
+func (e *live[S]) Render(c *dashygotui.Context[S], size dashygotui.Size) []string {
+	if e.look(c, false); e.used {
+		return e.Edit.Render(c, size)
+	}
+	first := *e.Edit
+	return first.Render(c, size)
+}
+
+// HandleKey implements [dashygotui.Modal].
+func (e *live[S]) HandleKey(c *dashygotui.Context[S], msg tea.KeyPressMsg) tea.Cmd {
+	e.look(c, true)
+	return e.Edit.HandleKey(c, msg)
+}
+
+// HandlePaste implements [dashygotui.PasteModal].
+func (e *live[S]) HandlePaste(c *dashygotui.Context[S], pasted string) tea.Cmd {
+	e.look(c, true)
+	return e.Edit.HandlePaste(c, pasted)
 }
 
 // Toggle is an on/off setting. Opening the row flips it. It has no pop-up, so an error
@@ -237,7 +290,7 @@ func (t Toggle[S]) Addons() []dashygotui.Addon[S] {
 		Badge: func(c *dashygotui.Context[S]) string { return c.OnOff(s.value(c)) },
 		Run: func(c *dashygotui.Context[S]) tea.Cmd {
 			on := !s.value(c) // of what the row shows: the Store may have changed since
-			n := s.change(c, on, t.Label+map[bool]string{true: " on.", false: " off."}[on])
+			n := s.change(c, on, map[bool]string{true: "on", false: "off"}[on])
 			return c.Ask(n.ask(c, n.to), func(c *dashygotui.Context[S]) tea.Cmd {
 				then := func(c *dashygotui.Context[S], r dashygotui.TaskResult) tea.Cmd {
 					if r.Err != nil {
@@ -307,12 +360,12 @@ func (n Number[S]) Addons() []dashygotui.Addon[S] {
 		Modal: func(c *dashygotui.Context[S]) dashygotui.Modal[S] {
 			*changes(c)++
 			help := cmp.Or(n.Help, fmt.Sprintf("A whole number from %d to %d.", n.Min, n.Max))
-			return s.editor(&modal.Edit[S]{Help: help, Current: words(s.value(c))}, func(typed string) (int, string, error) {
+			return s.editor(&modal.Edit[S]{Help: help, Current: words(s.value(c))}, words, func(typed string) (int, string, error) {
 				v, err := strconv.Atoi(typed)
 				if err != nil || v < n.Min || v > n.Max {
 					return 0, "", fmt.Errorf("%q is not a number from %d to %d", typed, n.Min, n.Max)
 				}
-				return v, n.Label + " set to " + words(v) + ".", nil
+				return v, words(v), nil
 			})
 		},
 	})
@@ -340,6 +393,8 @@ type Pick[S any] struct {
 	// value of yours". Its Detail also explains the value in the editor. A saved value
 	// that is none of the choices is then the user's own. Optional.
 	Own modal.Item
+	// Validate checks what the user typed for Own before it is saved. Optional.
+	Validate func(value string) error
 	// Default is what is chosen until the user picks, for a setting with a Key: a Label,
 	// or a Value where the item has one. It defaults to the first of Items.
 	Default string
@@ -404,7 +459,6 @@ func (p Pick[S]) list(c *dashygotui.Context[S], s *setting[S, string], value fun
 		}
 		return own
 	}
-	said := func(label string) string { return p.Label + " set to " + label + "." }
 	var n change[S, string]
 	return &modal.Choice[S]{
 		Title: p.Label, Help: p.Help, Cursor: max(current(c), 0), FooterSelect: "Save", Pending: s.pending(),
@@ -423,10 +477,11 @@ func (p Pick[S]) list(c *dashygotui.Context[S], s *setting[S, string], value fun
 		// For a value of the user's own the question is the editor. It saves by itself.
 		Ask: func(c *dashygotui.Context[S], i int) dashygotui.Modal[S] {
 			if i == own {
-				return s.editor(&modal.Edit[S]{Help: p.Own.Detail, Current: inWords(items, value(c))},
-					func(typed string) (string, string, error) { return typed, said(typed), nil })
+				return s.editor(&modal.Edit[S]{Help: p.Own.Detail, Current: inWords(items, value(c)), Validate: p.Validate},
+					func(v string) string { return inWords(items, v) },
+					func(typed string) (string, string, error) { return typed, typed, nil })
 			}
-			n = s.change(c, valueOf(items[i]), said(items[i].Label))
+			n = s.change(c, valueOf(items[i]), items[i].Label)
 			return n.ask(c, n.to)
 		},
 		Save:    func(ctx context.Context, _ int) (string, error) { return n.run(ctx) },
@@ -437,6 +492,8 @@ func (p Pick[S]) list(c *dashygotui.Context[S], s *setting[S, string], value fun
 // itemProblem says what is wrong with the choices, or "".
 func (p Pick[S]) itemProblem() string {
 	switch {
+	case p.Validate != nil && p.Own.Label == "":
+		return "it has a Validate, which checks what is typed for Own, but no Own"
 	case p.Rows != nil && len(p.Items) > 0:
 		return "it has both Items and Rows: use one"
 	case p.Rows != nil:
@@ -540,25 +597,35 @@ func (t Text[S]) Addons() []dashygotui.Addon[S] {
 	if t.Save != nil && t.Get == nil {
 		badge = nil // nobody knows whether it is set
 	}
-	return s.row("", dashygotui.Option[S]{
+	addons := s.row("", dashygotui.Option[S]{
 		Badge: badge,
 		Modal: func(c *dashygotui.Context[S]) dashygotui.Modal[S] {
 			*changes(c)++
-			ed := &modal.Edit[S]{Help: t.Help, Secret: t.Secret, Repeat: t.Repeat, Limit: t.Limit, AllowEmpty: t.AllowEmpty}
+			ed := &modal.Edit[S]{Help: t.Help, Secret: t.Secret, Repeat: t.Repeat, Limit: t.Limit, AllowEmpty: t.AllowEmpty, Validate: t.Validate}
+			ed.Current = s.value(c) // that of a Secret is not shown, and stays hidden when there is a new one
 			if !t.Secret {
-				ed.Current = s.value(c)
 				ed.Initial = ed.Current
 			}
-			return s.editor(ed, func(typed string) (string, string, error) {
-				if t.Validate != nil {
-					if err := t.Validate(typed); err != nil {
-						return "", "", err
-					}
-				}
-				return cmp.Or(typed, t.Default), t.Label + " saved.", nil
-			})
+			return s.editor(ed, func(v string) string { return v },
+				func(typed string) (string, string, error) { return cmp.Or(typed, t.Default), "saved", nil })
 		},
 	})
+	if t.Secret {
+		addons = append(addons, hidden[S]{s})
+	}
+	return addons
+}
+
+// hidden stands for the value of a Secret. The dashboard asks for it by the method Hidden, to take
+// it out of what is said.
+type hidden[S any] struct{ *setting[S, string] }
+
+func (h hidden[S]) Addons() []dashygotui.Addon[S] { return nil }
+func (h hidden[S]) Hidden(c *dashygotui.Context[S], ready bool) string {
+	if h.get != nil && !ready {
+		return "" // the state may be empty
+	}
+	return h.value(c)
 }
 
 // invalid returns an addon that reports a mistake in a setting at startup.

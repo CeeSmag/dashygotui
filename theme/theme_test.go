@@ -183,6 +183,9 @@ func TestGlyphSetsAreSingleCellAndComplete(t *testing.T) {
 					t.Errorf("%s is empty", field)
 				}
 			}
+			if g.MeterFill == g.MeterEmpty || g.SliderFill == g.SliderRail || g.SliderKnob == g.SliderFill {
+				t.Error("only their colour tells the cells of a meter or slider apart")
+			}
 			if len(g.Ramp) != 8 {
 				t.Errorf("Ramp has %d entries, want 8", len(g.Ramp))
 			}

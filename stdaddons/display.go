@@ -19,6 +19,7 @@ type DisplayPicker[S any] struct {
 func (a DisplayPicker[S]) Addons() []dashygotui.Addon[S] {
 	return []dashygotui.Addon[S]{dashygotui.Option[S]{
 		Label: "Display Mode",
+		Help:  "Helps when some symbols look wrong: the dashboard can be drawn with plain ones.",
 		Badge: func(ctx *dashygotui.Context[S]) string {
 			label := "Unicode"
 			if ctx.TTY() {

@@ -1,17 +1,16 @@
 package modal
 
 import (
+	"cmp"
 	"context"
-	"errors"
 	"fmt"
-	"strconv"
-	"strings"
-	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/CeeSmag/dashygotui"
-	"github.com/CeeSmag/dashygotui/text"
+	"github.com/CeeSmag/dashygotui/internal/harmless"
+	"github.com/CeeSmag/dashygotui/internal/link"
+	"github.com/CeeSmag/dashygotui/internal/said"
 	"github.com/CeeSmag/dashygotui/theme"
 )
 
@@ -21,6 +20,7 @@ type saver struct {
 	stopping bool   // Esc was pressed meanwhile
 	tag      string // of the save's task
 	errText  string // why the last save, or the value, was refused
+	secret   string // the value, when nobody may see it
 }
 
 // rows are the lines that say how saving goes, if there is anything to say.
@@ -40,10 +40,7 @@ func (s *saver) rows(th *theme.Theme, inner int) []string {
 // an error is often the part that helps.
 func reason(th *theme.Theme, why string, inner int) []string {
 	const most = 4
-	lines := text.Wrap(th.G.Cross+" "+why, inner)
-	if len(lines) > most {
-		lines = append(lines[:most-1], th.Trunc(strings.Join(lines[most-1:], " "), inner))
-	}
+	lines := cut(th, link.Wrap(th, th.G.Cross+" "+why, inner), most, inner)
 	for i, line := range lines {
 		lines[i] = th.Red.Render(line)
 	}
@@ -58,7 +55,8 @@ func startSave[S any](ctx *dashygotui.Context[S], s *saver, pending string, save
 		s.tag = fmt.Sprintf("modal.save.%d", n)
 	}
 	s.saving, s.stopping, s.errText = true, false, ""
-	return ctx.RunTask(s.tag, pending, save)
+	// Without a message the user could leave, and lose it, without a word.
+	return ctx.RunTask(s.tag, cmp.Or(pending, "Saving..."), save)
 }
 
 // escSave handles Esc while a save is under way, and reports whether the pop-up stays:
@@ -80,7 +78,8 @@ func endSave[S any](ctx *dashygotui.Context[S], s *saver, res dashygotui.TaskRes
 	}
 	s.saving, s.stopping = false, false
 	if res.Err != nil {
-		s.errText = text.OneLine(res.Err.Error())
+		dashygotui.Local[said.Footer](ctx, "").Refused(s.secret)
+		s.errText = harmless.Line(res.Err.Error())
 		return true, nil
 	}
 	ctx.CloseModal()
@@ -90,44 +89,3 @@ func endSave[S any](ctx *dashygotui.Context[S], s *saver, res dashygotui.TaskRes
 	}
 	return true, tea.Batch(ctx.Refresh(), onSaved(ctx, res.Text))
 }
-
-// hide takes a secret out of a text that is about to be shown, also where it is written
-// as %q writes it. One of less than four characters stays: it is a part of other words.
-func hide(secret, s string) string {
-	if utf8.RuneCountInString(secret) < 4 {
-		return s
-	}
-	quoted := strconv.Quote(secret)
-	return strings.NewReplacer(secret, "***", quoted[1:len(quoted)-1], "***").Replace(s)
-}
-
-// hiding is save with the secret taken out of its message and its error. Those are shown
-// in the pop-up, and in the footer to a user who has left it.
-func hiding(secret string, save func(context.Context) (string, error)) func(context.Context) (string, error) {
-	return func(ctx context.Context) (string, error) {
-		msg, err := save(ctx)
-		if first, ok := errors.AsType[*dashygotui.RunFirst](err); ok { // it goes on with that one
-			hidden := *first
-			if why := hide(secret, first.Error()); why != first.Error() {
-				hidden.Refused = why
-			}
-			if first.Then != nil {
-				hidden.Then = hiding(secret, first.Then)
-			}
-			return "", &hidden
-		}
-		if err != nil {
-			err = &hiddenError{err: err, secret: secret}
-		}
-		return hide(secret, msg), err
-	}
-}
-
-// hiddenError is an error with a secret taken out of its text.
-type hiddenError struct {
-	err    error
-	secret string
-}
-
-func (e *hiddenError) Error() string { return hide(e.secret, e.err.Error()) }
-func (e *hiddenError) Unwrap() error { return e.err }

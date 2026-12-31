@@ -487,3 +487,44 @@ func TestDivertDoesNotBreakOtherLoggers(t *testing.T) {
 		t.Error("only the diverted logger is captured")
 	}
 }
+
+// Entries may take several rows. A page goes by the entries on screen, so that none is missed
+// on the way down or up.
+func TestAPageMissesNoEntry(t *testing.T) {
+	const n, cols = 60, 50
+	for _, rows := range []int{2, 5, 9, 20} {
+		b := logs.NewBuffer(100)
+		for i := range n {
+			b.Add(logs.Info, fmt.Sprintf("entry %03d ", i)+strings.Repeat("word ", (i*7)%23))
+		}
+		v := logs.NewViewer(b)
+		v.Rows(th(false), cols, rows)
+		at, shown, total := v.Position()
+		if at != 0 || shown < 1 || total != n {
+			t.Fatalf("at the top: %d, %d, %d", at, shown, total)
+		}
+		for at < n-1 {
+			before, end := at, at+shown
+			v.HandleKey("pgdown", rows)
+			v.Rows(th(false), cols, rows)
+			if at, shown, _ = v.Position(); at > end-1 && end-before > 1 || at <= before {
+				t.Fatalf("%d rows: from the entries %d to %d a page leads to %d", rows, before+1, end, at+1)
+			}
+		}
+		for at > 0 {
+			before := at
+			v.HandleKey("pgup", rows)
+			v.Rows(th(false), cols, rows)
+			if at, shown, _ = v.Position(); at >= before || at+shown < before {
+				t.Fatalf("%d rows: from entry %d a page up shows %d to %d", rows, before+1, at+1, at+shown)
+			}
+		}
+	}
+	v := logs.NewViewer(fill(30))
+	v.HandleKey("f", 5) // which hides nothing here
+	v.HandleKey("end", 5)
+	v.Rows(th(false), 60, 5)
+	if at, shown, total := v.Position(); at != 29 || shown != 1 || total != 30 {
+		t.Errorf("at the end: %d, %d, %d", at, shown, total)
+	}
+}

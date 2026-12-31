@@ -39,10 +39,17 @@ is deleted is a compile error at its line in the map.
 | `dashtest` | terminal-free test driver with a fake clock and timers, and `Audit` |
 | `cmd/dashygotui` | the companion command: `rules`, `check`, `new`, `init` (standard library only) |
 | `docs`, `templates`, `examples` | the design documents, the addon templates and the starter application, embedded for the command |
+| `internal/find` | looking for something in a list: the text that is typed, the things that have its words, and which come first |
+| `internal/harmless` | text from elsewhere without what would do something to the terminal: escape sequences, control characters, marks that turn its direction |
 | `internal/job` | how a job is started and shown, shared by `stdaddons.Job` and `steps.List` |
 | `internal/keylabel` | how a bound key is written in the footer and the pop-ups |
-| `internal/pasted` | pasted text as one line, without what nobody can see |
+| `internal/link` | web addresses in a text: which they are, and how they are wrapped and made something to click on |
+| `internal/pasted` | pasted text as one line, without what nobody can see, also typed into a search |
+| `internal/place` | where the panels of a page go, and which are on screen when they do not all fit |
 | `internal/polls` | how a setting knows that the state was read after it saved something |
+| `internal/qr` | a text as a QR code, and how much room it takes |
+| `internal/said` | what the ready-made addons say about a key only, and how a secret is taken out of a text |
+| `internal/scroll` | what does not all fit: which rows are on screen, where the movement keys lead, the scroll bar and the position in the border |
 | `internal/views` | how a list of steps knows whether the page of a step is open, and names the way to its window |
 | `internal/toosmall` | what is shown on a terminal below the minimum size |
 | `internal/guard` | the source-level rules, shared by the library's guard tests and the command |
@@ -150,7 +157,9 @@ RunTask ──▶ task ──(tea.Cmd: fn, off the loop)──▶ taskMsg ──
   its signal from a goroutine of its own, so a program that ended at once would often be
   gone before that, and the command would live on. `Run` counts the task functions that are
   running, off the loop, and waits after Bubble Tea has given the terminal back. A command
-  that has the terminal is not one of them: Bubble Tea waits for that itself.
+  that has the terminal is not one of them: Bubble Tea waits for that itself. A job that must
+  finish has a context that nothing cancels and is counted by itself: for it `Run` waits without
+  a limit. None begins once the context of `Run` is cancelled or the user has left.
 - **What a task writes** goes straight from its goroutine to the `logs.Output` in its
   context, which has a mutex. Nothing of it passes through `Update`, so a command that
   writes 10,000 lines a second does not slow the keys down.
@@ -162,6 +171,56 @@ RunTask ──▶ task ──(tea.Cmd: fn, off the loop)──▶ taskMsg ──
   time the task has taken. A newer frame makes the look give up. So a task that writes
   without end costs ten frames a second, a silent one costs one, and one that has ended
   none. The spinner turns with the refresh tick, whatever a task writes.
+
+## Leaving
+
+It is in `leave.go`. After every message `attend` looks at what is under way and has a name:
+runs of a list, and tasks with a job, a row or a message. From that come the question, the end
+of the waiting, and the title of the terminal.
+
+- **`internal/work` is how the library's own addons say what they do**, since a `Context` has no
+  words for it: a job its label and whether it must finish, a list how its run stands, what it
+  needs and how it has ended. The row of a job also says there what Enter does with it now, for
+  the help screen.
+- **The question is not one of the pop-ups.** An application that closes or replaces those at
+  the end of its work would take it away, and the dashboard would never close. A pop-up that
+  comes later is drawn over it and has to be closed first. `ModalDepth` counts the question, so
+  that nobody opens anything under the user's hands; `views.Where.PopUps` does not, for a list
+  that goes on beneath it and for the pop-up of a job that has failed.
+- **`Context.Quit` returns a command that sends a message**, so that in a `tea.Sequence` it looks
+  at what is under way when its turn has come. It knows whether a key was the reason. If not,
+  nobody may be there to answer: the dashboard waits and asks nothing.
+- **Only what the question offers is an answer**, and not in the first 0.7 seconds after it has
+  come up or has turned to something else, unless nothing is left to lose. Esc always is one.
+- **Only a question that can be seen is answered.** `onKey` gives it every key before anything of
+  the application's (`answer`), and a force-quit key then insists (`insist`). Any other way to
+  quit ends in `goAway`, which only ever asks: a question that a pop-up has come over is brought
+  to the front.
+- **What a key of a table does is a row of its own** (`rowID`), made of the panel, the thing and
+  the key, so that it is busy as a row is. It carries its name, which no map has.
+
+## Messages
+
+It is in `said.go`. `say` shows a message in the footer and keeps it, `setFlash` only shows it:
+that is for hints about a key and for the pending message of a task.
+
+- **What is kept is bounded** by number and bytes, the errors apart from the others, so that a
+  slider does not push out a failed backup. It is on no disk: what is said can be private.
+- **A message is counted or replaced, not repeated.** The end of a job is said twice, by the task
+  and then with the name of the job: a later message of the same `Update` with all the words of
+  the last one takes its place. A poll that fails is one entry whatever numbers are in its error,
+  and is news only when the failure before it was a minute ago.
+- **Keys are all that is known of whoever sits there.** So `sawErrors` runs for every key press,
+  before anything else, and settles which errors have been seen; its comment has the rules. The
+  footer may be covered by a high pop-up, or by the notice that the terminal is too small.
+- **Secrets are taken out where words come in**: the result of a task (`endTask`), the error of a
+  poll, and every message (`wording`). What is behind that, such as the pop-up of a job, the
+  question whether to leave, a hook or the title of the terminal, cannot show one. An error keeps
+  its type (`errors.As`) and only its text changes. An editor hands its value over as soon as it
+  is accepted, and what was there before; a `Secret` setting is asked for its present value each
+  time, so that the first poll cannot name it either.
+- **The mark is drawn beside the hints, not as one of them**, because a message takes the place of
+  those, and may stay for as long as a task runs.
 
 ## Steps
 
@@ -199,25 +258,86 @@ start ──▶ rights ──▶ goOn ──▶ begin ──▶ working ──�
 
 ```
 dashScreen  = Inset(terminal gap)  [ header, tab bar, page, footer ]
-page        = Inset(page gap)      Arrange(panels, layout mode, section gap)
-panel       = section → menu rows  |  widget → its Fields, then its Render rows
+page        = Inset(page gap)      place.Scroll(panels, layout mode, section gap, top, focus)
+panel       = section → menu rows  |  widget → its Fields, then its Render rows or its Table
 modal       = Overlay(box) centred, clipped (keeps the keys and bottom border); the top one only
 ```
 
 - Below 40x10 a "terminal too small" notice replaces the frame, and no key works
   but those that quit.
+- A `Confirm`, a `Typed`, an `Edit` and a `Slider` are drawn for the height there is (`tall`
+  in the `modal` package): the text scrolls, and the field, an error and the keys stay. They
+  scroll themselves, in `HandleKey`, and are no `ScrollableModal`: of that one the dashboard
+  takes every key bound to scrolling, and here it may be a letter that is typed, or the `y` of
+  an answer. A `Choice` moves its highlight, and cuts a long help short instead.
+- **A question knows whether its end was on screen** (`question` in the `modal` package). It is
+  noted while the box is laid out, for a key and for a frame, and never taken back. The row that
+  says `Enter More` takes as many rows as the one it stands for, so that the end stays where it is.
+  The key that gets there counts as the one that opened the pop-up (`views.Where.Again`), so
+  that holding it down accepts nothing. The window of a list of steps does the same.
+- A `Choice` notes the entry that the highlight is on, and not only its place, and looks for it
+  in what `Rows` returns, for each key and each frame (`follow`).
+- **Whatever may hold more than fits asks `internal/scroll`** which rows are shown and where a
+  key leads, and draws its panel with `scroll.Box`: the keys, the bar and the position are the
+  same in a view, a pop-up, a choice, the log view and the folder picker. A list shows its
+  cursor in the middle, so rows that come in above it move nothing.
+- The text of a `Notice` and what the window of a list of steps says are wrapped by
+  `internal/link`, not by `text.Wrap`: the lines are the same, and each piece of an address in
+  them leads to the whole of it. What a `Notice` shows, copies and draws as a code is one string,
+  cleaned once.
 - `layout.Inset` shrinks a gap whenever it would leave too little room, so no
   setting can overflow a small terminal.
 - Layout degrades gracefully: side-by-side panels stack on narrow terminals.
+- Panels above each other get the height they want (`place.Panel.Want`), if that is no more
+  than a fair share, and at least what they need (`Need`). What one leaves goes to those that
+  want more, and what nobody wants to the last; a grid of two rows is cut as near the middle
+  as suits both halves. `layout.Arrange` is the same without a need, so it never scrolls.
+- **A page scrolls when its rows of panels need more than there is**, by whole rows, each as
+  high as it wants. Only the last one on screen may be cut short, to no less than it needs,
+  and PgDn then goes on with that one. `internal/place` holds all of the arithmetic and no
+  state: it is told where the page begins (`cursor.top`) and which panel has the focus, and
+  corrects the beginning when that panel would not be on screen. So a frame is right whatever
+  the size of the terminal has become, and only what is on screen is drawn.
+- What does not fit in a panel is never left out without a word: `scroll.Box` draws the bar
+  and the position in its border, for a list as for a widget.
+- What only a colour says is lost on many terminals and for some people: a full and an empty
+  cell of a meter are different symbols, and a status has its mark.
+- **The help of the highlighted row takes only empty rows** (`rowHelp`): a panel does not ask
+  for height because of it, and it is drawn after the rows have their places. It is whole, or
+  its first sentence, or not there.
 - Width is always measured in cells (`text.Width`), never bytes or runes.
 - A widget's `Fields` are asked for once a frame, before the panels are arranged: a panel
   with no `MinHeight` asks for as many rows as it has fields, and draws those.
+- **A table hides the type of its things.** A `Widget` or a `View` holds a `Table[S, R]` as a
+  `tableOf[S]`, and where one is on screen there is a `list`, which has no type parameter: the
+  model keeps those of a page beside its other cursors. After every message `sync` takes the
+  list from the state, finds the cursor's thing in it by its `Key`, and notes how wide the texts
+  are, anew when the user comes back to the page; drawing only reads that, so a frame, a key and the thing that Enter opens are of the same
+  list, whatever `Rows` returns next. It looks at the rows around the cursor and at a hundred
+  others, so 5,000 cost what 20 do.
 - The mouse is not captured, so the terminal keeps selection and copy.
 
 ## Navigation
 
-- Up/down move within a section; left/right move between sections on a page;
-  Tab/Shift+Tab switch pages; each page remembers its cursor.
+- Up/down move within a panel; left/right move between the panels of a page that have
+  rows or a table; Tab/Shift+Tab switch pages.
+- **Panels are counted in one way**, from 0 over all of a page, widgets too. `look` says what
+  is where: which panels are on screen, how large, and which rows of each. It works that out
+  as a frame does and draws nothing, so a key press costs no frame. `setCursor` goes to a row
+  of a panel and brings it into view; everything that jumps ends there.
+- **The focus is chosen or given** (`cursor.given`). One the user has chosen stays on screen,
+  and the page goes with it. Until then `holdFocus` gives it, after every message, to the
+  first panel on screen that has rows or a table, also an empty one, so a page opens at its start, and stays there when its
+  widgets grow with the first poll. With no such panel on screen nothing has the focus, and
+  Enter does nothing.
+- **The cursor stays where it was** (`cursor` in the model): in a panel the focus has left,
+  which goes on showing the same rows; on a page while another is on screen; and on a page or
+  window beneath a view that was opened from it. It outlasts the rows, which a page that shows
+  its `Fallback` does not have. A window opened anew starts at its first row.
+- **The cursor of a table goes by the thing, not by the row.** When the thing has gone, the list
+  shows one row more than there are things, between those that were beside it. A list that the
+  user has not moved in has no thing yet, only a first row. A view that is a table is compiled to
+  a page with one panel, so all of this is the same there; only that view finds in its table.
 - **Typing a number jumps to that option on any page.** The option with exactly
   that number wins, wherever it is; without one, the first whose number starts
   with the digits, on the current page before the others. "1" then "2" selects
@@ -235,16 +355,48 @@ modal       = Overlay(box) centred, clipped (keeps the keys and bottom border); 
 ## Keys
 
 On a terminal too small to draw the dashboard, the Quit and Force keys end the
-program at once (without `Config.OnForceQuit`) and every other key does nothing.
-Otherwise the dispatch order for a key press is: shortcuts with `ScopeEverywhere`
+program (without `Config.OnForceQuit`; while something is under way, at the second press) and
+every other key does nothing.
+Otherwise the dispatch order for a key press is: the question whether to leave, while it is on
+screen; shortcuts with `ScopeEverywhere`
 (even over a pop-up and ahead of the force-quit keys, so an application can
-rebind them); the force-quit keys (or `Config.OnForceQuit`); the pop-up on top; the open view; or
-the page. In a view or subpage, Back and Quit (`q`) both leave (pop the stack);
+rebind them); the force-quit keys (or `Config.OnForceQuit`); the
+pop-up on top; the open view; or
+the page. After a pop-up has closed by itself the page takes no key for 0.7 seconds (`justShut`). In a view or subpage, Back and Quit (`q`) both leave (pop the stack);
 Quit only ends the program from a dashboard tab page. On a page: pages-scope
-shortcuts, then option hotkeys, then navigation, then typed digits (or, for a
-non-digit that nothing claimed, `Config.OnUnboundKey`). Reserved keys
+shortcuts, then option hotkeys, then navigation, then typed digits. A key that nothing has
+claimed comes last to those that help the user find their way (`wayKeys` in `help.go`), and
+then to `Config.OnUnboundKey` or the library's own answer. Reserved keys
 (navigation, digits, and for most shortcuts the force-quit keys) and duplicate
 keys are startup errors.
+
+**The keys of `wayKeys` give way**, so they are not reserved: being last, one never takes a key
+from the application. The footer, the help screen and the answer to an unknown key all name the
+key that `offered` finds, and none when the application has it. A key that a view takes in its
+`Keys` is known only from its `Hints`. A row in that list is all it takes for a new one: the key,
+what the footer calls it, how the help lists it, and what it opens.
+
+The footer names only keys that work. While a pop-up is open, which names its own, those
+are the `ScopeEverywhere` shortcuts and the force-quit key. `[?]` is always among the hints of a
+page or view (`fitHints`), and the name of the screen is cut short for it and for the way out.
+
+**The help screen is a pop-up without state** (`helpScreen`). It asks the page or view behind it
+on every frame, with the functions that draw that and handle its keys, so it cannot say anything
+else than they do. As a pop-up it takes every key, and nothing behind it moves.
+
+**The search is a pop-up as well** (`finder` in `find.go`). `targets` lists what there is when it
+opens, by walking the map as `placed` does, with the panel and the row of each as the cursor counts
+them; `internal/find` says what has the words and how well. The order is made when the text
+changes, and the only thing that can change while the box is open is the size of the terminal:
+`shown` leaves out, on every frame, what its page has no room to show. `visit` goes to an entry with
+the functions that any other way there uses (`gotoPage`, `openView`, `setCursor`), opening a window
+only when it is not open yet. Where the application sends the user somewhere else on the way, from a
+`Session` say, it stops: no row is highlighted that only has the same place.
+
+Whatever brings the user to another page, window or view by a key (`openView`, `GotoPage`,
+`Context.Back`, the search) notes that in `arrived`. The screen is then deaf to that key while it is
+held down or pressed twice, as a pop-up is to the key that opened it. The keys that lead out, and
+those that turn the pages, are not among them.
 
 ## Symbols and colour modes
 
@@ -276,18 +428,27 @@ anchor per category, so tabs have independent scroll positions, and one
 inactive tabs can count what is new. The tab strip is drawn by the viewer and
 is the first row of `Rows`; the switch key is the developer's.
 
+## Looking for something
+
+`internal/find` has the two halves of it. A `Field` is the text while it is typed: it takes
+the keys that type and leaves the others to the list. A `Query` is that text as words, and
+ranks one thing at a time by its name and its other texts. Upper case and accents are folded
+on both sides into a buffer that is kept, so a list of 5,000 costs a millisecond or two for
+each key and frame while something is looked for, and nothing before that. Nothing is
+remembered between frames: a list may change on each. `find.Key` is the one place that says
+which key it is.
+
 ## Scrolling views and compact pages
 
-A `View` with `Scroll` has its `Body` run, then run again one column narrower if
-the result does not fit, so the engine can draw a scroll bar without the body
-knowing. The offset is one integer on the model, reset when the view changes,
-and clamped on every key and every frame. A body that `Update` had to build, to
-clamp a scroll key or to hold a `Tail` view's place, is what is drawn until the
-next message, so a message and its frame build it once; `Update` starts by
-dropping it, because the message may change what `Body` returns. A
-`Page.Fallback` is decided from the page body size, by the same arithmetic the
-renderer uses, so the key handler and the renderer always agree on whether
-options are on screen.
+A `View` with `Scroll` has its `Body` run. In a panel the scroll bar is in the border;
+without one the `Body` is run again one column narrower if the result does not fit, so
+the engine can draw a scroll bar without the body knowing. The offset is one integer on
+the model, reset when the view changes, and clamped on every key and every frame. A body
+that `Update` had to build, to clamp a scroll key or to hold a `Tail` view's place, is
+what is drawn until the next message, so a message and its frame build it once; `Update`
+starts by dropping it, because the message may change what `Body` returns. A
+`Page.Fallback` is decided from the page body size, by the same arithmetic the renderer
+uses, so the key handler and the renderer always agree on whether options are on screen.
 
 ## Settings
 
@@ -342,4 +503,5 @@ for the library and for the applications built on it (the charter is in
   README prints.
 
 `dashtest.Audit` covers rendering for an application: every page and view at ten
-sizes, exact frames, and only console-safe characters in TTY mode.
+sizes, exact frames, and at each only console-safe characters in TTY mode. It gets there with
+keys of its own, added to those that the application has bound.

@@ -3,6 +3,7 @@ package modal_test
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/CeeSmag/dashygotui"
 	"github.com/CeeSmag/dashygotui/dashtest"
 	"github.com/CeeSmag/dashygotui/internal/collect"
+	"github.com/CeeSmag/dashygotui/internal/qr"
 	"github.com/CeeSmag/dashygotui/modal"
 	"github.com/CeeSmag/dashygotui/text"
 )
@@ -222,14 +224,14 @@ func TestTail(t *testing.T) {
 	}{
 		{"starts at the end and stays there", []step{{last: 49}, {lines: 60, last: 59}, {lines: 200, last: 199}}},
 		{"scrolled up it holds, and End follows again", []step{
-			{press: "up", last: 48}, {press: "pgup", last: 43}, {lines: 90, last: 43}, {press: "down", last: 44},
+			{press: "up", last: 48}, {press: "pgup", last: 39}, {lines: 90, last: 39}, {press: "down", last: 40},
 			{press: "end", last: 89}, {lines: 95, last: 94}}},
 		{"scrolling down to the end follows too", []step{{press: "up", last: 48}, {press: "down", last: 49}, {lines: 70, last: 69}}},
 		{"home holds the start", []step{{press: "home", last: 9}, {lines: 90, last: 9}}},
 		{"follows a text that becomes shorter", []step{{press: "end", last: 49}, {lines: 30, last: 29}, {lines: 35, last: 34}, {press: "up", last: 33}}},
-		{"holds while a shorter text still has the place", []step{{press: "pgup", last: 44}, {lines: 47, last: 44}, {lines: 90, last: 44}}},
+		{"holds while a shorter text still has the place", []step{{press: "pgup", last: 40}, {lines: 47, last: 40}, {lines: 90, last: 40}, {press: "pgdown", last: 49}}},
 		{"follows a text that starts again", []step{
-			{press: "pgup", last: 44}, {reset: true, lines: 3, last: 2}, {lines: 30, last: 29}, {lines: 100, last: 99}}},
+			{press: "pgup", last: 40}, {reset: true, lines: 3, last: 2}, {lines: 30, last: 29}, {lines: 100, last: 99}}},
 		{"follows a text that starts again, from the start", []step{{press: "home", last: 9}, {reset: true, lines: 3, last: 2}, {lines: 30, last: 29}}},
 		{"follows what did not need scrolling", []step{{reset: true, lines: 5, last: 4}, {press: "up", last: 4}, {lines: 40, last: 39}}},
 	}
@@ -327,12 +329,12 @@ func TestANoticeThatDoesNotTail(t *testing.T) {
 	d := open(t, &modal.Notice[state]{Content: func(*ctx, int) (string, string, []string) {
 		return "Popup", "", slices.Repeat([]string{"line"}, n)
 	}})
-	d.RequireContains("14 more")
+	d.RequireContains("┘ rows 1-36 of 50 └")
 	d.Press("end")
-	d.RequireContains("0 more")
+	d.RequireContains("┘ rows 15-50 of 50 └")
 	n = 60
 	d.Tick()
-	d.RequireContains("10 more")
+	d.RequireContains("┘ rows 15-50 of 60 └")
 }
 
 // What a live pop-up shows while its save runs, or after it failed, fits every size too.
@@ -367,4 +369,240 @@ func TestLivePopUpsAtEverySize(t *testing.T) {
 			}
 		}
 	}
+}
+
+const (
+	address = "https://anna.local:8443"
+	instead = "In a larger window there is a code here, for the camera of a phone."
+)
+
+// openLink opens a notice, on a terminal with these glyphs. copied is what was last put on the
+// clipboard.
+func openLink(t *testing.T, glyphs dashygotui.GlyphMode, n *modal.Notice[state]) (d *dashtest.Driver, copied *string) {
+	t.Helper()
+	cfg := harness(n)
+	cfg.Glyphs, copied = glyphs, new(string)
+	cfg.Map.Hooks = append(cfg.Map.Hooks, dashygotui.Hook[state]{Msg: func(_ *ctx, msg tea.Msg) tea.Cmd {
+		if strings.Contains(fmt.Sprintf("%T", msg), "lipboard") {
+			*copied = fmt.Sprint(msg)
+		}
+		return nil
+	}})
+	d = dashtest.New(t, cfg, 120, 40)
+	d.Press("o")
+	return d, copied
+}
+
+// links is each address that a raw screen has a link to, with all the words that lead there.
+func links(raw string) map[string]string {
+	out := map[string]string{}
+	for _, part := range strings.Split(raw, "\x1b]8;")[1:] {
+		link, words, _ := strings.Cut(part, "\a")
+		if _, to, _ := strings.Cut(link, ";"); to != "" {
+			out[to] += dashtest.Plain(words)
+		}
+	}
+	return out
+}
+
+// coded reports whether the code for to is on a screen. A part of one is a mistake.
+func coded(t *testing.T, screen, to string, tty bool) bool {
+	t.Helper()
+	lines := qr.Lines(to, tty)
+	for _, l := range lines {
+		if some := strings.Contains(screen, "███"); some != strings.Contains(screen, dashtest.Plain(l)) {
+			t.Fatalf("a part of a code, or that of another address:\n%s", screen)
+		}
+	}
+	return len(lines) > 0 && strings.Contains(screen, "███")
+}
+
+func TestALinkComesChangesAndGoes(t *testing.T) {
+	to := ""
+	d, copied := openLink(t, dashygotui.GlyphsUnicode, &modal.Notice[state]{Title: "Log In", Lines: []string{"Open this:"}, Link: func(*ctx) string { return to }})
+	d.Press("y", "enter", "space") // nothing to copy, and it is a live pop-up already
+	d.RequireContains("Open this:", "┘ [Esc] Close └")
+	if *copied != "" || d.Contains("███") {
+		t.Errorf("copied %q, or drew a code, of no address", *copied)
+	}
+	long := "https://login.example.com/a?state=" + strings.Repeat("x-y", 60)
+	for _, now := range []string{address, " " + long + "\r\n", "https://a.b/c"} { // as a program prints it
+		to = now
+		d.Tick()
+		d.RequireContains("[y] Copy the link [Esc] Close")
+		d.RequireAbsent(instead)
+		clean := strings.TrimSpace(now)
+		if got := links(d.Raw()); len(got) != 1 || got[clean] != clean || !coded(t, d.Screen(), clean, false) {
+			t.Errorf("%q: the links are %q, and there is no code", clean, got)
+		}
+		if d.Press("y"); *copied != clean {
+			t.Errorf("copied %q, want %q", *copied, clean)
+		}
+		d.RequireContains("Open this:", "Copied, if your terminal allows it.")
+	}
+	for _, now := range []string{ // nothing to open: words. One that would lead to a part of itself is none, either
+		"not known yet", "https://bank.example@evil.example", "https://a.example/my file.pdf", "https://a.example/Acme_Inc.", "https://a.example/?t=abc)",
+	} {
+		to = now
+		d.Tick()
+		d.RequireContains(now, "[y] Copy the link")
+		d.RequireAbsent(instead)
+		if len(links(d.Raw())) > 0 || d.Contains("███") {
+			t.Errorf("%q is a link, or has a code", now)
+		}
+		if d.Press("y"); *copied != now {
+			t.Errorf("copied %q, want %q", *copied, now)
+		}
+	}
+	to = ""
+	d.Tick()
+	d.RequireContains("Open this:", "┘ [Esc] Close └")
+	d.RequireAbsent("evil")
+}
+
+// An address in the text can be clicked too, and nothing else comes with it. What Content returns
+// is drawn as it is.
+func TestAnAddressInTheTextOfANotice(t *testing.T) {
+	n := &modal.Notice[state]{Lines: []string{"See \x1b[31m" + address + "\x1b[m.\x1b]0;evil\a", "Or not."}}
+	d := open(t, n)
+	d.RequireContains("See "+address+".", "Or not.", "press [↵]") // it is no live pop-up for that
+	if got := links(d.Raw()); len(got) != 1 || got[address] != address || strings.Contains(d.Raw(), "evil") {
+		t.Errorf("the links are %q:\n%q", got, d.Raw())
+	}
+	n.Content = func(*ctx, int) (string, string, []string) { return "", "", []string{"See " + address} }
+	d.Tick()
+	d.RequireContains("See " + address)
+	if len(links(d.Raw())) > 0 {
+		t.Error("what Content returned was changed")
+	}
+}
+
+// The same in the text of every other pop-up. On the Linux console there is nothing to click on.
+func TestAnAddressInTheTextOfAPopUp(t *testing.T) {
+	text := "See \x1b[31m" + address + "\x1b[m.\x1b]0;evil\a"
+	for name, mod := range map[string]dashygotui.Modal[state]{
+		"Confirm": &modal.Confirm[state]{Lines: []string{"Sure?", text}},
+		"Typed":   &modal.Typed[state]{Lines: []string{"Sure?", text}, Word: "YES"},
+		"Edit":    &modal.Edit[state]{Help: text},
+		"Choice":  &modal.Choice[state]{Help: text, Items: entries(3)},
+		"Slider":  &modal.Slider[state]{Help: text, Max: 3},
+	} {
+		for _, glyphs := range []dashygotui.GlyphMode{dashygotui.GlyphsUnicode, dashygotui.GlyphsTTY} {
+			cfg := harness(mod)
+			cfg.Glyphs = glyphs
+			d := dashtest.New(t, cfg, 80, 24)
+			d.Press("o")
+			d.RequireContains("See " + address + ".")
+			want := map[string]string{address: address}
+			if glyphs == dashygotui.GlyphsTTY {
+				want = map[string]string{}
+			}
+			if got := links(d.Raw()); !maps.Equal(got, want) || strings.Contains(d.Raw(), "evil") {
+				t.Errorf("%s, glyphs %v: the links are %q, want %q:\n%q", name, glyphs, got, want, d.Raw())
+			}
+		}
+	}
+}
+
+// The application's y stays its own, and the border does not promise another one.
+func TestALinkBesideAKeyOfTheApplicationsOwn(t *testing.T) {
+	ran := 0
+	own := []shortcut{{Key: "y", Label: "Yes", Do: func(*ctx) { ran++ }}, {Key: "n", Label: "No", Do: func(*ctx) {}}}
+	d, copied := openLink(t, dashygotui.GlyphsUnicode, &modal.Notice[state]{Keys: func(*ctx) []shortcut { return own[:1] }, Link: func(*ctx) string { return address }})
+	d.RequireContains("┘ [y] Yes [Esc] Close └")
+	if d.Press("y"); ran != 1 || *copied != "" || own[1].Label != "No" {
+		t.Errorf("ran %d times, copied %q, the application's keys are %v", ran, *copied, own)
+	}
+}
+
+// Whatever the size, the address and all of the text can be read. Where there is little room the
+// code goes first, whole, then the sentence in its place, and then the text scrolls above the
+// address, which scrolls only when it is itself too long.
+func TestALinkAtEverySize(t *testing.T) {
+	onlyWords := func(r rune) rune { // without what is beside them on the screen
+		if r <= ' ' || r > '~' || r == '#' {
+			return -1
+		}
+		return r
+	}
+	longer := address + "/a/0123456789abcdef-0123456789abcdef"
+	d, _ := openLink(t, dashygotui.GlyphsTTY, &modal.Notice[state]{Link: func(*ctx) string { return longer }})
+	d.RequireContains("│ " + text.Pad(longer, 64) + " │") // the box is wider than its Width only for a code
+	seen := map[string]int{}
+	for _, glyphs := range []dashygotui.GlyphMode{dashygotui.GlyphsUnicode, dashygotui.GlyphsTTY} {
+		tty := glyphs == dashygotui.GlyphsTTY
+		for i, to := range []string{address, longer, longer + strings.Repeat("0123456789", 9), longer + strings.Repeat("0123456789", 20)} {
+			if tty && i > 1 {
+				continue
+			}
+			for _, lines := range []int{0, 1, 7, 60} {
+				n := &modal.Notice[state]{Tail: lines == 7, Link: func(*ctx) string { return to }}
+				for l := range lines {
+					n.Lines = append(n.Lines, fmt.Sprintf("line-%d.", l))
+				}
+				d, _ := openLink(t, glyphs, n)
+				for _, size := range [][2]int{{40, 10}, {50, 60}, {80, 21}, {80, 24}, {100, 60}} {
+					d.Resize(size[0], size[1])
+					d.Press("home")
+					raw := d.Raw()
+					screen := dashtest.Plain(raw)
+					what := fmt.Sprintf("%s at %v, %d lines, address %d:\n%s", glyphs, size, lines, i, screen)
+					code, sentence := coded(t, screen, to, tty), strings.Contains(screen, "In a larger")
+					whole, all := strings.Contains(strings.Map(onlyWords, screen), to), strings.Count(screen, "line-") == lines
+					seen[fmt.Sprintf("code %v, sentence %v, all %v", code, sentence, all)]++
+					switch {
+					case !whole && i < 2:
+						t.Fatalf("the address is not whole: %s", what)
+					case lines > 0 && !strings.Contains(screen, "line-0."):
+						t.Fatalf("the text cannot be read: %s", what)
+					case !code && i < 2 && lines < 60 && size[0] == 100:
+						t.Fatalf("there is room for a code: %s", what)
+					case (code || sentence) && (!whole || !all) || code && sentence:
+						t.Fatalf("the code, or the sentence, takes the room of the rest: %s", what)
+					case !tty && whole && links(raw)[to] != to, tty && strings.Contains(raw, "\x1b]"):
+						t.Fatalf("not the link that it should have: %s", what)
+					}
+					d.Press("end")
+					end := d.Screen()
+					if i < 2 && lines > 0 && !strings.Contains(end, fmt.Sprintf("line-%d.", lines-1)) || !strings.Contains(strings.Map(onlyWords, end), to[max(len(to)-60, 0):]) {
+						t.Fatalf("the end cannot be read: %s", end)
+					}
+					for y, l := range strings.Split(end, "\n") {
+						if text.Width(l) != size[0] {
+							t.Fatalf("row %d is %d wide: %s", y, text.Width(l), what)
+						}
+					}
+				}
+			}
+		}
+	}
+	if len(seen) != 4 { // the code; the sentence; neither, with all of the text and with a part of it
+		t.Errorf("seen: %v", seen)
+	}
+}
+
+// The address holds still while the text above it grows: a user is about to click on it.
+func TestALinkBelowATextThatGrows(t *testing.T) {
+	n := &modal.Notice[state]{Tail: true, Lines: []string{"line-0."}, Link: func(*ctx) string { return address }}
+	d, _ := openLink(t, dashygotui.GlyphsUnicode, n)
+	d.Resize(80, 24)
+	if !coded(t, d.Screen(), address, false) {
+		t.Fatalf("no code:\n%s", d.Screen())
+	}
+	var at []int
+	for l := 1; l < 60; l++ {
+		n.Lines = append(n.Lines, fmt.Sprintf("line-%d.", l))
+		d.Tick()
+		d.RequireContains(address, fmt.Sprintf("line-%d.", l))
+		at = append(at, slices.IndexFunc(d.Lines(), func(l string) bool { return strings.Contains(l, address) }))
+	}
+	if at = slices.Compact(at); len(at) > 6 { // it moves when the code goes, and when the box gets higher
+		t.Errorf("the address was in the rows %d", at)
+	}
+	if line := d.Lines()[at[len(at)-1]]; strings.Contains(line, "■") {
+		t.Errorf("the scroll bar is beside the address, which does not scroll: %s", line)
+	}
+	d.Press("pgup")
+	d.RequireContains("line-42.", address, "26-43 of 60")
+	d.RequireAbsent("line-43.")
 }

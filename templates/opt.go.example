@@ -15,5 +15,6 @@ import "example.com/yourapp/dashboard"
 // after the label. Its number and its hotkey are given by the map.
 var myFeatureOpt = dashboard.Option{
 	Label: "My Feature",
+	Help:  "Say here what the user gets from it, in a sentence or two.",
 	Do:    func(c *dashboard.Ctx) { c.Flash("My Feature ran") },
 }

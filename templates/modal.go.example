@@ -15,6 +15,7 @@ import (
 // Edit, Confirm, Typed, Notice, Choice and Slider.
 var myFeatureModalOpt = dashboard.Option{
 	Label: "My Feature",
+	Help:  "Say here what the user gets from it, in a sentence or two.",
 	Modal: func(*dashboard.Ctx) dashboard.Modal { return &myFeatureModal{} },
 }
 

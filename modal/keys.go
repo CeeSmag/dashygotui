@@ -11,6 +11,8 @@ import (
 
 	"github.com/CeeSmag/dashygotui"
 	"github.com/CeeSmag/dashygotui/internal/keylabel"
+	"github.com/CeeSmag/dashygotui/internal/scroll"
+	"github.com/CeeSmag/dashygotui/theme"
 )
 
 // action is what a key does in a pop-up.
@@ -21,13 +23,25 @@ const (
 	actAccept
 	actCancel
 	actType // a character for a text field, or an entry's number
-	actUp
+	actFind // look for something in a list
+	actUp   // the movement keys, in the order of package scroll; see moves
 	actDown
+	actPageUp
+	actPageDown
 	actFirst
 	actLast
 	actTaken // used by the dashboard before the pop-up sees it
 	actOwn   // one of the application's keys, see [Notice.Keys]
+	actMore  // go on in a text that has not been read, see [question]
 )
+
+// moves is the movement that a stands for, or scroll.None.
+func (a action) moves() scroll.Key {
+	if a < actUp || a > actLast {
+		return scroll.None
+	}
+	return scroll.Up + scroll.Key(a-actUp)
+}
 
 // rule gives some keys an action.
 type rule struct {
@@ -73,6 +87,11 @@ func (rs rules) first(b key.Binding, does action, def string) string {
 	return keylabel.First(rs.keys(b, does), def)
 }
 
+// upDown labels the keys that go up and down in the pop-up.
+func (rs rules) upDown(th *theme.Theme, k dashygotui.KeyMap) string {
+	return keylabel.Pair(th.G, rs.first(k.Up, actUp, "up"), rs.first(k.Down, actDown, "down"))
+}
+
 // back labels the key that cancels the pop-up.
 func (rs rules) back(k dashygotui.KeyMap) string {
 	return keylabel.Name(rs.first(k.Back, actCancel, "esc"))
@@ -82,27 +101,36 @@ func (rs rules) back(k dashygotui.KeyMap) string {
 func choiceRules(k dashygotui.KeyMap) rules {
 	return rules{
 		{actType, isDigit}, own(actAccept, "enter"), own(actCancel, "esc"),
-		bound(actUp, k.Up), bound(actDown, k.Down), bound(actFirst, k.Home), bound(actLast, k.End),
-		bound(actAccept, k.Select), bound(actCancel, k.Back),
-		own(actUp, "up", "k"), own(actDown, "down", "j"), own(actFirst, "home"), own(actLast, "end"),
-		own(actAccept, "space"), own(actCancel, "q"),
+		bound(actUp, k.Up), bound(actDown, k.Down), bound(actPageUp, k.PageUp), bound(actPageDown, k.PageDown),
+		bound(actFirst, k.Home), bound(actLast, k.End), bound(actAccept, k.Select), bound(actCancel, k.Back),
+		bound(actFind, k.Find),
+		own(actUp, "up", "k"), own(actDown, "down", "j"), own(actPageUp, "pgup"), own(actPageDown, "pgdown"),
+		own(actFirst, "home"), own(actLast, "end"), own(actAccept, "space"), own(actCancel, "q"),
 	}
 }
 
-// confirmRules are the keys of a [Confirm]. Select is not among them: what a
+// confirmRules are the keys of a [Confirm]. Select goes on in its text and never accepts: what a
 // confirmation guards takes a deliberate Enter or y.
 func confirmRules(k dashygotui.KeyMap) rules {
-	return rules{own(actAccept, "enter", "y"), own(actCancel, "esc", "n"), bound(actCancel, k.Back), own(actCancel, "q")}
+	return rules{
+		own(actAccept, "enter", "y"), own(actCancel, "esc", "n"),
+		bound(actUp, k.Up), bound(actDown, k.Down), bound(actPageUp, k.PageUp), bound(actPageDown, k.PageDown),
+		bound(actFirst, k.Home), bound(actLast, k.End), bound(actCancel, k.Back), bound(actMore, k.Select),
+		own(actUp, "up", "k"), own(actDown, "down", "j"), own(actPageUp, "pgup"), own(actPageDown, "pgdown"),
+		own(actFirst, "home"), own(actLast, "end"), own(actCancel, "q"),
+	}
 }
 
-// sliderRules are the keys of a [Slider]; up is more and down is less.
+// sliderRules are the keys of a [Slider]; up is more and down is less. The page keys scroll
+// its text.
 func sliderRules(k dashygotui.KeyMap) rules {
 	return rules{
 		own(actAccept, "enter"), own(actCancel, "esc"), own(actUp, "+", "="), own(actDown, "-"),
 		bound(actDown, k.Left), bound(actUp, k.Right), bound(actDown, k.Down), bound(actUp, k.Up),
+		bound(actPageUp, k.PageUp), bound(actPageDown, k.PageDown),
 		bound(actFirst, k.Home), bound(actLast, k.End), bound(actCancel, k.Back),
-		own(actDown, "left", "down", "h"), own(actUp, "right", "up", "l"), own(actFirst, "home"), own(actLast, "end"),
-		own(actCancel, "q"),
+		own(actDown, "left", "down", "h"), own(actUp, "right", "up", "l"), own(actPageUp, "pgup"), own(actPageDown, "pgdown"),
+		own(actFirst, "home"), own(actLast, "end"), own(actCancel, "q"),
 	}
 }
 
@@ -134,10 +162,16 @@ func editRules(k dashygotui.KeyMap) rules { return fieldRules(k, "esc", "ctrl+b"
 func typedRules(k dashygotui.KeyMap) rules { return fieldRules(k, "esc") }
 
 // fieldRules are the keys of a pop-up with a text field: a key that types or
-// edits always does that, whatever it is bound to. closers are the pop-up's
-// own cancel keys.
+// edits always does that, whatever it is bound to. Up and down do neither in a field of one
+// line. They scroll the text above it, whatever they are bound to: a mouse wheel sends them.
+// closers are the pop-up's own cancel keys.
 func fieldRules(k dashygotui.KeyMap, closers ...string) rules {
-	return rules{own(actAccept, "enter"), own(actCancel, closers...), {actType, isFieldKey}, bound(actCancel, k.Back)}
+	return rules{
+		own(actAccept, "enter"), own(actCancel, closers...), own(actUp, "up"), own(actDown, "down"), {actType, isFieldKey},
+		bound(actUp, k.Up), bound(actDown, k.Down), bound(actPageUp, k.PageUp), bound(actPageDown, k.PageDown),
+		bound(actFirst, k.Home), bound(actLast, k.End), bound(actCancel, k.Back),
+		own(actPageUp, "pgup"), own(actPageDown, "pgdown"),
+	}
 }
 
 func isDigit(name string) bool { return len(name) == 1 && name[0] >= '0' && name[0] <= '9' }

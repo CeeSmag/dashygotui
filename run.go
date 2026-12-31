@@ -15,8 +15,9 @@ import (
 // larger program or driving from tests (see the dashtest package). Most
 // applications call [Dashboard.Run] instead.
 //
-// ctx cancels the dashboard's background work (polls and tasks). A program that embeds the
-// model decides for itself how long to wait for that when it ends; [Dashboard.Run] waits.
+// ctx cancels the dashboard's background work (polls and tasks), but for a job that must
+// finish. A program that embeds the model decides for itself how long to wait for that when it
+// ends; [Dashboard.Run] waits.
 func (d *Dashboard[S]) Model(ctx context.Context) tea.Model { return newModel(ctx, d) }
 
 // Run shows the dashboard full-screen and blocks until the user quits or ctx is
@@ -26,10 +27,25 @@ func (d *Dashboard[S]) Model(ctx context.Context) tea.Model { return newModel(ct
 //
 // A quit the user asked for, and a cancelled ctx, are not errors.
 //
+// A user who quits while something is under way that they know of is asked first, and can wait
+// for its end; see [Context.RunTask]. A cancelled ctx, and a signal that ends the program,
+// ask nobody.
+//
 // Quitting cancels the ctx of every task that is under way. Run then gives them a second to
 // return, with the terminal back to normal already: the program may end right after Run, and
 // a command that a task has started would live on, because nobody had told it to stop. With
 // no task under way Run returns at once.
+//
+// A job that must finish (stdaddons.Job.MustFinish) is not told to stop, and Run returns only
+// after it has ended, however long that takes.
+//
+// Closing the terminal sends the program a signal that ends it at once, tasks and all. To have
+// it stop them as quitting does, and to let a job finish that must, turn that signal into a
+// cancelled ctx in main:
+//
+//	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGHUP)
+//	defer stop()
+//	info, err := d.Run(ctx)
 func (d *Dashboard[S]) Run(ctx context.Context) (ExitInfo, error) { return d.runWith(ctx) }
 
 // tasksEnd is how long Run waits for the tasks that are under way when the user quits.
@@ -43,6 +59,7 @@ func (d *Dashboard[S]) runWith(ctx context.Context, opts ...tea.ProgramOption) (
 	final, err := d.show(m, append(opts, tea.WithContext(ctx)))
 	cancel()
 	m.working.wait(tasksEnd)
+	m.finishing.wait(0)
 
 	last := m
 	if f, ok := final.(*model[S]); ok && f != nil {

@@ -26,7 +26,11 @@ The names in the samples:
 | keeps a value that your application needs, checks, or must keep secret | a setting with a [`Get` and a `Save`](#a-setting-saved-by-the-application) |
 | asks for something that is used once and is no setting: the name of a new user | an `Option` whose `Modal` is a [`modal.Edit`](#ask-for-a-text-and-use-it) |
 | opens a full screen, or a window with panels of its own | a [`View`](#open-a-view-from-a-row), a [subpage](#an-option-that-opens-a-window-a-subpage) |
+| opens a list of things, to look at each and do something with it | a `View` with a [`Table`](#show-a-list-of-things) |
 | leads the user through several of these | a [list of steps](#lead-the-user-through-a-setup) |
+
+A panel holds as many rows, and a page as many panels, as belong together: what does not fit
+[scrolls](ADDONS.md#pages-with-many-panels).
 
 A step of such a list is one of these rows too, with a `Status`: a setting for what the user
 decides, a job for what the computer does (it can do without the `Status`), and an option for the
@@ -47,18 +51,13 @@ overwrites: a folder that has a dashboard, or code where it would write, is refu
 
 ## Add a feature
 
-| Command | What it adds |
-| --- | --- |
-| `go tool dashygotui new opt restart` | a row that does something |
-| `go tool dashygotui new job backup` | a row for work that takes a while |
-| `go tool dashygotui new setting notify` | a row that is a saved setting |
-| `go tool dashygotui new widget network` | a panel that shows something |
-| `go tool dashygotui new view history` | a full screen, opened from a row |
-| `go tool dashygotui new subpage tools` | a window with panels of its own |
-| `go tool dashygotui new steps setup` | things to be done in order, and a window that leads through them |
+`go tool dashygotui new job backup` writes one file and prints its line for the map. The kinds
+are `opt`, `job`, `setting`, `widget`, `view`, `table`, `subpage`, `steps`, and `modal`,
+`shortcut`, `hook`, `page` and `map`.
 
-Each writes one file and prints its line for the map. A job and a setting are rows, so their
-file is `<name>_opt.go`. A list of steps is a piece of the map: a function in a
+A job and a setting are rows, so their file is `<name>_opt.go`, and a table is a view,
+`<name>_view.go`. What is inside a window begins with the window's name: `new setting diag_limit`
+writes `diag_limit_subopt.go`. A list of steps is a piece of the map: a function in a
 `<name>_map.go`, never a variable.
 
 ## Place a feature
@@ -115,7 +114,7 @@ func diagPage() dashboard.Page {
 Place it as a row, with its hotkey: `dashboard.Hotkey{Key: "d", Hint: "Diagnostics",
 Item: diagPage()}`. The window's title is the option's label; it numbers its own
 rows from 1, its rows' hotkeys work only inside it, and Back returns.
-`dashygotui new subpage diag` and `dashygotui new subopt diag_logs` write the files.
+`dashygotui new subpage diag`, `new subopt diag_checkhealth` and `new job diag_scan` write the files.
 
 ## Say how a row stands
 
@@ -174,6 +173,9 @@ variables.
 `Do: func(c *dashboard.Ctx) { c.Flash("done") }`, on an option or a shortcut. Use
 `Run` only when you must return a `tea.Cmd`.
 
+What went wrong goes to `c.FlashError("Could not reach " + host)`, and with an `err` at hand to
+`c.FlashResult("Saved.", err)`, which says either. The user can read each again with `!`.
+
 ## Show a pop-up from a row or a key
 
 `Modal: func(c *dashboard.Ctx) dashboard.Modal { return &modal.Confirm[State]{...} }`
@@ -218,6 +220,18 @@ after a save: `OnSaved: func(c *dashboard.Ctx, _ string) tea.Cmd { c.PopModal();
 ```
 
 Leave a key out while it makes no sense. Add `Tail: true` for text that grows.
+
+## Show an address to open, here or on a phone
+
+```go
+var openOpt = dashboard.Option{Label: "Open It on a Phone", Modal: func(c *dashboard.Ctx) dashboard.Modal {
+	return &modal.Notice[State]{Title: "Open It on a Phone", Lines: []string{"Open this address on a phone in your home:"},
+		Link: func(c *dashboard.Ctx) string { return c.State().Address }}
+}}
+```
+
+It can be clicked, `y` copies it, and it is a QR code where there is room for one. Return `""`
+while there is no address. [More](ADDONS.md#an-address-to-open)
 
 ## A key that asks "Stop and exit?", also while the user is typing
 
@@ -268,24 +282,28 @@ var addressSetting = stdaddons.Text[State]{Label: "Address",
 ```
 
 An error from `Save` is shown beside what was typed, so it is the validation too. The
-message is for the footer; with `""` it is "Parallel Jobs set to 8." To show more in the
+message is for the footer; with `""` it is "Parallel Jobs: 8." To show more in the
 row than the value, add a `Status`.
 
 - **A password:** `Secret: true, Repeat: true` on a `Text`, with a `Save` that puts it where
-  a password belongs. It needs no `Get`. A `Status` says whether there is one. Not with a
-  `Key`: `Secret` hides it on the screen, but the `Store` writes it to the settings file as it
+  a password belongs. Say in `Validate` what is wrong with it, so that a bad one is refused
+  before it is typed a second time. It needs no `Get`. A `Status` says whether there is one.
+  Not with a `Key`: `Secret` hides it on the screen, but the `Store` writes it to the settings file as it
   was typed.
 - **Automatic, or a value of the user's own:** `Items: []modal.Item{{Label: "Automatic", Value: "auto"}}`
-  and `Own: modal.Item{Label: "Another...", Detail: "A number from 1 to 64"}` on a `Pick`. It is
-  `Save` that checks what was typed. With a `Key` any text is taken.
+  and `Own: modal.Item{Label: "Another...", Detail: "A number from 1 to 64"}` on a `Pick`. Its
+  `Validate: func(v string) error {...}` checks what was typed.
 - **Choices found at run time:** `Rows: func(c *dashboard.Ctx) []modal.Item { return c.State().Cameras() }`
   instead of `Items`.
+- **Hundreds of choices:** nothing to do. `/` finds one by the words in its `Label` or `Detail`,
+  and "current" finds the one that is chosen.
 - **Ask before some values:** `Ask`, as in "Ask before a value is saved". It gets the new value.
 
 ## Run something in the background
 
 `return c.RunTask("tag", "Working...", func(ctx context.Context) (string, error) {...})`.
-The message it returns is shown in the footer. Until then the row shows a spinner and
+The message it returns is for success, and is shown in the footer. With an error only the error
+is, so `return "Installed.", s.Install(ctx)` is right. Until then the row shows a spinner and
 cannot be run again. Never `go func()`.
 
 ## Do something that takes a while, in view
@@ -299,6 +317,29 @@ The row shows `[63% 0:42]`. Opened again it shows what `BackUp` writes to
 `logs.TaskOutput(ctx)`, and x stops it there. When it fails, that opens by itself with the
 reason. Add a `Status` for a thing that is done or not, and `Changes` for what the user must
 know and accept first.
+
+## Leave after an update
+
+An application that replaces itself must not be stopped halfway, and has to be started again:
+
+```go
+var updateOpt = stdaddons.Job[State]{Label: "Install the Update",
+	Changes:    func(s State) []string { return []string{"Installs version " + s.Newest + " and closes the dashboard."} },
+	Work:       func(ctx context.Context, s State) (string, error) { return s.Update(ctx) },
+	MustFinish: true,
+	OnSuccess:  func(c *dashboard.Ctx, message string) tea.Cmd { return c.Quit("updated", message) }}
+```
+
+`Run` returns `ExitInfo{Reason: "updated", Message: message}` to `main`, which prints the message
+or starts the new version. While something else is under way the dashboard waits for that first.
+In a list of steps it waits for the rest of the list. When the update fails, the dashboard stays
+and shows why.
+
+`MustFinish` keeps the user from stopping it, and `Run` from returning before its end. For a
+closed terminal that takes the line with `SIGHUP` in `main`
+([why](ADDONS.md#leaving-while-something-runs)), and a command in a group of its own, as
+[below](#stop-a-command-and-what-it-has-started). Give `s.Update` a time limit where it can hang:
+`ctx, stop := context.WithTimeout(ctx, 20*time.Minute)`.
 
 ## Run a command with its output in view
 
@@ -439,11 +480,13 @@ cmd.Cancel = func() error { return exec.Command("sudo", "-n", "kill", strconv.It
 
 Quitting cancels every task as well, and waits for them for a second at most. So the command
 gets its signal, but one that needs longer to clean up finishes that alone, and one that does
-not listen lives on.
+not listen lives on, until it writes something that nobody reads any more. The user is asked
+before that, and can wait for its end. A closed terminal does the same as quitting when `main`
+[catches it](ADDONS.md#leaving-while-something-runs).
 
 ## Lead the user through a setup
 
-Rows to be done in order, and a window that does it with the user: a `steps.List` in the map.
+Things to be done in order, and a window that does them with the user: a `steps.List` in the map.
 The `Server` is that of [An application with a service](#an-application-with-a-service).
 
 ```go
@@ -460,7 +503,7 @@ var nameSetting = stdaddons.Text[dashboard.State]{
 ```
 
 The label of a step says what to do. Then let `Save` return the message for the footer, as
-here: without one it would be "Name the Server saved."
+here: without one it would be "Name the Server: saved."
 
 ```go
 // tools_opt.go: a step that the computer does, a job.
@@ -477,6 +520,18 @@ var toolsJob = dashboard.Job{
 ```
 
 ```go
+// start_opt.go: a step that does something at once. The ID is for a second row.
+var startOpt = dashboard.Option{
+	ID: "start", Label: "Start the Server",
+	Help:   "Your family can open it then.",
+	Status: func(s dashboard.State) dashygotui.Status { return s.Has(s.Address, "Stopped") },
+	Run: func(c *dashboard.Ctx) tea.Cmd {
+		return c.RunTask("start", "Starting the server...", c.State().Server.Start)
+	},
+}
+```
+
+```go
 // setup_opt.go: the row that opens the window.
 var setupOpt = dashboard.Option{Label: "Set This Machine Up", Opens: "setup"}
 ```
@@ -484,12 +539,12 @@ var setupOpt = dashboard.Option{Label: "Set This Machine Up", Opens: "setup"}
 ```go
 // setup_map.go: the list, which places its steps, and the page it is on.
 func setupSteps() dashboard.Steps {
-	return dashboard.Steps{ID: "setup", Title: "Set Up", Items: []dashboard.Addon{nameSetting, toolsJob}}
+	return dashboard.Steps{ID: "setup", Title: "Set Up", Items: []dashboard.Addon{nameSetting, toolsJob, startOpt}}
 }
 
 func setupPage() dashboard.Page {
 	return dashboard.Page{Title: "Setup", Badge: setupSteps().Badge, Panels: []dashboard.Panel{
-		{Title: "Setup", Items: []dashboard.Addon{setupOpt, setupSteps()}}, // [1], and [2] [3] for the steps
+		{Title: "Setup", Items: []dashboard.Addon{setupOpt, setupSteps()}}, // [1], and [2] to [4] for the steps
 	}}
 }
 ```
@@ -513,7 +568,26 @@ func (State) Admin(ctx context.Context) error {
 
 `ToneMuted` makes a step optional. To start in the window while there is something to set up,
 set `StartView` in `dashboard.Config`: see [Start in a view](#start-in-a-view). Opened again
-later, the same list is a check-up.
+later, the same list is a check-up. [How to test it](ADDONS.md#testing-a-list-of-steps).
+
+## A row in two places
+
+The map places a feature once, but the name of the server is a step of the setup and a setting,
+and its start is a step and a row on the first page. There are two ways:
+
+- **Place the steps where their rows belong.** `setupSteps()` in a panel of the settings window
+  is those settings, and the row with `Opens: "setup"` leads through them from any page. The
+  steps keep their file names there.
+- **Give the feature an `ID`, and run it from a second row** in a file of its own:
+
+```go
+// menu_start_opt.go
+var menuStartOpt = dashboard.Option{
+	Label:  "Start the Server",
+	Status: func(s dashboard.State) dashygotui.Status { return s.Has(s.Address, "Stopped") },
+	Run:    func(c *dashboard.Ctx) tea.Cmd { return c.RunRow("start") },
+}
+```
 
 ## Ask for a text and use it
 
@@ -543,10 +617,11 @@ stdaddons.DirBrowser[State]{
 }
 ```
 
-Enter opens, Space selects the highlighted directory, Ctrl+B goes up, Ctrl+S
+Enter opens, Space selects the highlighted directory, Ctrl+B goes up, Ctrl+S or `/`
 opens a search bar above the panels, Ctrl+H toggles dot-directories (hidden by
 default), letters jump, Ctrl+D creates a folder, q closes, whatever `Config.Keys`
-binds. While searching, letters, digits and Space type; Ctrl+S again keeps the filter
+binds. While searching, letters, digits and Space type, and the names with all of the
+words are left, in any order and without regard to accents; Ctrl+S again keeps the filter
 and gives Space back. Ctrl+Enter selects in both modes where the terminal can tell it
 from Enter. Keys are shown in a right-hand panel.
 
@@ -561,6 +636,50 @@ counted in the background. A count that was cut off ends in `+`: `10000+`.
 `View{Follow: true, Body: ...}` is a scrolling log that starts at the newest row and
 holds your place. `Scroll: true` scrolls from the top; add `Framed: true` for a
 panel with the scroll position in its border. `Body` is given the size to fill.
+
+## Show a list of things
+
+```go
+var usersView = dashboard.View{ID: "users", Title: "Users", Table: dashboard.Table[dashboard.User]{
+	Rows: func(s dashboard.State) []dashboard.User { return s.Users }, // a list that is there already
+	Key:  func(u dashboard.User) string { return u.Name },
+	Columns: []dashygotui.Column[dashboard.User]{ // the most important first
+		{Title: "Name", Text: func(u dashboard.User) string { return u.Name }},
+		{Title: "Files", Right: true, Text: func(u dashboard.User) string { return strconv.Itoa(u.Files) }},
+	},
+}}
+```
+
+As a panel of a page: `dashboard.Widget{Title: "Users", Table: ...}`. Moving, finding with `/`,
+the columns that fit and a pop-up with all of a thing are there. Not a `Body` that draws rows
+and a cursor itself. More in [Tables](ADDONS.md#tables).
+
+## Do something with a thing in a list
+
+```go
+Keys: func(_ *dashboard.Ctx, u dashboard.User) []dashboard.Shortcut {
+	return []dashboard.Shortcut{{Key: "x", Label: "Remove", Tone: dashygotui.ToneDanger,
+		Ask: func(*dashboard.Ctx) dashboard.Modal {
+			return &modal.Confirm[dashboard.State]{Title: "Remove " + u.Name + "?", Accept: "Remove"}
+		},
+		Run: func(c *dashboard.Ctx) tea.Cmd {
+			s := c.State()
+			return c.RunTask("remove", "Removing...", func(ctx context.Context) (string, error) { return s.Remove(ctx, u.Name) })
+		}}}
+},
+```
+
+A field of the `Table`. The keys work in the pop-up that Enter opens, which names them. Leave out
+one that makes no sense for `u` as it is now, or for the state, which the context has. One that
+the user would look for says why not:
+
+```go
+if c.State().Running {
+	return []dashboard.Shortcut{{Key: "x", Label: "Remove", Modal: func(*dashboard.Ctx) dashboard.Modal {
+		return &modal.Notice[dashboard.State]{Title: "Not Now", Lines: []string{"Stop the server first."}}
+	}}}
+}
+```
 
 ## Show numbers in a panel
 
@@ -595,15 +714,15 @@ in every feature:
 ```go
 // dashboard/dashboard.go: the service goes in here, and through State to the features.
 type State struct {
-	Server      *server.Server
-	Name, Tools string
+	Server               *server.Server
+	Name, Tools, Address string
 }
 
 // poll reads a new State from srv.
 func poll(srv *server.Server) func(context.Context) (State, error) {
 	return func(ctx context.Context) (State, error) {
 		now, err := srv.Read(ctx)
-		return State{Server: srv, Name: now.Name, Tools: now.Tools}, err
+		return State{Server: srv, Name: now.Name, Tools: now.Tools, Address: now.Address}, err
 	}
 }
 
@@ -677,8 +796,23 @@ application is a field or a method of `State`: `c.State().Logger("net")`,
 `Shortcut{Key: "ctrl+q", Display: "Ctrl+Q", Tone: dashygotui.ToneDanger, Label: "Stop"}`;
 for a row, the map's `Hotkey{Key, Hint, Item}`. Tones follow the theme.
 
-When a key nothing handles is pressed, `Config.OnUnboundKey` can return a footer
-hint (`"Nothing on [z]. Use [Tab], [1-9], or [q]."`), or `""` to stay silent.
+With `Prio: -1` it is only on the help screen, for a key that the footer need not name.
+
+A key that nothing handles says "[z] does nothing here. ? for help, / to find." by itself.
+`Config.OnUnboundKey` can return another text, or `""` to stay silent.
+
+## Say what a row is for
+
+`Help: "Lets phones and computers in your home open your cloud. Nobody from outside gets in."`
+on the option, setting, job or page: one or two sentences about what it does for the person,
+not how. It stands below the rows while the row is highlighted, and on the help screen (`?`),
+which names the keys, too, without any code. See "Help for the user" in `ADDONS.md`.
+
+## Let the user find a row by its name
+
+Nothing to do: `/` lists every page, row and window, and Enter goes there without running
+anything. It also finds a row by the words in its `Help`. A view without a row is listed when a
+`Shortcut` opens it.
 
 ## Colour something
 

@@ -90,7 +90,7 @@ func TestEveryPageShowsWhatItDemonstrates(t *testing.T) {
 	}{
 		{"monitor", []string{"System", "TRAFFIC", "Network", "Activity", "CPU Waveforms", "ONLINE", "LIVE"}},
 		{"charts", []string{"Area & Sparkline", "Bars & Heat", "Trace & Mirror", "chart.Braille"}},
-		{"actions", []string{"Quick Actions", "[4 actions]", "Settings", "[persisted]", "Danger Zone", "things to do"}},
+		{"actions", []string{"Quick Actions", "[5 actions]", "Settings", "[persisted]", "Danger Zone", "things to do"}},
 		{"popups", []string{"Standard Pop-ups", "Custom Pop-ups", "from the modal package"}},
 		{"views", []string{"Full-screen Views", "Navigation", "Hooks & Tasks"}},
 		{"theme", []string{"Appearance", "Symbols", "Palette", "Solarized Dark", "ALL PALETTES"}},
@@ -108,14 +108,14 @@ func TestEveryPageShowsWhatItDemonstrates(t *testing.T) {
 
 func TestEveryOptionIsListedAndReachableByNumber(t *testing.T) {
 	numbers := []struct{ n, label string }{
-		{"1", "Run Backup"}, {"2", "Restart Service"}, {"3", "Export Report"},
+		{"1", "Run Backup"}, {"2", "Restart Service"}, {"3", "Export Report"}, {"5", "Install an Update"},
 		{"10", "Storage Limit"}, {"11", "Notifications"}, {"12", "API Token"}, {"13", "Region"},
 		{"14", "Alert Volume"}, {"15", "Hostname"}, {"90", "Reset All Settings"},
 		{"30", "Notice"}, {"31", "Notice (live content)"}, {"32", "Notice (scrolls)"}, {"33", "Confirm"},
 		{"34", "Confirm (acknowledge)"}, {"35", "Type to confirm"}, {"36", "Choice"}, {"37", "Slider"},
 		{"38", "Edit (with validation)"}, {"40", "Dice Roller"}, {"41", "Ping Host"}, {"42", "New Project"},
 		{"50", "Diagnostics"}, {"51", "Processes"}, {"52", "Logs"}, {"53", "Release Notes"}, {"54", "Event Stream"},
-		{"55", "Pick a Folder"}, {"56", "Practice Setup"},
+		{"55", "Pick a Folder"}, {"56", "Practice Setup"}, {"57", "Backups"},
 		{"60", "Jump to Charts"}, {"61", "Jump to Theme"}, {"62", "Jump to Monitor"},
 		{"70", "Simulate Alert"}, {"71", "Simulate Outage"}, {"72", "Run External Command"},
 		{"73", "Write Log Entries"},
@@ -146,8 +146,9 @@ func TestEveryOptionDoesSomethingVisible(t *testing.T) {
 		{"1", []string{"Backup finished."}},
 		{"2", []string{"Restart the service?", "Enter Restart"}},
 		{"3", []string{"Report", "Report generated at", "Top processes"}},
+		{"5", []string{"This will happen:", "The showcase ends when it is done."}},
 		{"10", []string{"Storage Limit", "Current: 50 GB"}},
-		{"11", []string{"Notifications off."}},
+		{"11", []string{"Notifications: off."}},
 		{"12", []string{"API Token", "hidden as you type"}},
 		{"13", []string{"Region", "us-east", "eu-central"}},
 		{"14", []string{"Alert Volume", "60 percent"}},
@@ -155,7 +156,7 @@ func TestEveryOptionDoesSomethingVisible(t *testing.T) {
 		{"90", []string{"Reset all settings?", "Type RESET"}},
 		{"30", []string{"About", "read-only card"}},
 		{"31", []string{"Live Status", "Uptime"}},
-		{"32", []string{"Changelog", "60 entries", "more"}},
+		{"32", []string{"Changelog", "60 entries", "rows 1-40 of 60"}},
 		{"33", []string{"Archive old logs?"}},
 		{"34", []string{"Heads up", "Enter/Esc Back"}},
 		{"35", []string{"Delete the archive?", "Type DELETE"}},
@@ -446,6 +447,24 @@ func TestProcessesViewSelectsSortsAndKills(t *testing.T) {
 	d.RequireContains("System")
 }
 
+// The backups are a table: one is found, looked at and deleted.
+func TestBackupsAreFoundOpenedAndDeleted(t *testing.T) {
+	d := newApp(t, store.NewMemory())
+	open(d, "57")
+	d.RequireContains("Backups", "[24 kept]", "✓ Good", "✗ Failed", "[/] Find here")
+	d.Press("/")
+	d.Type("usb failed")
+	d.RequireContains("3 of 24")
+	d.Press("enter")
+	d.RequireContains("Reason", "was not there when the backup was due", "[x] Delete")
+	d.Press("x", "enter")
+	d.RequireContains("The backup is deleted.", "Gone", "[23 kept]")
+	d.Press("esc", "down")
+	d.RequireContains("2 of 23")
+	d.Press("esc", "esc")
+	d.RequireContains("Full-screen Views")
+}
+
 func rowOf(d *dashtest.Driver, s string) string {
 	for _, l := range d.Lines() {
 		if strings.Contains(l, s) {
@@ -576,14 +595,14 @@ func TestCtrlCAsksThroughOnForceQuit(t *testing.T) {
 	}
 }
 
-func TestHelpShortcutWorksOnPagesOnly(t *testing.T) {
+// The help is the library's: what it says comes from the map.
+func TestTheHelpOfEveryPage(t *testing.T) {
 	d := newApp(t, store.NewMemory())
-	d.Press("?")
-	d.RequireContains("Keys", "Ctrl+Q", "stop the service")
-	d.Press("esc")
-	d.Press("d") // into a view
-	d.Press("?")
-	d.RequireAbsent("stop the service")
+	for _, about := range []string{"by the second", "numbers over time", "Nothing here is real", "Each kind of pop-up", "Full screens to open", "How the dashboard looks"} {
+		d.Press("?")
+		d.RequireContains("┐ Help: ", about, "Ctrl+Q")
+		d.Press("esc", "tab")
+	}
 }
 
 func TestResetEndsWithAReason(t *testing.T) {
@@ -678,6 +697,7 @@ func TestTTYModeIsConsoleSafeEverywhere(t *testing.T) {
 	steps["logs"] = func(d *dashtest.Driver) { open(d, "73"); d.Press("g") }
 	steps["notes"] = func(d *dashtest.Driver) { d.Press("n", "pgdown") }
 	steps["log tabs"] = func(d *dashtest.Driver) { open(d, "73"); d.Press("g", "c", "c") }
+	steps["a backup"] = func(d *dashtest.Driver) { open(d, "57"); d.Press("down", "enter") }
 	steps["process details"] = func(d *dashtest.Driver) { d.Press("p", "enter") }
 	for name, step := range steps {
 		t.Run(name, func(t *testing.T) {
@@ -719,6 +739,8 @@ func TestEverythingFitsEverySize(t *testing.T) {
 		"dice":        func(d *dashtest.Driver) { open(d, "40") },
 		"ping":        func(d *dashtest.Driver) { open(d, "41") },
 		"notice":      func(d *dashtest.Driver) { open(d, "32") },
+		"backups":     func(d *dashtest.Driver) { open(d, "57") },
+		"a backup":    func(d *dashtest.Driver) { open(d, "57"); d.Press("down", "enter") },
 	}
 	for name, setup := range scenarios {
 		for _, sz := range sizes {
@@ -970,7 +992,7 @@ func TestOpenWebHotkeyIsWrittenAsCtrlO(t *testing.T) {
 	d.RequireContains("Open Web UI (Ctrl+O)")
 	d.RequireAbsent("(ctrl+o)")
 	d.Press("ctrl+o")
-	d.RequireContains("Would open http://localhost:8080")
+	d.RequireContains("https://showcase.local:8443", "▄▄▄▄▄ ██", "[y] Copy the link [Esc] Close")
 }
 
 func TestStorageSaveChainsAReload(t *testing.T) {
@@ -1043,17 +1065,17 @@ func TestStdaddonsSettingsAreOneLineEach(t *testing.T) {
 	open(d, "16")
 	d.Type("90")
 	d.Press("enter")
-	d.RequireContains("Log Retention set to 90 days.", "[90 days]", "Restart the service?") // OnChange runs that row
+	d.RequireContains("Log Retention: 90 days.", "[90 days]", "Restart the service?") // OnChange runs that row
 	d.Press("esc")
 
 	open(d, "17")
 	d.Press("down", "enter")
-	d.RequireContains("Log Level set to warn.", "[warn]")
+	d.RequireContains("Log Level: warn.", "[warn]")
 
 	open(d, "18")
 	d.Type("Ada")
 	d.Press("enter")
-	d.RequireContains("Display Name saved.", "[Ada]")
+	d.RequireContains("Display Name: saved.", "[Ada]")
 
 	var days int
 	if ok, _ := st.Get("logs.retention_days", &days); !ok || days != 90 {
@@ -1138,4 +1160,14 @@ func TestPracticeSetupLeadsThroughItsSteps(t *testing.T) {
 		d.Advance(time.Second)
 	}
 	d.RequireContains("Nothing is left to do", "4/4 ready", "The practice server home is ready")
+}
+
+// The update is a job that ends the showcase, with a message for main to print.
+func TestAnUpdateEndsTheShowcase(t *testing.T) {
+	d := newAppWith(t, dashboard.Options{Store: store.NewMemory(), Pace: time.Microsecond})
+	open(d, "5")
+	d.Press("enter")
+	if !d.Quit() || d.Exit().Reason != "updated" || d.Exit().Message == "" {
+		t.Errorf("it has ended = %v with %+v", d.Quit(), d.Exit())
+	}
 }

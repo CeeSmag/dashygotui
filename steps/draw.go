@@ -7,12 +7,16 @@ import (
 	"strconv"
 	"strings"
 
+	"charm.land/bubbles/v2/key"
 	"charm.land/lipgloss/v2"
 
 	"github.com/CeeSmag/dashygotui"
 	"github.com/CeeSmag/dashygotui/chart"
+	"github.com/CeeSmag/dashygotui/internal/harmless"
 	"github.com/CeeSmag/dashygotui/internal/job"
 	"github.com/CeeSmag/dashygotui/internal/keylabel"
+	"github.com/CeeSmag/dashygotui/internal/link"
+	"github.com/CeeSmag/dashygotui/internal/qr"
 	"github.com/CeeSmag/dashygotui/panel"
 	"github.com/CeeSmag/dashygotui/text"
 	"github.com/CeeSmag/dashygotui/theme"
@@ -34,10 +38,12 @@ const (
 // pane is what the window says about the line under the cursor: a text, which scrolls when
 // it does not fit, and in the room that is left the end of what the step wrote.
 type pane struct {
+	th           *theme.Theme
 	title, badge string
 	lines        []string
 	output       []string // as the step wrote it
 	first        bool     // it comes before the list
+	will         int      // the line up to which it says what doing everything does, if it says that
 	cols, rows   int
 }
 
@@ -89,6 +95,7 @@ func (l *state[S]) layout(c *dashygotui.Context[S], size dashygotui.Size) (list 
 
 // body draws the window.
 func (l *state[S]) body(c *dashygotui.Context[S], size dashygotui.Size) []string {
+	l.unread(c) // what is drawn now is read
 	list, p := l.layout(c, size)
 	switch list.Rows {
 	case 0:
@@ -247,7 +254,7 @@ func (l *state[S]) symbol(c *dashygotui.Context[S], i int) (string, lipgloss.Sty
 
 // statusText is how step i stands, in words.
 func (l *state[S]) statusText(c *dashygotui.Context[S], i int) string {
-	return cmp.Or(text.OneLine(l.status(c, i).Text), map[bool]string{true: "done", false: "not known yet"}[l.good(c, i)])
+	return cmp.Or(harmless.Line(l.status(c, i).Text), map[bool]string{true: "done", false: "not known yet"}[l.good(c, i)])
 }
 
 // standing is what the list says after step i's label.
@@ -297,25 +304,25 @@ func (p *pane) say(style lipgloss.Style, apart bool, words string) {
 	if apart && len(p.lines) > 0 {
 		p.lines = append(p.lines, "")
 	}
-	for _, line := range text.Wrap(words, p.inner()) {
+	for _, line := range link.Wrap(p.th, words, p.inner()) {
 		p.lines = append(p.lines, style.Render(line))
 	}
 }
 
 // fields adds labels with what they say, which goes on below when it is long.
-func (p *pane) fields(th *theme.Theme, pairs ...[2]string) {
+func (p *pane) fields(pairs ...[2]string) {
 	var rows []panel.Field
 	for _, f := range pairs {
-		for _, line := range text.Wrap(f[1], max(p.inner()-panel.LabelWidth-1, 8)) {
+		for _, line := range link.Wrap(p.th, f[1], max(p.inner()-panel.LabelWidth-1, 8)) {
 			rows = append(rows, panel.Field{Label: f[0], Value: line})
 		}
 	}
-	p.lines = append(p.lines, panel.Fields(th, p.inner(), rows...)...)
+	p.lines = append(p.lines, panel.Fields(p.th, p.inner(), rows...)...)
 }
 
 // about is what the pane says when it is that large.
 func (l *state[S]) about(c *dashygotui.Context[S], cols, rows int) pane {
-	p := pane{cols: cols, rows: rows}
+	p := pane{th: c.Theme(), cols: cols, rows: rows}
 	switch {
 	case l.looking(c):
 		p.title = "One Moment"
@@ -341,13 +348,13 @@ func (l *state[S]) aboutStep(c *dashygotui.Context[S], p *pane, i int) {
 		p.first = true
 		p.lines = append(p.lines, l.meter(c, t, p.inner()))
 		if !t.Stopping && p.rows > 12 { // the footer names the key as well
-			p.say(th.Muted, false, "x stops it. You can leave this window: the work goes on.")
+			p.say(th.Muted, false, l.stopping(c, i)+" You can leave this window: the work goes on.")
 		}
 		return
 	case l.at == i && l.phase == proving:
 		p.first = true
 		p.say(th.Cyan, false, th.Spinner(c.Ticks())+" Done. Checking that it took effect...")
-		p.fields(th, fields...)
+		p.fields(fields...)
 		return
 	case why != "":
 		p.first = true
@@ -368,7 +375,7 @@ func (l *state[S]) aboutStep(c *dashygotui.Context[S], p *pane, i int) {
 	if !l.good(c, i) {
 		switch {
 		case s.acts:
-			fields = append(fields, [2]string{"Needs", "you: the list does not do this one by itself"})
+			fields = append(fields, [2]string{"Needs", "you: the list waits here until you press " + l.selectName(c)})
 		case s.job == nil:
 			fields = append(fields, [2]string{"Needs", "your answer"})
 		case s.job.Rights != nil:
@@ -381,7 +388,7 @@ func (l *state[S]) aboutStep(c *dashygotui.Context[S], p *pane, i int) {
 	if len(p.lines) > 0 {
 		p.lines = append(p.lines, "")
 	}
-	p.fields(th, fields...)
+	p.fields(fields...)
 	p.say(th.White, true, l.advice(c, i))
 }
 
@@ -442,6 +449,14 @@ func (l *state[S]) advice(c *dashygotui.Context[S], i int) string {
 	return enter + " " + does + " this step alone. Space leaves it out."
 }
 
+// address is the first one in what is next, to be opened and copied, or "".
+func (l *state[S]) address(c *dashygotui.Context[S]) string {
+	if all := link.Find(strings.Join(l.next(c), "\n")); len(all) > 0 {
+		return all[0]
+	}
+	return ""
+}
+
 // changes are the lines that say what step s will change.
 func (l *state[S]) changes(c *dashygotui.Context[S], s step[S]) []string {
 	if s.job == nil || s.job.Changes == nil {
@@ -476,7 +491,7 @@ func (l *state[S]) aboutAll(c *dashygotui.Context[S], p *pane) {
 		p.say(th.Amber, true, words)
 	case at >= 0:
 		p.title = "Under Way"
-		p.say(th.White, true, l.steps[at].label+" is being done. x stops it. You can leave this window: the work goes on.")
+		p.say(th.White, true, l.steps[at].label+" is being done. "+l.stopping(c, at)+" You can leave this window: the work goes on.")
 	case left > 0 && l.refused != nil:
 		p.say(th.Red, true, th.G.Cross+" Not started: "+text.OneLine(l.refused.Error()))
 		p.say(th.White, false, enter+" tries again. This will happen, in this order:")
@@ -506,6 +521,7 @@ func (l *state[S]) aboutAll(c *dashygotui.Context[S], p *pane) {
 			p.say(plain, true, after)
 		}
 		rights = l.order(c, p, at) && at < 0
+		p.will = len(p.lines)
 	}
 	var out []string
 	for i, s := range l.steps {
@@ -516,11 +532,19 @@ func (l *state[S]) aboutAll(c *dashygotui.Context[S], p *pane) {
 	if len(out) > 0 {
 		p.say(plain, true, "Left out: "+strings.Join(out, ", ")+". To include one, move to it and press Space.")
 	}
+	to := l.address(c)
+	if cols, rows := qr.Size(to, th.ASCII); rows > 0 && cols <= p.inner() && len(p.lines)+1+rows <= p.room() {
+		p.lines = append(append(p.lines, ""), qr.Lines(to, th.ASCII)...)
+	}
 	if rights {
 		p.say(plain, true, "If the administrator password is needed, you are asked for it once, at the start. Nothing shows while you type it.")
 	}
 	if left > 0 && at < 0 {
-		p.say(plain, true, "x stops the work at any time. What is done stays done.")
+		words := "x stops the work at any time. What is done stays done."
+		if slices.ContainsFunc(l.steps, func(s step[S]) bool { return s.job != nil && s.job.MustFinish }) {
+			words = "x stops the work, but not a step that must not be stopped halfway. What is done stays done."
+		}
+		p.say(plain, true, words)
 	}
 }
 
@@ -531,7 +555,7 @@ func (l *state[S]) order(c *dashygotui.Context[S], p *pane, at int) (rights bool
 	digits := len(strconv.Itoa(len(l.steps)))
 	indent := strings.Repeat(" ", digits+2)
 	add := func(first string, style lipgloss.Style, words string) {
-		for _, line := range text.Wrap(words, max(p.inner()-len(indent), 8)) {
+		for _, line := range link.Wrap(th, words, max(p.inner()-len(indent), 8)) {
 			p.lines = append(p.lines, first+style.Render(line))
 			first = indent
 		}
@@ -545,7 +569,7 @@ func (l *state[S]) order(c *dashygotui.Context[S], p *pane, at int) (rights bool
 		if s.job == nil {
 			words := "asks you"
 			if s.acts {
-				words = "you do this one"
+				words = "waits for you"
 			}
 			last, asks := &p.lines[len(p.lines)-1], th.Amber.Render(words)
 			if room := p.inner() - text.Width(asks); text.Width(*last) < room {
@@ -573,12 +597,18 @@ func (l *state[S]) hints(c *dashygotui.Context[S]) []dashygotui.Hint {
 			hs = append(hs, dashygotui.Hint{Key: key, Label: label, Tone: tone, Prio: prio})
 		}
 	}
-	hint(keylabel.Pair(g, keylabel.First(keylabel.Keys(k.Up), ""), keylabel.First(keylabel.Keys(k.Down), "")), "Move", 0, 40)
+	pair := func(a, b key.Binding) string {
+		return keylabel.Pair(g, keylabel.First(keylabel.Keys(a), ""), keylabel.First(keylabel.Keys(b), ""))
+	}
+	hint(pair(k.Up, k.Down), "Move", 0, 40)
 	if l.looking(c) {
 		return hs
 	}
 	hint(keylabel.Glyph(g, l.selectNames(c)[0]), l.does(c), 0, 96)
-	if l.starting(c) || (at >= 0 && !l.task(c, at).Stopping) {
+	switch {
+	case l.firm(c, at) && l.all:
+		hint("x", "Stop after it", dashygotui.ToneDanger, 95)
+	case !l.firm(c, at) && (l.starting(c) || at >= 0 && !l.task(c, at).Stopping):
 		hint("x", "Stop", dashygotui.ToneDanger, 95)
 	}
 	if i >= 0 && !l.good(c, i) && !l.task(c, i).Running() {
@@ -589,11 +619,13 @@ func (l *state[S]) hints(c *dashygotui.Context[S]) []dashygotui.Hint {
 		}
 	}
 	if l.wrote(c, i) {
-		hint("o", "Output", 0, 60)
+		hint("o", "Output", 0, 65)
 	}
 	if i < 0 && l.next(c) != nil {
-		hint("y", "Copy", 0, 60)
+		hint("y", "Copy", 0, 65)
 	}
+	hint(pair(k.PageUp, k.PageDown), "Scroll the text", 0, -1)
+	hint(pair(k.Home, k.End), "First, last step", 0, -1)
 	return hs
 }
 
@@ -612,6 +644,9 @@ func (l *state[S]) does(c *dashygotui.Context[S]) string {
 	case i >= 0 && l.steps[i].job == nil:
 		return "Do it"
 	case i < 0 && l.at < 0 && l.remaining(c) > 0 && !l.starting(c):
+		if l.unread(c) {
+			return "More"
+		}
 		return "Start"
 	case i < 0, l.starting(c), l.underWay(c) >= 0:
 		return ""

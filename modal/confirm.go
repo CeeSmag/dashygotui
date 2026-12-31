@@ -7,7 +7,9 @@ import (
 )
 
 // Confirm is a yes/no confirmation. Enter or y accepts; Esc, n, q or the
-// dashboard's Back key cancels.
+// dashboard's Back key cancels. Lines that do not all fit scroll with the arrow, page,
+// Home and End keys, and the border says which of them are on screen. Until the last one has been,
+// Enter, y and the Select keys go on a page, as the last row says, and nothing is accepted.
 type Confirm[S any] struct {
 	// Title is shown in the pop-up's top border.
 	Title string
@@ -26,12 +28,21 @@ type Confirm[S any] struct {
 	// OnCancel runs, with the modal already closed, when the user cancels.
 	// Optional.
 	OnCancel func(ctx *dashygotui.Context[S]) tea.Cmd
+
+	question
 }
 
 // HandleKey implements dashygotui.Modal.
 func (c *Confirm[S]) HandleKey(ctx *dashygotui.Context[S], msg tea.KeyPressMsg) tea.Cmd {
-	switch confirmRules(ctx.Keys()).action(msg.String()) {
-	case actAccept:
+	switch does := confirmRules(ctx.Keys()).action(msg.String()); does {
+	case actAccept, actMore:
+		if t := c.box(ctx, ctx.Size()); !c.read {
+			more(ctx, t)
+			return nil
+		}
+		if does == actMore {
+			return nil
+		}
 		var asked tea.Cmd
 		if c.Accept == "Back" { // it acknowledges; it accepts nothing
 			ctx.PopModal()
@@ -47,15 +58,20 @@ func (c *Confirm[S]) HandleKey(ctx *dashygotui.Context[S], msg tea.KeyPressMsg) 
 		if c.OnCancel != nil {
 			return c.OnCancel(ctx)
 		}
+	case actUp, actDown, actPageUp, actPageDown, actFirst, actLast:
+		scrollText(ctx, c.box(ctx, ctx.Size()), does)
 	}
 	return nil
 }
 
 // Render implements dashygotui.Modal.
 func (c *Confirm[S]) Render(ctx *dashygotui.Context[S], size dashygotui.Size) []string {
+	return c.box(ctx, size).draw(ctx.Theme(), size.Rows, ctx.ModalScroll())
+}
+
+func (c *Confirm[S]) box(ctx *dashygotui.Context[S], size dashygotui.Size) tall {
 	th := ctx.Theme()
 	w := width(size.Cols, 66)
-	body := wrapAll(c.Lines, w-4)
 	accept := c.Accept
 	if accept == "" {
 		accept = "Confirm"
@@ -65,11 +81,15 @@ func (c *Confirm[S]) Render(ctx *dashygotui.Context[S], size dashygotui.Size) []
 		cancel = "Back"
 	}
 	k := ctx.Keys()
-	back := confirmRules(k).back(k)
-	if accept == "Back" {
-		body = append(body, "", th.Muted.Render("Enter")+"/"+th.Muted.Render(back)+" Back")
-	} else {
-		body = append(body, "", keys(th, "Enter", accept, back, cancel))
+	rs := confirmRules(k)
+	back := rs.back(k)
+	hints := []string{th.Muted.Render("Enter") + "/" + th.Muted.Render(back) + " Back"}
+	if accept != "Back" {
+		hints = keyRows(th, w-4, "Enter", accept, back, cancel)
 	}
-	return popup(th, c.Title, "", w, size.Rows, body)
+	t := tall{title: c.Title, w: w, text: wrapAll(th, c.Lines, w-4), rest: append([]string{""}, hints...), by: rs.upDown(th, k)}
+	if c.read = c.read || accept == "Back"; c.read { // which accepts nothing
+		return t
+	}
+	return c.ask(th, t, size.Rows, ctx.ModalScroll(), hints, back, cancel)
 }

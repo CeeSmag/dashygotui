@@ -736,3 +736,77 @@ func names(ents []Entry) []string {
 	}
 	return out
 }
+
+// A page leaves one entry of the last one on screen, stops at the ends, and works while
+// searching too.
+func TestPagesInTheList(t *testing.T) {
+	t.Parallel()
+	const rows = 4 // of the list
+	n := New(numbered(t, 20))
+	for _, searching := range []bool{false, true} {
+		if searching {
+			_, _ = n.HandleKey("ctrl+s", rows)
+		}
+		for i, step := range []struct {
+			key  string
+			want int
+		}{
+			{"pgup", 0}, {"pgdown", 3}, {"PgDown", 6}, {"pgup", 3}, {"end", 19}, {"pgdown", 19}, {"down", 19}, {"pgup", 16},
+			{"home", 0}, {"up", 0},
+		} {
+			if _, ok := n.HandleKey(step.key, rows); !ok || n.Cursor() != step.want {
+				t.Errorf("searching %v, step %d: %s leads to %d, want %d", searching, i, step.key, n.Cursor(), step.want)
+			}
+		}
+		if n.Filter() != "" {
+			t.Errorf("moving typed %q", n.Filter())
+		}
+	}
+	empty := New(t.TempDir())
+	for _, k := range []string{"up", "down", "pgup", "pgdown", "home", "end"} {
+		if _, ok := empty.HandleKey(k, rows); !ok || empty.Cursor() != 0 {
+			t.Errorf("%s in an empty directory leads to %d", k, empty.Cursor())
+		}
+	}
+}
+
+func TestTheSearchFindsWords(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	for _, d := range []string{"Família 2025", "Photos of 2025", "Old Photos", "phone"} {
+		mustMkdir(t, filepath.Join(root, d))
+	}
+	for typed, want := range map[string]string{
+		"familia": "Família 2025", "2025 photos": "Photos of 2025", "PHOTO": "Old Photos|Photos of 2025", "photos old x": "", "": "Família 2025|Old Photos|phone|Photos of 2025",
+	} {
+		n := New(root)
+		_, _ = n.HandleKey("ctrl+s", 10)
+		for _, r := range typed {
+			_, _ = n.HandleKey(strings.Replace(string(r), " ", "space", 1), 10)
+		}
+		if got := strings.Join(names(n.Visible()), "|"); got != want || n.Len() != len(n.Visible()) {
+			t.Errorf("%q finds %q, want %q; Len is %d", typed, got, want, n.Len())
+		}
+	}
+}
+
+// The cursor stays on its directory while that is visible, whatever is typed or shown.
+func TestTheCursorStaysOnItsDirectory(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	for _, d := range []string{".cache", "a log", "books", "catalog", "log", "zoo"} {
+		mustMkdir(t, filepath.Join(root, d))
+	}
+	n := New(root)
+	for i, step := range []struct{ key, want string }{
+		{"end", "zoo"}, {"ctrl+h", "zoo"}, {"ctrl+h", "zoo"}, {"ctrl+s", "zoo"}, {"o", "zoo"},
+		{"backspace", "zoo"}, {"l", "log"}, // the name that fits best, not the first that does
+		{"backspace", "log"}, {"up", "catalog"}, {"l", "catalog"}, {"o", "catalog"}, {"esc", "catalog"},
+		{"ctrl+s", "catalog"}, {"b", "books"}, {"ctrl+s", "books"}, {"esc", "books"},
+	} {
+		_, _ = n.HandleKey(step.key, 10)
+		if e, _ := n.Selected(); e.Name != step.want {
+			t.Fatalf("step %d: after %s the cursor is on %q, want %q", i, step.key, e.Name, step.want)
+		}
+	}
+}

@@ -105,6 +105,17 @@ func (p *Practice) Report(ctx context.Context) (string, error) {
 	return "The report is on.", p.write(ctx, 1, 1, "Reports go out at 7:00")
 }
 
+// Update pretends to install a new version of the showcase.
+func (p *Practice) Update(ctx context.Context) (string, error) {
+	const files = 24
+	for i := 1; i <= files; i++ {
+		if err := p.write(ctx, i, files, fmt.Sprintf("Replacing invented-file-%d ...", i)); err != nil {
+			return "", err
+		}
+	}
+	return "The update is installed. Start the showcase again.", nil
+}
+
 func (p *Practice) firstTry() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()

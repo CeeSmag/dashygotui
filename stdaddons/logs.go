@@ -7,8 +7,9 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/CeeSmag/dashygotui"
+	"github.com/CeeSmag/dashygotui/internal/keylabel"
+	"github.com/CeeSmag/dashygotui/internal/scroll"
 	"github.com/CeeSmag/dashygotui/logs"
-	"github.com/CeeSmag/dashygotui/panel"
 )
 
 // LogView is a full-screen log view of Buffer and the row that opens it. Place
@@ -17,8 +18,9 @@ import (
 //	stdaddons.LogView[dashboard.State]{Buffer: dashboard.Logs}
 //
 // The view shows the newest entry on top and scrolls with the arrow keys (or j
-// and k), PgUp and PgDn; Home returns to the live top and End jumps to the
-// oldest entry. Scrolled away from the top, it keeps the line being read while
+// and k), PgUp and PgDn, and the dashboard's own bindings for them; Home returns to the
+// live top and End jumps to the oldest entry. The border says which entries are on
+// screen. Scrolled away from the top, it keeps the line being read while
 // new entries arrive. The f key cycles the minimum level shown. Entries filed
 // under a category with [logs.Buffer.In] get a strip of tabs along the top,
 // "All" first; CategoryKey moves along them, each tab keeps its own scroll
@@ -63,21 +65,45 @@ func (a LogView[S]) Addons() []dashygotui.Addon[S] {
 		Mode:  "LOGS",
 		Body: func(ctx *dashygotui.Context[S], size dashygotui.Size) []string {
 			th, viewer := ctx.Theme(), viewerOf(ctx)
-			sub := fmt.Sprintf("%s scroll  Home live  End oldest  f filter: %s",
-				th.G.UpDown, strings.ToLower(viewer.MinLevel().String()))
+			keys := "f filter: " + strings.ToLower(viewer.MinLevel().String())
 			if a.CategoryKey != "" {
-				sub += "  " + a.CategoryKey + " category"
+				keys += "  " + a.CategoryKey + " category"
 			}
-			return panel.Panel(th, "Logs", viewer.Badge(th), sub, size.Cols, size.Rows,
-				viewer.Rows(th, size.Cols-4, size.Rows-2))
+			ends := "Home live  End oldest  " + keys
+			box := scroll.Box{Title: "Logs", Badge: viewer.Badge(th), Body: viewer.Rows(th, size.Cols-4, size.Rows-2),
+				Notes: []string{th.G.UpDown + " scroll  " + ends, ends, keys}}
+			box.Pos.At, box.Pos.Shown, box.Pos.Total = viewer.Position()
+			return box.Draw(th, size.Cols, size.Rows)
+		},
+		// The border names some of them already, so the footer does not.
+		Hints: func(ctx *dashygotui.Context[S]) []dashygotui.Hint {
+			g := ctx.Theme().G
+			hints := []dashygotui.Hint{
+				{Key: g.UpDown, Label: "scroll", Prio: -1},
+				{Key: keylabel.Pair(g, "pgup", "pgdown"), Label: "a page", Prio: -1},
+				{Key: "Home", Label: "the newest", Prio: -1},
+				{Key: "End", Label: "the oldest", Prio: -1},
+				{Key: "f", Label: "all, or only what is serious", Prio: -1},
+			}
+			if a.CategoryKey != "" {
+				hints = append(hints, dashygotui.Hint{Key: a.CategoryKey, Label: "next category", Prio: -1},
+					dashygotui.Hint{Key: strings.ToUpper(a.CategoryKey), Label: "category before", Prio: -1})
+			}
+			return hints
 		},
 		Keys: func(ctx *dashygotui.Context[S], msg tea.KeyPressMsg) (tea.Cmd, bool) {
+			name := msg.String()
+			// A key that the user has bound to moving does that, but for the two the view has.
+			if move := movement(ctx.Keys(), name); move != "" && name != "f" && !strings.EqualFold(name, a.CategoryKey) {
+				name = move
+			}
 			// The body is the screen minus header and footer, minus the panel's borders.
-			return nil, viewerOf(ctx).HandleKey(msg.String(), ctx.Size().Rows-4)
+			return nil, viewerOf(ctx).HandleKey(name, ctx.Size().Rows-4)
 		},
 	}
 	option := dashygotui.Option[S]{
 		Label: "Logs",
+		Help:  "Shows what has happened, the newest first: look here when something went wrong.",
 		Badge: func(ctx *dashygotui.Context[S]) string {
 			badge := ctx.Count(buf.Len(), "entries")
 			if n := buf.Count(logs.Error); n > 0 {

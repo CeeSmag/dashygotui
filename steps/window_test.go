@@ -14,6 +14,7 @@ import (
 
 	"github.com/CeeSmag/dashygotui"
 	"github.com/CeeSmag/dashygotui/dashtest"
+	"github.com/CeeSmag/dashygotui/internal/qr"
 	"github.com/CeeSmag/dashygotui/logs"
 	"github.com/CeeSmag/dashygotui/text"
 )
@@ -137,7 +138,7 @@ func situations() []situation {
 
 // consoleSafe is what the Linux console can show.
 func consoleSafe(r rune) bool {
-	return (r >= ' ' && r <= '~') || strings.ContainsRune("─│┌┐└┘├┤\n", r)
+	return (r >= ' ' && r <= '~') || strings.ContainsRune("─│┌┐└┘├┤█\n", r)
 }
 
 var linesOf = regexp.MustCompile(`lines (\d+)-(\d+) of (\d+)`)
@@ -216,6 +217,9 @@ func TestTheWindowAtEverySize(t *testing.T) {
 							d.Resize(cols, rows)
 							foot := requireFrame(t, d, cols, rows, tty)
 							for _, k := range append([]string{"Esc"}, s.keys...) {
+								if _, _, to, of := pane(d); k == "Start" && to < of && strings.Contains(foot, "More") {
+									continue // it has not been read yet
+								}
 								if !strings.Contains(foot, k) {
 									t.Fatalf("at %dx%d the footer does not name %q:\n%s", cols, rows, k, d.Screen())
 								}
@@ -224,6 +228,9 @@ func TestTheWindowAtEverySize(t *testing.T) {
 								continue
 							}
 							said := read(t, d)
+							if slices.Contains(s.keys, "Start") {
+								requireFooter(t, d, "Start")
+							}
 							for _, want := range s.reads {
 								if tty {
 									want = strings.NewReplacer("✗", "x", "✓", "+").Replace(want)
@@ -358,10 +365,89 @@ func TestCopyingWhatIsNext(t *testing.T) {
 	d.Press("enter")
 	ticks(d, 4)
 	d.Press("y")
-	if m.copied != "Open this:\n\n  http://192.0.2.1" {
+	if m.copied != "http://192.0.2.1" { // to be opened, so without the words around it
 		t.Errorf("copied %q", m.copied)
 	}
 	requireFooter(t, d, "Copied, if your terminal allows it.")
+
+	cfg := m.config(m.job("Tools"))
+	cfg.Map.Pages[0].Panels[0].Items[1] = list{ID: "setup", Title: "Set Up", Items: []addon{m.job("Tools")},
+		Next: func(state) []string { return []string{"Turn it on.", "Then wait."} }}
+	d = dashtest.New(t, cfg, 180, 40)
+	d.RequireContains("What Is Next", "Turn it on.")
+	if d.Press("y"); m.copied != "Turn it on.\nThen wait." || strings.Contains(d.Raw(), "\x1b]8;") {
+		t.Errorf("copied %q, or there is a link", m.copied)
+	}
+}
+
+// What is next has a link and, where there is room, a code for it, whole.
+func TestTheCodeOfWhatIsNext(t *testing.T) {
+	const to = "http://192.0.2.1"
+	for _, tt := range []struct {
+		cols, rows   int
+		unicode, tty bool // there is room for the code
+	}{
+		{40, 10, false, false}, {60, 23, false, false}, {60, 24, true, false}, {60, 29, true, false}, {60, 41, true, true}, {48, 45, true, false},
+		{80, 22, false, false}, {80, 23, true, false}, {100, 30, true, false}, {180, 40, true, true},
+	} {
+		for glyphs, room := range map[dashygotui.GlyphMode]bool{dashygotui.GlyphsUnicode: tt.unicode, dashygotui.GlyphsTTY: tt.tty} {
+			m := newMachine()
+			m.is["Tools"], m.is["Remote"] = good, off
+			cfg := m.config(m.job("Tools"), m.job("Remote"))
+			cfg.Glyphs = glyphs
+			d := dashtest.New(t, cfg, tt.cols, tt.rows)
+			tty, screen := glyphs == dashygotui.GlyphsTTY, d.Screen()
+			for _, l := range append(qr.Lines(to, tty), "███") {
+				if strings.Contains(screen, dashtest.Plain(l)) != room {
+					t.Fatalf("%s at %dx%d: the code is shown: %v, whole or in part:\n%s", glyphs, tt.cols, tt.rows, !room, screen)
+				}
+			}
+			d.RequireContains("Open this:", to, "Remote. To include one")
+			if sent := strings.Contains(d.Raw(), ";"+to+"\a"+to+"\x1b]8;;\a"); sent == tty {
+				t.Errorf("%s at %dx%d: a link is sent: %v", glyphs, tt.cols, tt.rows, sent)
+			}
+			if tt.cols > 40 && (!room || tt.rows >= 29) { // it takes the place of the list only where one of them must go
+				d.RequireContains("Nothing is left to do")
+			}
+		}
+	}
+}
+
+// An address can be clicked wherever the pane says it: in a help, a change, a status and the
+// reason of a failure.
+func TestAddressesInThePane(t *testing.T) {
+	m := newMachine()
+	j := m.job("Tools")
+	j.Help = "It is described at https://a.example/help."
+	j.Changes = func(state) []string { return []string{"Fetches https://a.example/change"} }
+	m.is["Tools"] = dashygotui.Status{Tone: dashygotui.ToneDanger, Text: "Not at https://a.example/status"}
+	m.fails["Tools"] = "see https://a.example/why"
+	d := m.start(t, j)
+	requireLink := func(names ...string) {
+		t.Helper()
+		for _, name := range names {
+			if to := "https://a.example/" + name; !strings.Contains(d.Raw(), ";"+to+"\a"+to) {
+				t.Errorf("no link to %s:\n%s", to, d.Screen())
+			}
+		}
+	}
+	requireLink("change")
+	d.Press("down")
+	requireLink("help", "change", "status")
+	d.Press("enter")
+	requireLink("why")
+}
+
+// The help screen names every key of the window, those for which the footer has no room as well.
+func TestTheHelpOfTheWindow(t *testing.T) {
+	m := newMachine()
+	d := m.start(t, m.home()...)
+	d.Press("?")
+	d.RequireContains("Help: ", "KEYS HERE", "PgUp/PgDn", "Scroll the text", "Home/End", "First, last step", "Esc/b/q")
+	d.Press("esc")
+	if lines := d.Lines(); strings.Contains(lines[len(lines)-1], "PgUp") || !strings.Contains(lines[len(lines)-1], "[?] Help") {
+		t.Errorf("the footer: %s", lines[len(lines)-1])
+	}
 }
 
 // The keys of the window, as DESIGN.md of the second part promises them, with the default

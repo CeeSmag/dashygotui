@@ -1,17 +1,24 @@
 package stdaddons
 
 import (
+	"cmp"
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
+	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/CeeSmag/dashygotui"
 	"github.com/CeeSmag/dashygotui/browse"
+	"github.com/CeeSmag/dashygotui/internal/keylabel"
 	"github.com/CeeSmag/dashygotui/internal/pasted"
+	"github.com/CeeSmag/dashygotui/internal/said"
+	"github.com/CeeSmag/dashygotui/internal/scroll"
 	"github.com/CeeSmag/dashygotui/modal"
 	"github.com/CeeSmag/dashygotui/panel"
 	"github.com/CeeSmag/dashygotui/text"
@@ -33,21 +40,22 @@ import (
 //
 // The view starts at Start (or the user home), lists directories with item count,
 // size and modified time in a left panel (~75%), with key hints on the right
-// (~25%). Enter opens, Space selects the highlighted directory, Ctrl+B goes to
-// the parent, Ctrl+H toggles dot-directories, letter and digit keys jump, Ctrl+D
-// creates a directory, and q closes the view, whatever the dashboard's keys are
-// bound to. A Quit or Back key of your own closes it too, unless the browser uses
-// that key itself: a letter jumps, Backspace goes to the parent. Dot-directories
-// are hidden by default.
+// (~25%). The arrow keys, PgUp, PgDn, Home and End move. Enter opens, Space selects the
+// highlighted directory, Ctrl+B goes to the parent, Ctrl+H toggles dot-directories, letter
+// and digit keys jump, Ctrl+D creates a directory, and q closes the view, whatever the
+// dashboard's keys are bound to. A key of your own that moves, or a Quit or Back key, does
+// that here too, unless the browser uses it itself: a letter jumps, Backspace goes to the
+// parent. Dot-directories are hidden by default.
 //
 // Space may also be the key that opened the view. So that tapping it twice or
 // holding it down does not select a directory the user has not looked at, Space
 // does nothing until another key is pressed in the view or it has been left alone
 // for a second.
 //
-// Ctrl+S opens a one-line search bar above both panels. While searching, letters,
-// digits and Space type, and the arrow keys (or Ctrl+P and Ctrl+N) move. Ctrl+S
-// again leaves search and keeps the filter, so Space can select; Esc clears it.
+// Ctrl+S, or the dashboard's Find key, opens a one-line search bar above both panels. While
+// searching, letters, digits and Space type, and the arrow and page keys (or Ctrl+P and
+// Ctrl+N) move. Ctrl+S again leaves search and keeps the filter, so Space can select; Esc
+// clears it.
 // Ctrl+Enter selects in both modes, but only in a terminal that tells it from
 // Enter.
 //
@@ -64,7 +72,8 @@ type DirBrowser[S any] struct {
 	// does. It defaults to "stdaddons.dirbrowser"; a second DirBrowser needs one.
 	ID string
 	// Badge, Status and Help are those of the row, as on [dashygotui.Option]: Status
-	// says how the choice stands, such as the folder that is chosen. Optional.
+	// says how the choice stands, such as the folder that is chosen. Without a Help the row
+	// says that it shows folders to choose from. Optional.
 	Badge  func(*dashygotui.Context[S]) string
 	Status func(s S) dashygotui.Status
 	Help   string
@@ -205,16 +214,30 @@ func (a DirBrowser[S]) Addons() []dashygotui.Addon[S] {
 		Body: func(ctx *dashygotui.Context[S], size dashygotui.Size) []string {
 			return dirBrowserBody(ctx.Theme(), pickerOf(ctx).nav, title, size)
 		},
-		Hints: func(*dashygotui.Context[S]) []dashygotui.Hint { return nil },
+		// The panel beside the list names the keys, so the footer does not.
+		Hints: func(ctx *dashygotui.Context[S]) []dashygotui.Hint {
+			return dirBrowserHints(ctx.Theme(), pickerOf(ctx).nav, ctx.Keys())
+		},
 		Keys: func(ctx *dashygotui.Context[S], msg tea.KeyPressMsg) (tea.Cmd, bool) {
 			p, name := pickerOf(ctx), msg.String()
 			if p.ignores(name, ctx.Now()) {
-				ctx.Flash("Wait a second, then Space selects.")
+				dashygotui.Local[said.Footer](ctx, "").Hint("Wait a second, then Space selects.")
 				return nil, true
 			}
 			nav := p.nav
-			bodyRows := max(ctx.Size().Rows-4, 1)
-			act, handled := nav.HandleKey(name, bodyRows)
+			// The list has the screen without the header and the footer, the borders of its panel
+			// and its heading.
+			rows := ctx.Size().Rows - 5
+			if nav.Searching() {
+				rows--
+			}
+			act, handled := nav.HandleKey(name, rows)
+			if move := movement(ctx.Keys(), name); !handled && move != "" {
+				act, handled = nav.HandleKey(move, rows)
+			}
+			if !handled && slices.Contains(keylabel.Keys(ctx.Keys().Find), name) {
+				act, handled = nav.HandleKey("ctrl+s", rows)
+			}
 			switch act {
 			case browse.ActionSelect:
 				path, ok := nav.SelectedPath()
@@ -292,7 +315,7 @@ func (a DirBrowser[S]) Addons() []dashygotui.Addon[S] {
 		Label:  a.Label,
 		Badge:  a.Badge,
 		Status: a.Status,
-		Help:   a.Help,
+		Help:   cmp.Or(a.Help, "Shows the folders of this computer, to choose one of them."),
 		Opens:  viewID,
 	}
 	return []dashygotui.Addon[S]{view, counted, option}
@@ -316,13 +339,17 @@ func dirBrowserBody(th *theme.Theme, nav *browse.Navigator, title string, size d
 		leftW = size.Cols
 		rightW = 0
 	}
-	sub := nav.DisplayPath(nav.Dir())
-	if err := nav.Err(); err != "" {
-		sub += "  " + err
-	}
+	const heading = 1
 	listInner := max(leftW-4, 1)
 	listRows := max(panelsH-2, 1)
-	left := panel.Panel(th, title, "", sub, leftW, panelsH, nav.Rows(th, listInner, listRows))
+	box := scroll.Box{Title: title, Note: nav.DisplayPath(nav.Dir()), Body: nav.Rows(th, listInner, listRows),
+		Pos: scroll.Around(nav.Cursor(), nav.Len(), listRows-heading), Top: heading}
+	if err := nav.Err(); err != "" {
+		box.Note += "  " + err
+	} else if box.Pos.More() { // the position needs some of the room
+		box.Notes = append(pathEnds(box.Note), "")
+	}
+	left := box.Draw(th, leftW, panelsH)
 	var panels []string
 	if rightW == 0 {
 		panels = left
@@ -341,6 +368,16 @@ func dirBrowserBody(th *theme.Theme, nav *browse.Navigator, title string, size d
 	return panel.Frame(panel.VStack(bar, panels), size.Cols, size.Rows)
 }
 
+// pathEnds is a path and then ever less of its beginning, for where all of it has no room: the
+// end says where one is.
+func pathEnds(path string) []string {
+	out, names := []string{path}, strings.Split(path, "/")
+	for n := min(len(names)-1, 3); n > 0; n-- {
+		out = append(out, ".../"+strings.Join(names[len(names)-n:], "/"))
+	}
+	return out
+}
+
 func dirBrowserSearchBar(th *theme.Theme, nav *browse.Navigator, cols int) string {
 	prompt := th.Key.Render("Search:") + " " + th.White.Render(nav.Filter()+th.G.EchoChar)
 	hint := th.Muted.Render("Esc clear")
@@ -353,39 +390,92 @@ func dirBrowserSearchBar(th *theme.Theme, nav *browse.Navigator, cols int) strin
 	return th.Fit(prompt, cols)
 }
 
+// movement is what the ready-made views call the movement that the key called name is bound to:
+// "up", "pgdown", or "" when it is bound to none.
+func movement(k dashygotui.KeyMap, name string) string {
+	for _, m := range []struct {
+		name  string
+		bound key.Binding
+	}{{"up", k.Up}, {"down", k.Down}, {"pgup", k.PageUp}, {"pgdown", k.PageDown}, {"home", k.Home}, {"end", k.End}} {
+		if slices.Contains(keylabel.Keys(m.bound), name) {
+			return m.name
+		}
+	}
+	return ""
+}
+
+// dirKey is a key of the browser, or a few: what it does in the word that the panel has room
+// for, and as the help screen says it.
+type dirKey struct{ key, label, help string }
+
+// dirBrowserKeys are the keys that work now.
+func dirBrowserKeys(th *theme.Theme, nav *browse.Navigator) []dirKey {
+	if nav.Searching() {
+		return []dirKey{
+			{"type", "filter", "only the names with that in them"},
+			{th.G.UpDown, "move", "move"},
+			{"Enter", "open", "open the folder"},
+			{"Ctrl+S, Space", "select", "choose the folder"},
+			{"Ctrl+S", "done", "end the search, keep what it found"},
+			{"Esc", "clear", "show all folders again"},
+			{"left", "parent", "go to the folder above"},
+		}
+	}
+	rows := []dirKey{
+		{th.G.UpDown, "move", "move"},
+		{"Enter", "open", "open the folder"},
+		{"Space", "select", "choose the folder"},
+		{"left", "parent", "go to the folder above"},
+		{"a-z 0-9", "jump", "go to a name that begins so"},
+		{"Ctrl+S", "search", "search"},
+		{"Ctrl+D", "create", "make a new folder here"},
+		{"Ctrl+H", "hidden", "show hidden folders, or not"},
+		{"q", "close", "close"},
+	}
+	if nav.Filter() != "" {
+		rows = append([]dirKey{{"Esc", "clear", "show all folders again"}}, rows...)
+	}
+	return rows
+}
+
+// dirBrowserHints are those keys for the help screen. Those of the dashboard's keys that the
+// browser takes for something else follow, without a label: they are not offered here.
+func dirBrowserHints(th *theme.Theme, nav *browse.Navigator, k dashygotui.KeyMap) []dashygotui.Hint {
+	var out []dashygotui.Hint
+	leave := slices.Concat(keylabel.Keys(k.Back), keylabel.Keys(k.Quit))
+	for _, r := range dirBrowserKeys(th, nav) {
+		if r.key != "q" || !slices.Contains(leave, "q") { // the dashboard names its own way out
+			out = append(out, dashygotui.Hint{Key: r.key, Label: r.help, Prio: -1})
+		}
+	}
+	takes := func(name string) bool {
+		switch {
+		case utf8.RuneCountInString(name) > 1:
+			return slices.Contains([]string{"backspace", "left", "right", "enter", "space", "ctrl+b", "ctrl+d", "ctrl+h", "ctrl+n", "ctrl+p", "ctrl+s"}, name)
+		case nav.Searching():
+			return true // it is typed
+		}
+		letter := strings.ToLower(name)
+		return name != "q" && ("a" <= letter && letter <= "z" || "0" <= letter && letter <= "9")
+	}
+	for _, name := range slices.Concat(keylabel.Keys(k.Help), keylabel.Keys(k.Find), keylabel.Keys(k.Messages), leave) {
+		if takes(name) {
+			out = append(out, dashygotui.Hint{Key: name, Prio: -1})
+		}
+	}
+	for _, name := range keylabel.Keys(k.Find) { // it is for the folders here
+		if !takes(name) {
+			out = append(out, dashygotui.Hint{Key: keylabel.Name(name), Label: "search", Prio: -1})
+		}
+	}
+	return out
+}
+
 // dirBrowserKeyLines lists the keys that work now. The panel may be as narrow as
 // 14 cells: a label that does not fit beside its key goes on a line of its own.
 func dirBrowserKeyLines(th *theme.Theme, nav *browse.Navigator, cols int) []string {
-	type row struct{ key, label string }
-	var rows []row
-	if nav.Searching() {
-		rows = []row{
-			{"type", "filter"},
-			{th.G.UpDown, "move"},
-			{"Enter", "open"},
-			{"Ctrl+S, Space", "select"},
-			{"Ctrl+S", "done"},
-			{"Esc", "clear"},
-			{"left", "parent"},
-		}
-	} else {
-		rows = []row{
-			{th.G.UpDown, "move"},
-			{"Enter", "open"},
-			{"Space", "select"},
-			{"left", "parent"},
-			{"a-z 0-9", "jump"},
-			{"Ctrl+S", "search"},
-			{"Ctrl+D", "create"},
-			{"Ctrl+H", "hidden"},
-			{"q", "close"},
-		}
-		if nav.Filter() != "" {
-			rows = append([]row{{"Esc", "clear"}}, rows...)
-		}
-	}
 	var out []string
-	for _, r := range rows {
+	for _, r := range dirBrowserKeys(th, nav) {
 		key, label := th.Key.Render(r.key), th.Muted.Render(r.label)
 		if text.Width(r.key)+2+text.Width(r.label) <= cols {
 			out = append(out, th.Fit(key+"  "+label, cols))

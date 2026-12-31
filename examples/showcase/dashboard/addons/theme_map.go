@@ -11,6 +11,7 @@ import (
 func themePage() dashboard.Page {
 	type s = dashboard.State
 	return dashboard.Page{ID: "theme", Title: "Theme", ShortTitle: "Thm", TinyTitle: "T", Layout: dashygotui.LayoutOneTopTwoBottom,
+		Help:  "How the dashboard looks. What you choose is kept for the next time.",
 		Badge: themeBadge,
 		Panels: []dashboard.Panel{
 			{Title: "Appearance", Subtitle: "colours, spacing, symbols", Number: 20, Items: []dashboard.Addon{

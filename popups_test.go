@@ -1222,7 +1222,7 @@ func TestTheKeyThatOpenedAnEditorTypes(t *testing.T) {
 
 // A key that is not taken yet is not lost without a word.
 func TestAKeyThatComesTooEarlyIsAnswered(t *testing.T) {
-	const hint = "One moment: this has only just opened."
+	const hint = "One moment: this has only just appeared."
 	r := collect.New[state]()
 	r.Row("actions", option{Label: "Wipe", Do: func(*ctx) {}, Ask: func(*ctx) dashygotui.Modal[state] { return question() }})
 	d := dashtest.New(t, baseConfig(r), 120, 30)

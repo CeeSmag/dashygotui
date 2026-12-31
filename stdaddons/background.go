@@ -41,6 +41,7 @@ type BackgroundPicker[S any] struct {
 func (a BackgroundPicker[S]) Addons() []dashygotui.Addon[S] {
 	return []dashygotui.Addon[S]{dashygotui.Option[S]{
 		Label: "Background",
+		Help:  "Sets whether the theme colours the whole terminal, or leaves it the background it had.",
 		Badge: func(ctx *dashygotui.Context[S]) string {
 			return ctx.Badge(ctx.BackgroundMode().String())
 		},
@@ -92,6 +93,7 @@ func (a TransparencyToggle[S]) Addons() []dashygotui.Addon[S] {
 	const previousKey = "stdaddons.transparency.previous"
 	return []dashygotui.Addon[S]{dashygotui.Option[S]{
 		Label: "Transparent Background",
+		Help:  "Lets the terminal's own background show through, such as a picture behind it.",
 		Badge: func(ctx *dashygotui.Context[S]) string {
 			return ctx.OnOff(ctx.BackgroundMode() == dashygotui.BackgroundOff)
 		},

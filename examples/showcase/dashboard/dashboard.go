@@ -51,11 +51,13 @@ type State struct {
 	Requests  int
 	Events    int // events pushed in from outside the UI; see feed
 	Processes []Process
+	Backups   []Backup
 
 	Outage   bool // the simulated one: while it lasts, Poll fails
 	HasToken bool
 
 	store dashygotui.Store // where the application keeps these two
+	vault *vault           // and the backups
 }
 
 // Logs collects the application's log output. main diverts the standard logger
@@ -204,7 +206,7 @@ func Config(o Options) dashygotui.Config[State] {
 	if st == nil {
 		st = store.NewMemory()
 	}
-	return withPractice(o.Pace, dashygotui.Config[State]{
+	return withBackups(withPractice(o.Pace, dashygotui.Config[State]{
 		Title:    "Showcase",
 		Map:      o.Map,
 		Store:    st,
@@ -252,7 +254,7 @@ func Config(o Options) dashygotui.Config[State] {
 				{Text: th.Green.Render(c.Now().Format("15:04:05")), Prio: 80},
 			}
 		},
-	})
+	}))
 }
 
 // Run shows the dashboard and returns why it ended. While it runs, a feed

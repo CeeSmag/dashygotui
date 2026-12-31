@@ -55,6 +55,7 @@ def main():
             "setting": '{Title: "New", Items: []dashboard.Addon{%sSetting}}' % ident,
             "steps": '{Title: "New", Items: []dashboard.Addon{%sSteps()}}' % ident,
             "view": '{Title: "New", Items: []dashboard.Addon{%sView}}' % ident,
+            "table": '{Title: "New", Items: []dashboard.Addon{%sTable}}' % ident,
             "modal": '{Title: "New", Items: []dashboard.Addon{%sModalOpt}}' % ident,
             "page": None,
             "subpage": '{Title: "New", Items: []dashboard.Addon{dashboard.Page{Row: %sSubpage, '

@@ -38,8 +38,6 @@ func TestMeterWidthAndFill(t *testing.T) {
 
 func TestMeterFillCount(t *testing.T) {
 	th := theme.New(theme.Default(), false)
-	// Filled and empty cells use the same glyph but different colours; count by
-	// distinct colour sequences is brittle, so check the extremes differ.
 	empty := chart.Meter(th, 0, 10)
 	full := chart.Meter(th, 100, 10)
 	if empty == full {
@@ -50,6 +48,17 @@ func TestMeterFillCount(t *testing.T) {
 	}
 	if chart.Meter(th, 1e9, 10) != full {
 		t.Error("over-range must clamp to a full meter")
+	}
+}
+
+// Many terminals show no colour, and some people do not see the difference.
+func TestAMeterIsReadWithoutColour(t *testing.T) {
+	for _, p := range theme.Builtins() {
+		for tty, want := range map[bool]string{false: "[■■■■■□□□□□]", true: "[#####.....]"} {
+			if got := plain(chart.Meter(theme.New(p, tty), 49.6, 10)); got != want {
+				t.Errorf("%s, TTY %v: 49.6%% is %s, want %s", p.ID, tty, got, want)
+			}
+		}
 	}
 }
 

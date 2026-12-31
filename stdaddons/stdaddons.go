@@ -36,6 +36,7 @@ type ThemePicker[S any] struct {
 func (a ThemePicker[S]) Addons() []dashygotui.Addon[S] {
 	return []dashygotui.Addon[S]{dashygotui.Option[S]{
 		Label: "Color Theme",
+		Help:  "Changes the look of the dashboard, and shows each one while you choose.",
 		Badge: func(ctx *dashygotui.Context[S]) string {
 			if p, ok := theme.Lookup(ctx.Palettes(), ctx.PaletteID()); ok {
 				return ctx.Badge(p.Name)
@@ -83,6 +84,7 @@ type RefreshRatePicker[S any] struct {
 func (a RefreshRatePicker[S]) Addons() []dashygotui.Addon[S] {
 	return []dashygotui.Addon[S]{dashygotui.Option[S]{
 		Label: "Refresh Rate",
+		Help:  "Sets how often what you see is brought up to date; more often keeps the computer busier.",
 		Badge: func(ctx *dashygotui.Context[S]) string { return ctx.Badge(rateLabel(ctx.RefreshInterval())) },
 		Do:    openRatePicker[S],
 	}}
@@ -161,6 +163,7 @@ type SpacingMenu[S any] struct {
 func (a SpacingMenu[S]) Addons() []dashygotui.Addon[S] {
 	return []dashygotui.Addon[S]{dashygotui.Option[S]{
 		Label: "Section Gap",
+		Help:  "Sets how much empty space there is around the parts of a page.",
 		Badge: func(ctx *dashygotui.Context[S]) string {
 			sp := ctx.Spacing()
 			d := ctx.Theme().G.Dot

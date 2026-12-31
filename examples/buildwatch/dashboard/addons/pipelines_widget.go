@@ -1,26 +1,27 @@
 package addons
 
 import (
-	"fmt"
+	"strconv"
 
 	"github.com/CeeSmag/dashygotui"
 	"github.com/CeeSmag/dashygotui/examples/buildwatch/dashboard"
 )
 
-// The latest build of every pipeline, coloured by its status.
+// The latest build of every pipeline: a table. Enter opens one, and r there runs it again.
 
 var pipelinesWidget = dashboard.Widget{
 	Title: "Pipelines",
-	Render: func(c *dashboard.Ctx, _ dashygotui.Size) []string {
-		th := c.Theme()
-		var rows []string
-		for _, b := range c.State().Builds {
-			mark := map[string]string{"passed": th.Green.Render(th.G.Check), "failed": th.Red.Render(th.G.Cross)}[b.Status]
-			if mark == "" {
-				mark = th.Amber.Render(th.G.Bullet)
-			}
-			rows = append(rows, fmt.Sprintf("%s #%d  %s  %s  %s", mark, b.Number, th.White.Render(b.Pipeline), b.Status, b.Took))
-		}
-		return rows
+	Table: dashboard.Table[dashboard.Build]{
+		Rows: func(s dashboard.State) []dashboard.Build { return s.Builds },
+		Key:  func(b dashboard.Build) string { return b.Pipeline },
+		Columns: []dashygotui.Column[dashboard.Build]{
+			{Title: "Pipeline", Text: func(b dashboard.Build) string { return b.Pipeline }},
+			{Title: "Status", Status: dashboard.Build.Stands},
+			{Title: "Build", Right: true, Text: func(b dashboard.Build) string { return "#" + strconv.Itoa(b.Number) }},
+			{Title: "Took", Right: true, Text: func(b dashboard.Build) string { return b.Took.String() }},
+		},
+		Keys: func(_ *dashboard.Ctx, b dashboard.Build) []dashboard.Shortcut {
+			return []dashboard.Shortcut{{Key: "r", Label: "Run Again", Do: func(c *dashboard.Ctx) { c.Flash("Running " + b.Pipeline + " again") }}}
+		},
 	},
 }

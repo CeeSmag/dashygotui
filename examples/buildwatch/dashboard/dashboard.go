@@ -20,6 +20,12 @@ type Build struct {
 	Took     time.Duration
 }
 
+// Stands says how the build went.
+func (b Build) Stands() dashygotui.Status {
+	tone := map[string]dashygotui.Tone{"running": dashygotui.ToneInfo, "passed": dashygotui.ToneGood, "failed": dashygotui.ToneDanger}[b.Status]
+	return dashygotui.Status{Tone: tone, Text: b.Status}
+}
+
 // State is what the dashboard shows. Poll fills it in.
 type State struct {
 	Builds []Build
@@ -62,6 +68,8 @@ type (
 	Addon = dashygotui.Addon[State]
 	// Hook reacts to ticks, messages and task results.
 	Hook = dashygotui.Hook[State]
+	// Table is a list of things in columns, each thing an R.
+	Table[R any] = dashygotui.Table[State, R]
 )
 
 // Config returns the dashboard's configuration. A nil st keeps settings in

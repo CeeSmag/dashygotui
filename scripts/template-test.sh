@@ -21,7 +21,7 @@ go build -o "$cli" ./cmd/dashygotui
 
 fail=0
 for t in "${templates[@]}"; do
-	kind="$(basename "$t" .go.example)" # opt, widget, view, page, modal, shortcut, hook, subpage, job, setting, map, steps
+	kind="$(basename "$t" .go.example)" # opt, widget, view, page, modal, shortcut, hook, subpage, job, setting, table, map, steps
 	rm -rf "${scratch:?}/tree"
 	mkdir "$scratch/tree"
 	tar --exclude=.git -cf - . | tar -xf - -C "$scratch/tree"

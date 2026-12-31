@@ -6,13 +6,16 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/CeeSmag/dashygotui"
 	"github.com/CeeSmag/dashygotui/dashtest"
+	"github.com/CeeSmag/dashygotui/internal/collect"
 	"github.com/CeeSmag/dashygotui/modal"
 )
 
@@ -143,6 +146,54 @@ func TestAPasteDoesNothingWithoutAField(t *testing.T) {
 				t.Fatalf("%s: pasting %q changed\n%s\nto\n%s", name, text, before, after)
 			}
 		}
+	}
+}
+
+// While something is looked for in a list, a paste is typed there: in one line, and never as keys.
+func TestAPasteIsLookedFor(t *testing.T) {
+	var moves []int
+	var hooked []string
+	took := 0
+	cfg := harness(nil)
+	cfg.Keys = dashygotui.KeyMap{Select: bind("enter", "s")}
+	collect.From(cfg).Row("rows", dashygotui.Option[state]{Label: "Where To", Modal: func(*ctx) dashygotui.Modal[state] {
+		c := places(&moves)
+		c.OnSelect = func(*ctx, int) tea.Cmd { took++; return nil }
+		return c
+	}})
+	collect.From(cfg).Add(
+		dashygotui.Hook[state]{Msg: func(_ *ctx, msg tea.Msg) tea.Cmd {
+			if p, ok := msg.(tea.PasteMsg); ok {
+				hooked = append(hooked, p.Content)
+			}
+			return nil
+		}})
+	d := dashtest.New(t, cfg, 80, 24)
+	d.Press("s")
+	before := d.Screen()
+	paste(d, "oslo") // nothing is looked for: it goes where it always went
+	if d.Screen() != before || !slices.Equal(hooked, []string{"oslo"}) {
+		t.Errorf("a hook has seen %q:\n%s", hooked, d.Screen())
+	}
+	d.Advance(100 * time.Millisecond)
+	d.Press("s") // is still held down, and takes nothing: this is no text field
+	d.RequireContains("Where")
+	d.Advance(time.Second)
+	d.Press("/")
+	paste(d, "new\r\noslo\n")
+	d.RequireContains("┘ /new oslo_  1 of 7 └", "[5] New Oslo")
+	paste(d, "\x1b\r")
+	d.RequireContains("┘ /new oslo_  1 of 7 └")
+	if took > 0 || len(hooked) > 1 || !slices.Equal(moves, []int{5}) {
+		t.Errorf("took %d, the hook has seen %q, and the highlight went to %v", took, hooked, moves)
+	}
+	d.Press("backspace", "backspace", "backspace", "backspace", "backspace")
+	paste(d, "backspace") // the word, not the key
+	d.RequireContains("┘ /newbackspace_  0 of 7 └")
+	d.Press("down")
+	before = d.Screen()
+	if paste(d, "x"); d.Screen() != before { // the typing is over
+		t.Errorf("a paste changed\n%s\nto\n%s", before, d.Screen())
 	}
 }
 

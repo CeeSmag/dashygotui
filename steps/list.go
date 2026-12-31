@@ -43,6 +43,9 @@ import (
 // includes it. One whose status is only a value, a text with ToneInfo or no tone, leaves
 // nothing to do.
 //
+// What doing everything will do is read first: where it does not all fit, Enter goes on a page
+// until its end has been on screen, and only then starts it.
+//
 // The rights that jobs need are asked for once, at the start, and again only by a job
 // that finds they have run out.
 //
@@ -56,8 +59,10 @@ type List[S any] struct {
 	Title string
 	// Items are the steps, in the order they are done. Required.
 	Items []dashygotui.Addon[S]
-	// Next is what to do once every step is done, but for optional ones: addresses to
-	// open, say, a line each. The window shows them, and y copies them. Optional.
+	// Next is what to do once every step is done, but for optional ones, a line each. y
+	// copies it. A web address in it is one to click on where the terminal can do that, and
+	// where there is room for it a QR code leads a phone there. Then y copies the address and
+	// nothing else; of several, code and y have the first. Optional.
 	Next func(s S) []string
 }
 
@@ -161,7 +166,8 @@ func stepOf[S any](it dashygotui.Addon[S], id string, depth int) (step[S], error
 		return s, err
 	case stdaddons.Job[S]:
 		return step[S]{label: v.Label, help: v.Help, status: v.Status, place: v, job: &job.Spec[S]{Tag: job.Tag(v.ID, v.Label),
-			Label: v.Label, Pending: cmp.Or(v.Pending, v.Label+"..."), Changes: v.Changes, Rights: v.Rights, Work: v.Work}}, nil
+			Label: v.Label, Pending: cmp.Or(v.Pending, "Working: "+v.Label+"..."), Changes: v.Changes, Rights: v.Rights, Work: v.Work,
+			MustFinish: v.MustFinish, OnSuccess: v.OnSuccess}}, nil
 	case dashygotui.Option[S]:
 		s, err := user(v, v.Label)
 		v.ID = cmp.Or(v.ID, id)

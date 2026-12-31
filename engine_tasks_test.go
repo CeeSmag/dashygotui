@@ -27,6 +27,9 @@ type result = dashygotui.TaskResult
 // ok is a task that ends well and says nothing.
 func ok(context.Context) (string, error) { return "", nil }
 
+// noTimer is a Config.Timer whose timers never fire.
+func noTimer(time.Duration, func(time.Time) tea.Msg) tea.Cmd { return nil }
+
 // shortcut returns a dashboard with one key, x, that runs run.
 func shortcut(run func(*ctx) tea.Cmd) *collect.List[state] {
 	r := collect.New[state]()
@@ -144,6 +147,45 @@ func TestThenActs(t *testing.T) {
 }
 
 // The next task's "working..." message must not hide why the one before it failed.
+func TestAFailureSaysOnlyWhy(t *testing.T) {
+	t.Parallel()
+	const said, why = "The server is running.", "it is not installed yet"
+	for name, run := range map[string]func(c *ctx) tea.Cmd{
+		"a task": func(c *ctx) tea.Cmd {
+			return c.RunTask("t", "", func(context.Context) (string, error) { return said, errors.New(why) })
+		},
+		"a task with more to come": func(c *ctx) tea.Cmd {
+			return c.RunTask("t", "", func(context.Context) (string, error) { return said, errors.New(why) }, func(c *ctx, r result) tea.Cmd {
+				if r.Text != said || r.Err == nil || r.Err.Error() != why {
+					t.Errorf("what comes next is told %+v", r) // which may want to know both
+				}
+				return c.RunTask("next", "The next...", ok)
+			})
+		},
+		"FlashResult": func(c *ctx) tea.Cmd { c.FlashResult(said, errors.New(why)); return nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := collect.New[state]()
+			r.Row("actions", option{Label: "Start", Run: run})
+			d := dashtest.New(t, baseConfig(r), 100, 30)
+			d.Press("1", "enter")
+			if got := lastLine(d); !strings.Contains(got, "✗ "+why) || strings.Contains(got, said) {
+				t.Errorf("the footer says %q", got)
+			}
+			d.Advance(time.Second)
+			d.Press("!")
+			d.RequireContains("✗ Start: " + why)
+			d.RequireAbsent(said)
+		})
+	}
+	stopped := dashtest.New(t, baseConfig(shortcut(func(c *ctx) tea.Cmd { c.FlashResult(said, dashygotui.ErrStopped); return nil })), 100, 30)
+	stopped.Press("x")
+	if got := lastLine(stopped); !strings.Contains(got, "✗ "+dashygotui.ErrStopped.Error()) {
+		t.Errorf("after a stop the footer says %q", got)
+	}
+}
+
 func TestAnErrorStaysOverTheNextTask(t *testing.T) {
 	t.Parallel()
 	var d *dashtest.Driver
@@ -290,6 +332,7 @@ func TestQuittingDuringARunFirst(t *testing.T) {
 		})
 	}))
 	c.Exec = func(_ tea.ExecCommand, cb tea.ExecCallback) tea.Cmd { done = cb; return nil }
+	c.Clock, c.Timer = dashtest.Epoch, noTimer
 	dash, err := dashygotui.New(c)
 	if err != nil {
 		t.Fatal(err)
@@ -656,7 +699,7 @@ func TestATaskStoppedBeforeItBeginsNeverRuns(t *testing.T) {
 
 func TestQuittingCancelsTheTasks(t *testing.T) {
 	t.Parallel()
-	dash, err := dashygotui.New(baseConfig(shortcut(func(c *ctx) tea.Cmd {
+	c := baseConfig(shortcut(func(c *ctx) tea.Cmd {
 		return c.RunTask("work", "", func(run context.Context) (string, error) {
 			<-run.Done()
 			return "", context.Cause(run)
@@ -666,7 +709,9 @@ func TestQuittingCancelsTheTasks(t *testing.T) {
 			}
 			return nil
 		})
-	})))
+	}))
+	c.Clock, c.Timer = dashtest.Epoch, noTimer
+	dash, err := dashygotui.New(c)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -744,6 +789,7 @@ func newLooks(t *testing.T) *looks {
 		return c.RunTask("copy", "", func(run context.Context) (string, error) { l.out = logs.TaskOutput(run); return "", nil })
 	}}})
 	c := baseConfig(r)
+	c.Clock = dashtest.Epoch // the header shows the time
 	c.Timer = func(d time.Duration, fn func(time.Time) tea.Msg) tea.Cmd {
 		if d == 100*time.Millisecond {
 			l.timers = append(l.timers, fn)

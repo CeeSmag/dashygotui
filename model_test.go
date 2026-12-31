@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -134,7 +135,7 @@ func TestTabCyclesPages(t *testing.T) {
 	d.RequireAbsent("Quick Actions")
 
 	d.Press("tab")
-	d.RequireContains("Quick Actions", "Settings", "[1 option]", "[2 options]", "Page 3/3")
+	d.RequireContains("Quick Actions", "Settings", "[1 option]", "[2 options]", "[Tab] Next Page")
 	d.RequireAbsent("count=")
 
 	d.Press("tab")
@@ -209,7 +210,7 @@ func TestNumberJumpCrossesPages(t *testing.T) {
 	d := f.driver(120, 40)
 
 	d.Type("2") // [2] Restart lives on the Setup page
-	d.RequireContains("Quick Actions", "#2")
+	d.RequireContains("Quick Actions", " Row 2 ")
 	if !strings.Contains(rowWith(t, d, "Restart"), "❯ [2]") {
 		t.Fatalf("typing 2 should land on [2]:\n%s", d.Screen())
 	}
@@ -217,7 +218,7 @@ func TestNumberJumpCrossesPages(t *testing.T) {
 	if got := strings.Join(f.log, ","); got != "restart" {
 		t.Errorf("log = %q, want restart", got)
 	}
-	d.RequireAbsent("#2") // opening clears the typed number
+	d.RequireAbsent("Row 2") // opening clears the typed number
 
 	d.Type("2", "0") // [20] lives on the Theme page
 	d.RequireContains("Appearance")
@@ -244,7 +245,7 @@ func TestNumberJumpPrefixesAndRestarts(t *testing.T) {
 		t.Fatalf("a digit that cannot continue should start afresh:\n%s", d.Screen())
 	}
 	d.Press("esc") // esc clears the number
-	d.RequireAbsent("#2")
+	d.RequireAbsent("Row 2")
 }
 
 func TestNumberWithNoOptionIsReported(t *testing.T) {
@@ -489,7 +490,7 @@ func TestRunTaskReportsInTheFooter(t *testing.T) {
 	polls := f.polls
 	d.Type("4")
 	d.Press("enter")
-	d.RequireContains("✗ upload disk full")
+	d.RequireContains("✗ disk full")
 	if f.polls != polls {
 		t.Error("a failed task must not trigger a refresh")
 	}
@@ -615,6 +616,44 @@ func TestPageBadgeAndTitles(t *testing.T) {
 	narrow := f.driver(60, 40)
 	narrow.RequireContains("Mon (live)", "Set")
 	narrow.RequireAbsent("Setup", "Monitor (live)")
+}
+
+// Where there is little room the badge makes way for the key that leads to the next page, and then
+// the tabs do that are not needed to see which page this is.
+func TestTheTabBarSaysHowToGetOn(t *testing.T) {
+	f := newFixture(t)
+	pg := f.cfg.Map.Pages
+	pg[0].Title, pg[1].Title, pg[2].Title = "Monitor", "Setup", "Appearance"
+	pg[1].Badge = func(*ctx) string { return "9/9 ready" }
+	for _, tt := range []struct {
+		cols  int
+		page  int
+		wants string
+	}{
+		{80, 1, " Monitor │ [● Setup 9/9 ready] │ Appearance                     [Tab] Next Page "},
+		{54, 1, " Monitor │ [● Setup 9/9 ready] │ Appearance     [Tab] "},
+		{45, 1, " Monitor │ [● Setup] │ Appearance      [Tab] "},
+		{40, 0, " [● Monitor] │ Setup │ Appearance [Tab] "},
+		{40, 1, " Monitor │ [● Setup] │ Appearance [Tab] "},
+	} {
+		d := f.driver(tt.cols, 20)
+		d.Press(slices.Repeat([]string{"tab"}, tt.page)...)
+		if got := d.Lines()[1]; got != tt.wants {
+			t.Errorf("page %d at %d columns:\n%q, want\n%q", tt.page+1, tt.cols, got, tt.wants)
+		}
+	}
+	pg[0].Title, pg[1].Title = "Everything at a Glance", "First-Time Setup"
+	for page, want := range []string{
+		" [● Everything at a Glance] │ Fir… [Tab] ",
+		" [● First-Time Setup] │ Appearance [Tab] ",
+		" First-Time Setup │ [● Appearance] [Tab] ",
+	} {
+		d := f.driver(41, 20)
+		d.Press(slices.Repeat([]string{"tab"}, page)...)
+		if got := d.Lines()[1]; got != want {
+			t.Errorf("page %d of long names:\n%q, want\n%q", page+1, got, want)
+		}
+	}
 }
 
 func TestSettingsAreAppliedAndPersisted(t *testing.T) {

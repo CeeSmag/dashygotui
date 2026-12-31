@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -148,7 +149,7 @@ func TestAJobFromStartToEnd(t *testing.T) {
 			return "", nil
 		}
 		a.requirePopUp("Count", false) // opening the row starts it and no more
-		a.requireFooter("Count...")
+		a.requireFooter("Working: Count...")
 		a.Advance(75 * time.Second)
 		a.requireRow("Count", "[1:15]")
 		fmt.Fprintln(logs.TaskOutput(ctx), "one apple")
@@ -900,6 +901,146 @@ func TestWhatAJobWritesIsReadWhole(t *testing.T) {
 	})
 }
 
+// boxRows is how many rows the pop-up on screen has between its borders, or -1.
+// An error may be all that a command has written. It is broken into lines once, and not for every key.
+func TestALongErrorIsNotDrawnAnew(t *testing.T) {
+	var why strings.Builder
+	for i := range 4000 {
+		fmt.Fprintf(&why, "E: line %d of many, see https://packages.example.com/%d for more about this one\n", i+1, i+1)
+	}
+	a := newJobApp(t, shopJob{Label: "Job", Work: func(context.Context, shop) (string, error) { return "", errors.New(why.String()) }})
+	a.Press("enter")
+	a.requirePopUp("Job", true)
+	if n := testing.AllocsPerRun(5, func() { a.Press("pgup", "pgdown"); a.Raw() }); n > 100_000 { // a few for each line
+		t.Errorf("two keys and a frame cost %.0f allocations", n)
+	}
+	a.Press("end")
+	a.RequireContains("E: line 4000 of many")
+	a.Resize(60, 30) // where the lines are broken elsewhere
+	a.Press("end")
+	a.RequireContains("E: line 4000 of many", "this one")
+}
+
+func boxRows(d *dashtest.Driver) int {
+	top, last := regexp.MustCompile(`^│ +╭─┐ `), regexp.MustCompile(`^│ +╰─┘ `)
+	from := slices.IndexFunc(d.Lines(), top.MatchString)
+	return slices.IndexFunc(d.Lines(), last.MatchString) - max(from, 0) - 1
+}
+
+// While it runs, the pop-up keeps rows for what is still to come. When it is over there is none.
+func TestAJobsPopUpIsAsHighAsWhatItSays(t *testing.T) {
+	t.Parallel()
+	var a *jobApp
+	runs := 0
+	a = newJobApp(t, shopJob{Label: "Copy", Work: func(ctx context.Context, _ shop) (string, error) {
+		if runs++; runs == 1 {
+			return "", errFull
+		}
+		if got := boxRows(a.Driver); got != 8 {
+			t.Errorf("it begins with %d rows, want 8", got)
+		}
+		for i := range 9 {
+			fmt.Fprintf(logs.TaskOutput(ctx), "photo %d\n", i+1)
+		}
+		a.Tick()
+		if got := boxRows(a.Driver); got != 16 {
+			t.Errorf("with 11 lines it has %d rows, want 16", got)
+		}
+		return "Copied.", nil
+	}})
+	a.Press("enter")
+	if got := boxRows(a.Driver); got != 1 {
+		t.Errorf("a reason of one line has %d rows:\n%s", got, a.Screen())
+	}
+	a.Press("r")
+	a.RequireContains("photo 1 ", "photo 9 ", "✓ Copied.")
+	if got := boxRows(a.Driver); got != 11 {
+		t.Errorf("9 lines, an empty one and the message have %d rows:\n%s", got, a.Screen())
+	}
+}
+
+// However long the reason is, and wherever the user has scrolled to, the border says that it
+// failed.
+func TestTheBorderSaysThatAJobFailed(t *testing.T) {
+	t.Parallel()
+	for name, err := range map[string]error{"failed": errors.New(strings.Repeat("the disk is full, ", 20) + "END"), "well": nil} {
+		var a *jobApp
+		a = newJobApp(t, shopJob{Label: "Copy the Photos", Work: func(ctx context.Context, _ shop) (string, error) {
+			a.Press("enter")
+			a.RequireAbsent("failed")
+			return strings.Repeat("a photo, ", 40) + "END", err
+		}})
+		a.Resize(40, 10)
+		a.Press("enter")
+		a.RequireContains("END")
+		for _, key := range []string{"end", "home"} {
+			a.Press(key)
+			if top := a.Lines()[1]; strings.Contains(top, "✗ failed 0:00") != (err != nil) || !strings.Contains(top, "0:00") {
+				t.Errorf("%s, after %s the border says %q", name, key, top)
+			}
+		}
+	}
+}
+
+// An address that the work writes, or that is in the reason why it failed, can be clicked.
+func TestAnAddressInAJobsPopUp(t *testing.T) {
+	t.Parallel()
+	const one, other = "https://a.example/log", "https://b.example/a-long-way/to-the-page/that-says-more"
+	for _, glyphs := range []dashygotui.GlyphMode{dashygotui.GlyphsUnicode, dashygotui.GlyphsTTY} {
+		a := &jobApp{t: t, polled: func() {}}
+		cfg := a.config(shopJob{Label: "Copy", Work: func(ctx context.Context, _ shop) (string, error) {
+			fmt.Fprintln(logs.TaskOutput(ctx), "see "+one)
+			fmt.Fprintln(logs.TaskOutput(ctx), strings.Repeat("a long line ", 9)+one)
+			return "", errors.New("read " + strings.Repeat("the page ", 7) + other)
+		}})
+		cfg.Glyphs = glyphs
+		a.Driver = dashtest.New(t, cfg, 100, 30)
+		a.Press("enter")
+		a.RequireContains("see " + one)
+		raw, n := a.Raw(), map[dashygotui.GlyphMode]int{dashygotui.GlyphsUnicode: 1}[glyphs]
+		if got := strings.Count(raw, ";"+one+"\a"); got != 2*n {
+			t.Errorf("glyphs %v: %d links in what it wrote, want %d", glyphs, got, 2*n)
+		}
+		if got := strings.Count(raw, ";"+other+"\a"); got < n || n == 0 && got > 0 {
+			t.Errorf("glyphs %v: %d links in the reason", glyphs, got)
+		}
+	}
+}
+
+// The help says what Enter does with a job now: only one that is to be done is run.
+func TestTheHelpOfAJob(t *testing.T) {
+	t.Parallel()
+	var a *jobApp
+	help := func(want string) {
+		t.Helper()
+		a.Press("?")
+		if got := text.OneLine(strings.NewReplacer("│", " ", "■", " ").Replace(a.Screen())); !strings.Contains(got, want) {
+			t.Errorf("the help does not say %q:\n%s", want, a.Screen())
+		}
+		a.Press("esc")
+	}
+	var err error
+	a = newJobApp(t, shopJob{ID: "job", Label: "Copy", Status: opened, Work: func(context.Context, shop) (string, error) {
+		help("Enter shows how far it is, and what it writes.")
+		a.Press("e") // so that the pop-up does not open by itself
+		if err == nil {
+			a.open = true
+		}
+		return "", err
+	}})
+	help("Enter runs it.")
+	err = errFull
+	a.Press("enter", "esc")
+	help("Enter shows why it failed.")
+	a.Press("enter")
+	a.requirePopUp("Copy", true)
+	a.Press("esc")
+	help("Enter runs it.")
+	err = nil
+	a.Press("enter", "esc")
+	help("Enter does not do it again: it is done.")
+}
+
 func TestCopyingWhatAJobWrote(t *testing.T) {
 	t.Parallel()
 	var a *jobApp
@@ -977,4 +1118,43 @@ func TestAJobAtEverySize(t *testing.T) {
 		a.RequireContains("It failed: the disk is full")
 		check("failed")
 	}
+}
+
+// Its pop-up says why a job has failed, to whoever comes back. Who was in another one, or has it
+// covered, is told by the footer.
+func TestAJobThatFailsWhileNobodyLooks(t *testing.T) {
+	t.Parallel()
+	const day = 24 * time.Hour
+	var a *jobApp
+	during := func() {}
+	a = newJobApp(t, shopJob{ID: "job", Label: "Back Up", Work: func(ctx context.Context, _ shop) (string, error) {
+		during()
+		return "", errors.Join(ctx.Err(), errFull)
+	}})
+	during = func() { a.Advance(8 * time.Hour) }
+	a.Press("enter")
+	a.Advance(3 * day)
+	a.requirePopUp("Back Up", true)
+	a.requireFooter("1 error")
+	a.Press("esc")
+	a.requireFooter("[q] Quit")
+	a.RequireAbsent("1 error") // they have read it
+
+	during = func() { a.Press("e"); a.Advance(8 * time.Hour) }
+	a.Press("enter")
+	a.Advance(3 * day)
+	a.requirePopUp("Back Up", false)
+	a.Press("esc")
+	a.requireFooter("[!] 1 error")
+	a.Press("!")
+	a.RequireContains("1 went wrong", "❯ Jan 05 04:00 ✗ Back Up failed: the disk is full (2 times since Jan 01 20:00)")
+	a.Press("esc")
+	a.RequireAbsent("1 error")
+
+	during = func() { a.Press("x") } // stopping it is no error
+	a.Press("enter", "r", "esc")
+	a.Advance(day)
+	a.RequireAbsent("1 error")
+	a.Press("!")
+	a.RequireContains("1 went wrong", "  Back Up: stopped before it was done")
 }

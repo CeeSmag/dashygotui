@@ -7,7 +7,7 @@ import "example.com/yourapp/dashboard"
 //
 // For a window, set Row to the option of its _subpage.go file instead of the Title.
 func myFeaturePage() dashboard.Page {
-	return dashboard.Page{Title: "My Feature", Panels: []dashboard.Panel{
+	return dashboard.Page{Title: "My Feature", Help: "Say here what the page is for.", Panels: []dashboard.Panel{
 		{Title: "My Feature", Items: []dashboard.Addon{}}, // the rows, in order
 	}}
 }

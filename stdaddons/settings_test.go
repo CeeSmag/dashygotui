@@ -38,13 +38,13 @@ func TestToggle(t *testing.T) {
 	})
 	d.RequireContains("[1] Notifications", "ON")
 	d.Press("enter")
-	d.RequireContains("Notifications off.", "OFF")
+	d.RequireContains("Notifications: off.", "OFF")
 	var saved bool
 	if ok, _ := st.Get("notify", &saved); !ok || saved {
 		t.Errorf("stored = %v, want false", saved)
 	}
 	d.Press("enter")
-	d.RequireContains("Notifications on.")
+	d.RequireContains("Notifications: on.")
 	if len(changed) != 2 || changed[0] || !changed[1] {
 		t.Errorf("OnChange calls = %v, want [false true]", changed)
 	}
@@ -98,7 +98,7 @@ func TestNumber(t *testing.T) {
 	d.Press("backspace", "backspace", "backspace", "backspace")
 	d.Type("75")
 	d.Press("enter")
-	d.RequireContains("Storage Limit set to 75 GB.", "[75 GB]")
+	d.RequireContains("Storage Limit: 75 GB.", "[75 GB]")
 	var n int
 	if ok, _ := st.Get("limit", &n); !ok || n != 75 {
 		t.Errorf("stored = %d", n)
@@ -128,7 +128,7 @@ func TestPick(t *testing.T) {
 	d.Press("enter")
 	d.RequireContains("Where it runs.", "[current]", "Virginia", "Ireland", "Enter Save")
 	d.Press("down", "enter")
-	d.RequireContains("Region set to eu-west.", "[eu-west]")
+	d.RequireContains("Region: eu-west.", "[eu-west]")
 	var name string
 	if ok, _ := st.Get("region", &name); !ok || name != "eu-west" {
 		t.Errorf("stored = %q", name)
@@ -201,7 +201,7 @@ func TestText(t *testing.T) {
 	d.Press("ctrl+u")
 	d.Type("box.lan")
 	d.Press("enter")
-	d.RequireContains("Hostname saved.", "[box.lan]")
+	d.RequireContains("Hostname: saved.", "[box.lan]")
 
 	d.Press("enter") // an empty value clears back to the default
 	d.Press("ctrl+u")
@@ -323,7 +323,7 @@ func TestASettingsPopupReadsTheStore(t *testing.T) {
 	d.Press("esc", "3", "enter")
 	d.RequireContains("now eu-west") // the marked item agrees with the highlighted one
 	d.Press("enter")
-	d.RequireContains("Region set to eu-west.")
+	d.RequireContains("Region: eu-west.")
 	d.Press("4", "enter")
 	d.RequireContains("Current: box.lan", "[box.lan]")
 	d.Press("enter") // the text the editor starts with
@@ -344,13 +344,13 @@ func TestAToggleFlipsWhatItShows(t *testing.T) {
 			t.Fatal(err)
 		}
 		d.Press("enter")
-		d.RequireContains(map[bool]string{true: "Flag off.", false: "Flag on."}[shown])
+		d.RequireContains(map[bool]string{true: "Flag: off.", false: "Flag: on."}[shown])
 		var on bool
 		if _, err := st.Get("k", &on); err != nil || on == shown {
 			t.Errorf("shown %v, pressed: stored %v, %v", shown, on, err)
 		}
 		d.Press("enter") // and back
-		d.RequireContains(map[bool]string{true: "Flag on.", false: "Flag off."}[shown])
+		d.RequireContains(map[bool]string{true: "Flag: on.", false: "Flag: off."}[shown])
 	}
 }
 

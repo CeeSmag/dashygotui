@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"charm.land/bubbles/v2/key"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/CeeSmag/dashygotui"
 	"github.com/CeeSmag/dashygotui/dashtest"
@@ -54,27 +55,26 @@ func TestFooterShowsTheBoundKeys(t *testing.T) {
 		sub  string // the footer of a subpage with two menus
 	}{
 		{"default", dashygotui.KeyMap{}, dashygotui.GlyphsUnicode,
-			"│ [↑↓] Move [↵] Open [←→] Panel [Tab] Page 3/3 [+/-] Rate [q] Quit", "[Tab] Next Page",
-			"│ [↑↓] Scroll [End] Live [Esc/b/q] Back", "│ [↑↓] Move [↵] Open [←→] Panel [Esc/b/q] Back"},
+			"│ [↑↓] Move [↵] Open [←→] Panel [+/-] Rate [/] Find [?] Help [q] Quit", "[Tab] Next Page",
+			"│ [↑↓] Scroll [End] Live [/] Find [?] Help [Esc/b/q] Back", "│ [↑↓] Move [↵] Open [←→] Panel [/] Find [?] Help [Esc/b/q] Back"},
 		{"default on a TTY", dashygotui.KeyMap{}, dashygotui.GlyphsTTY,
-			"│ [Up/Dn] Move [Enter] Open [</>] Panel [Tab] Page 3/3 [+/-] Rate [q] Quit", "[Tab] Next Page",
-			"│ [Up/Dn] Scroll [End] Live [Esc/b/q] Back", "│ [Up/Dn] Move [Enter] Open [</>] Panel [Esc/b/q] Back"},
+			"│ [Up/Dn] Move [Enter] Open [</>] Panel [+/-] Rate [/] Find [?] Help [q] Quit", "[Tab] Next Page",
+			"│ [Up/Dn] Scroll [End] Live [/] Find [?] Help [Esc/b/q] Back", "│ [Up/Dn] Move [Enter] Open [</>] Panel [/] Find [?] Help [Esc/b/q] Back"},
 		{"rebound", wasd(), dashygotui.GlyphsUnicode,
-			"│ [w/s] Move [Ctrl+O] Open [a/d] Panel [Ctrl+N] Page 3/3 []/[] Rate [Ctrl+W] Quit", "[Ctrl+N] Next Page",
-			"│ [w/s] Scroll [Ctrl+E] Live [Ctrl+X/Backspace/Ctrl+W] Back", "│ [w/s] Move [Ctrl+O] Open [a/d] Panel [Ctrl+X/Backspace/Ctrl+W] Back"},
+			"│ [w/s] Move [Ctrl+O] Open [a/d] Panel []/[] Rate [/] Find [?] Help [Ctrl+W] Quit", "[Ctrl+N] Next Page",
+			"│ [w/s] Scroll [Ctrl+E] Live [/] Find [?] Help [Ctrl+X/Backspace/Ctrl+W] Back", "│ [w/s] Move [Ctrl+O] Open [a/d] Panel [/] Find [?] Help [Ctrl+X/Backspace/Ctrl+W] Back"},
 		{"one of a pair", dashygotui.KeyMap{Down: bind("s"), Left: bind("shift+tab"), PrevPage: bind("f2"), Back: bind("left", "q")}, dashygotui.GlyphsTTY,
-			"│ [Up/s] Move [Enter] Open [Shift+Tab/Right] Panel [Tab] Page 3/3", "[Tab] Next Page",
-			"│ [Up/s] Scroll [End] Live [Left/q] Back", "[Left/q] Back"},
+			"│ [Up/s] Move [Enter] Open [Shift+Tab/Right] Panel [+/-] Rate [/] Find [?] Help [q] Quit", "[Tab] Next Page",
+			"│ [Up/s] Scroll [End] Live [/] Find [?] Help [Left/q] Back", "[Left/q] Back"},
 		{"a disabled key is not offered", dashygotui.KeyMap{Up: disabled, Down: disabled, NextPage: disabled, Slower: disabled}, dashygotui.GlyphsUnicode,
-			"│ [↵] Open [←→] Panel [+] Rate [q] Quit", "",
-			"│ [End] Live [Esc/b/q] Back", "│ [↵] Open [←→] Panel [Esc/b/q] Back"},
+			"│ [↵] Open [←→] Panel [+] Rate [/] Find [?] Help [q] Quit", "",
+			"│ [End] Live [/] Find [?] Help [Esc/b/q] Back", "│ [↵] Open [←→] Panel [/] Find [?] Help [Esc/b/q] Back"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			d := keyLabelDriver(t, tt.keys, tt.mode)
 			footer := func() string { l := d.Lines(); return strings.TrimRight(l[len(l)-1], " ") }
 			d.Press("1") // the first row is on the Setup page, which has two menus
-			d.Press("ctrl+z")
 			if got := footer(); !strings.Contains(got, tt.page) {
 				t.Errorf("page footer:\n got %s\nwant %s", got, tt.page)
 			}
@@ -89,6 +89,73 @@ func TestFooterShowsTheBoundKeys(t *testing.T) {
 			d.Press("u")
 			if got := footer(); !strings.Contains(got, tt.sub) {
 				t.Errorf("subpage footer:\n got %s\nwant %s", got, tt.sub)
+			}
+		})
+	}
+}
+
+// A pop-up takes every key but those that work everywhere, and names its own. So these are
+// all that is left in the footer, and the tab bar offers nothing.
+func TestTheFooterOverAPopupNamesOnlyWhatWorks(t *testing.T) {
+	t.Parallel()
+	question := func(*ctx) dashygotui.Modal[state] { return &stubModal{} }
+	everywhere := func(key, label string) dashygotui.Shortcut[state] {
+		return dashygotui.Shortcut[state]{Key: key, Label: label, Scope: dashygotui.ScopeEverywhere, Do: func(c *ctx) { c.Flash("Did it.") }}
+	}
+	asks := dashygotui.Shortcut[state]{Key: "ctrl+q", Display: "Ctrl+Q", Label: "Stop & Exit", Scope: dashygotui.ScopeEverywhere, Modal: question}
+	disabled := bind("f1")
+	disabled.SetEnabled(false)
+	tests := []struct {
+		name      string
+		keys      dashygotui.KeyMap
+		shortcuts []dashygotui.Shortcut[state]
+		open      []string // how to get to the pop-up
+		want      string   // the hints in the footer
+	}{
+		{"the key that quits from anywhere", dashygotui.KeyMap{}, nil, []string{"1", "enter"}, "[Ctrl+Q] Quit"},
+		{"as it is bound", dashygotui.KeyMap{Force: bind("ctrl+x", "ctrl+c")}, nil, []string{"1", "enter"}, "[Ctrl+X] Quit"},
+		{"or not at all", dashygotui.KeyMap{Force: disabled}, nil, []string{"1", "enter"}, ""},
+		{"a shortcut that works everywhere", dashygotui.KeyMap{}, []dashygotui.Shortcut[state]{everywhere("f5", "Again")}, []string{"1", "enter"}, "[f5] Again [Ctrl+Q] Quit"},
+		{"none without a label", dashygotui.KeyMap{}, []dashygotui.Shortcut[state]{everywhere("f5", "")}, []string{"1", "enter"}, "[Ctrl+Q] Quit"},
+		{"a shortcut in place of that key", dashygotui.KeyMap{}, []dashygotui.Shortcut[state]{asks}, []string{"1", "enter"}, "[Ctrl+Q] Stop & Exit"},
+		{"not the one that has opened it", dashygotui.KeyMap{}, []dashygotui.Shortcut[state]{asks, everywhere("f5", "Again")}, []string{"ctrl+q"}, "[f5] Again"},
+		{"in a window", dashygotui.KeyMap{}, []dashygotui.Shortcut[state]{everywhere("f5", "Again")}, []string{"2", "enter", "enter"}, "[f5] Again [Ctrl+Q] Quit"},
+		{"in a view", dashygotui.KeyMap{}, []dashygotui.Shortcut[state]{everywhere("f5", "Again")}, []string{"3", "enter", "o"}, "[f5] Again [Ctrl+Q] Quit"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ask := option{Label: "Ask", Modal: question}
+			text := viewT{Title: "Text", Scroll: true, Body: func(*ctx, dashygotui.Size) []string { return make([]string, 99) },
+				Hints: func(*ctx) []dashygotui.Hint { return []dashygotui.Hint{{Key: "o", Label: "Ask"}} },
+				Keys: func(c *ctx, msg tea.KeyPressMsg) (tea.Cmd, bool) {
+					if msg.String() == "o" {
+						c.OpenModal(&stubModal{})
+					}
+					return nil, msg.String() == "o"
+				}}
+			window := pageT{Title: "Window", Panels: []panelT{{Title: "Rows", Items: []addonT{ask}}}}
+			d := dashtest.New(t, cfg{Keys: tt.keys, Map: mapT{
+				Pages: []pageT{
+					{Title: "One", Panels: []panelT{{Title: "Rows", Items: []addonT{dashygotui.Hotkey[state]{Key: "a", Hint: "Ask", Item: ask}, window, text}}}},
+					{Title: "Two"},
+				},
+				Shortcuts: append(tt.shortcuts, dashygotui.Shortcut[state]{Key: "p", Label: "On a page", Do: func(*ctx) {}}),
+			}}, 120, 20)
+			footer := func() string {
+				_, hints, _ := strings.Cut(d.Lines()[19], "│")
+				return strings.TrimSpace(hints)
+			}
+			before, tabs := footer(), d.Lines()[1]
+			d.Press(tt.open...)
+			d.RequireContains("Really do it?")
+			if got := footer(); got != tt.want {
+				t.Errorf("the footer names %q over a pop-up, want %q", got, tt.want)
+			}
+			d.RequireAbsent("Next Page")
+			d.Press("esc", "esc", "esc")
+			if footer() != before || d.Lines()[1] != tabs {
+				t.Errorf("afterwards the footer names %q and the tab bar is %q, want %q and %q", footer(), d.Lines()[1], before, tabs)
 			}
 		})
 	}

@@ -10,10 +10,12 @@ import (
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/CeeSmag/dashygotui/internal/scroll"
 	"github.com/CeeSmag/dashygotui/layout"
 )
 
-// onKey routes one key press. The force-quit key works everywhere, including
+// onKey routes one key press. The question whether to leave takes every key while
+// it is on screen. The force-quit key works everywhere else, including
 // over a pop-up; a pop-up then takes every other key; otherwise the view or
 // the page decides. While the terminal is too small to show any of them, the
 // quit keys quit and nothing else works.
@@ -22,11 +24,19 @@ func (m *model[S]) onKey(msg tea.KeyPressMsg) tea.Cmd {
 		msg = tea.KeyPressMsg{Code: tea.KeyEscape}
 	}
 	m.keyPressed(msg.String())
+	m.pressing = true
+	defer func() { m.pressing = false }()
 	if m.tooSmall() {
 		if key.Matches(msg, m.d.keys.Quit, m.d.keys.Force) {
-			return m.quit(ExitInfo{})
+			if m.leaving != nil { // the notice says so, whatever pop-up is open
+				return m.insist()
+			}
+			return m.quitPressed()
 		}
 		return nil
+	}
+	if m.asks() {
+		return m.answer(msg)
 	}
 	name := strings.ToLower(msg.String())
 	// A shortcut that works everywhere comes first: over pop-ups, in views, and
@@ -42,10 +52,13 @@ func (m *model[S]) onKey(msg tea.KeyPressMsg) tea.Cmd {
 		if f := m.d.cfg.OnForceQuit; f != nil {
 			return m.askForceQuit(f)
 		}
-		return m.quit(ExitInfo{})
+		return m.quitPressed()
 	}
 	if len(m.popups) > 0 {
 		return m.modalKey(msg)
+	}
+	if m.justShut() || m.arriving(msg) {
+		return nil
 	}
 	if m.view != "" {
 		return m.viewKey(msg)
@@ -66,9 +79,7 @@ func (m *model[S]) tooSmall() bool {
 func (m *model[S]) modalKey(msg tea.KeyPressMsg) tea.Cmd {
 	top, name := m.topPopup(), msg.String()
 	if top.early(name, m.now()) || top.sudden && name != "esc" {
-		if !m.flashBad { // an error has to stay
-			m.setFlash("One moment: this has only just opened.", false, FlashHint)
-		}
+		m.nudge("One moment: this has only just appeared.")
 		return nil
 	}
 	if sm, ok := top.modal.(ScrollableModal[S]); ok && name != "esc" && m.scrollKey(msg, sm) {
@@ -84,7 +95,10 @@ func (m *model[S]) scrollKey(msg tea.KeyPressMsg, sm ScrollableModal[S]) bool {
 	if !key.Matches(msg, k.Up, k.Down, k.PageUp, k.PageDown, k.Home, k.End) {
 		return false
 	}
+	shown := Local[scroll.Shown](m.ctx, "")
+	shown.Rows = 6 // of a pop-up of the application's, whose ScrollMax does not say it
 	limit := max(sm.ScrollMax(m.ctx, Size{Cols: m.cols, Rows: m.rows}), 0)
+	page := max(shown.Rows-1, 1)
 	at := min(m.topPopup().scroll, limit) // the text may have become shorter since
 	switch {
 	case key.Matches(msg, k.Up):
@@ -92,9 +106,9 @@ func (m *model[S]) scrollKey(msg tea.KeyPressMsg, sm ScrollableModal[S]) bool {
 	case key.Matches(msg, k.Down):
 		at++
 	case key.Matches(msg, k.PageUp):
-		at -= 5
+		at -= page
 	case key.Matches(msg, k.PageDown):
-		at += 5
+		at += page
 	case key.Matches(msg, k.Home):
 		at = 0
 	case key.Matches(msg, k.End):
@@ -127,7 +141,7 @@ func (m *model[S]) dashKey(msg tea.KeyPressMsg) tea.Cmd {
 	case key.Matches(msg, k.PrevPage):
 		m.cyclePage(-1)
 	case key.Matches(msg, k.Quit):
-		return m.quit(ExitInfo{})
+		return m.quitPressed()
 	case key.Matches(msg, k.Faster):
 		m.stepRate(1)
 	case key.Matches(msg, k.Slower):
@@ -135,7 +149,7 @@ func (m *model[S]) dashKey(msg tea.KeyPressMsg) tea.Cmd {
 	case key.Matches(msg, k.Back):
 		m.digits = ""
 	default:
-		m.unusedKey(name)
+		m.unusedKey(msg)
 	}
 	return nil
 }
@@ -148,40 +162,54 @@ func (m *model[S]) digitKey(name string) {
 }
 
 // unusedKey handles a key that nothing on the page or view claimed: digits go
-// to the number jump; anything else may flash [Config.OnUnboundKey]'s hint.
-func (m *model[S]) unusedKey(name string) {
+// to the number jump, and then come the keys of [model.wayKeys]. Any other is told that
+// it does nothing, or what [Config.OnUnboundKey] says, unless an error would go for that.
+func (m *model[S]) unusedKey(msg tea.KeyPressMsg) {
+	name := strings.ToLower(msg.String())
 	if len(name) == 1 && name[0] >= '0' && name[0] <= '9' {
 		m.digitKey(name)
 		return
 	}
+	if m.openWay(msg) {
+		return
+	}
+	var say string
 	if f := m.d.cfg.OnUnboundKey; f != nil {
-		if msg := f(m.ctx, name); msg != "" {
-			m.setFlash(msg, false, FlashHint)
-		}
+		say = f(m.ctx, name)
+	} else {
+		say = m.nothingOn(msg)
+	}
+	m.nudge(say)
+}
+
+// nudge says something about a key in the footer, if anything, unless an error would go for that.
+func (m *model[S]) nudge(say string) {
+	if say != "" && !m.flashBad {
+		m.setFlash(say, false, FlashHint)
 	}
 }
 
-// navKey handles the navigation every menu shares and reports whether the key
+// navKey handles the navigation every page shares and reports whether the key
 // was used.
 func (m *model[S]) navKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	k := m.d.keys
 	switch {
 	case key.Matches(msg, k.Up):
-		m.moveCursor(-1)
+		m.step(-1)
 	case key.Matches(msg, k.Down):
-		m.moveCursor(1)
+		m.step(1)
 	case key.Matches(msg, k.Right):
 		m.movePanel(1)
 	case key.Matches(msg, k.Left):
 		m.movePanel(-1)
 	case key.Matches(msg, k.PageDown):
-		m.moveCursor(5)
+		m.pageStep(1)
 	case key.Matches(msg, k.PageUp):
-		m.moveCursor(-5)
+		m.pageStep(-1)
 	case key.Matches(msg, k.Home):
-		m.setCursor(m.sect, 0)
+		m.edge(-1)
 	case key.Matches(msg, k.End):
-		m.setCursor(m.sect, len(m.currentItems())-1)
+		m.edge(1)
 	case key.Matches(msg, k.Select):
 		return m.activate(), true
 	default:
@@ -211,20 +239,51 @@ func (m *model[S]) stepRate(delta int) {
 	}
 }
 
-// menus returns the interactive menus of the current view or page, panel by
-// panel. Cursor positions index into this list.
-func (m *model[S]) menus() [][]Option[S] {
-	if m.view != "" {
-		v := m.d.views[m.view]
-		if v.sub == nil || m.subFallback(v) {
-			return nil
-		}
-		return defMenus(*v.sub)
+// title is what the panel's top border says.
+func (d panelDef[S]) title() string {
+	if d.widget != nil {
+		return d.widget.Title
 	}
-	return m.pageMenus(m.page)
+	return d.sec.title
 }
 
-// pageMenus returns the menus of the sections on page idx that have options.
+// stops reports whether the panel takes the focus: the user can do something in it.
+func (d panelDef[S]) stops() bool { return len(d.opts) > 0 || d.isTable() }
+
+// nextStop is the next panel after from that takes the focus, in the direction dir and round at
+// the ends. It is from itself when there is no other.
+func (p pageDef[S]) nextStop(from, dir int) int {
+	n := len(p.panels)
+	for step := 1; step <= n; step++ {
+		if i := ((from+dir*step)%n + n) % n; p.panels[i].stops() {
+			return i
+		}
+	}
+	return from
+}
+
+// current is the page or window on screen. It is false in a view, and while the Fallback of
+// the page is shown, which has no panels.
+func (m *model[S]) current() (p pageDef[S], ok bool) {
+	if m.view == "" {
+		return m.d.pages[m.page], !m.pageFallback(m.page)
+	}
+	v := m.d.views[m.view]
+	if v.sub == nil || m.subFallback(v) {
+		return p, false
+	}
+	return *v.sub, true
+}
+
+// menus returns the rows of each panel of the page or window on screen, none for a widget.
+func (m *model[S]) menus() [][]Option[S] {
+	if p, ok := m.current(); ok {
+		return defMenus(p)
+	}
+	return nil
+}
+
+// pageMenus is menus for the tab idx.
 func (m *model[S]) pageMenus(idx int) [][]Option[S] {
 	if m.pageFallback(idx) {
 		return nil // the compact view shows no options, so none can be selected
@@ -232,86 +291,196 @@ func (m *model[S]) pageMenus(idx int) [][]Option[S] {
 	return defMenus(m.d.pages[idx])
 }
 
-// defMenus returns the menus of a page's panels that have rows.
 func defMenus[S any](p pageDef[S]) [][]Option[S] {
-	var out [][]Option[S]
-	for _, panel := range p.panels {
-		if len(panel.opts) > 0 {
-			out = append(out, panel.opts)
-		}
+	out := make([][]Option[S], len(p.panels))
+	for i, d := range p.panels {
+		out[i] = d.opts
 	}
 	return out
 }
 
-// currentItems is the menu the cursor is in.
+// currentItems is the rows of the panel with the focus, or nil when none has it.
 func (m *model[S]) currentItems() []Option[S] {
-	menus := m.menus()
-	if m.sect < 0 || m.sect >= len(menus) {
-		return nil
+	if p, ok := m.current(); ok && m.sect >= 0 && m.sect < len(p.panels) {
+		return p.panels[m.sect].opts
 	}
-	return menus[m.sect]
+	return nil
 }
 
-// cursorAt is the cursor row inside the focused menu.
-func (m *model[S]) cursorAt() int {
-	if m.sect < 0 || m.sect >= len(m.cur) {
+// cursorAt is the highlighted row of the panel with the focus.
+func (m *model[S]) cursorAt() int { return m.rowIn(m.sect) }
+
+// rowIn is the row of a panel that is highlighted, or was when the focus left it.
+func (m *model[S]) rowIn(panel int) int {
+	if l := m.list(panel); l != nil {
+		return l.where().at
+	}
+	if panel < 0 || panel >= len(m.cur) {
 		return 0
 	}
-	return m.cur[m.sect]
+	return m.cur[panel]
 }
 
-// resetCursor puts the focus on the first row of the first menu.
-func (m *model[S]) resetCursor() {
-	m.sect = 0
-	m.cur = make([]int, max(len(m.menus()), 1))
-	m.digits = ""
-}
-
-// setCursor puts the cursor on one row of one menu.
-func (m *model[S]) setCursor(sect, idx int) {
-	menus := m.menus()
-	if sect < 0 || sect >= len(menus) {
+// setCursor puts the focus on a panel and its cursor on a row, which it counts round at the
+// ends, but in a table, where it stops there. A page that scrolls then shows the panel, as high as
+// it can be.
+func (m *model[S]) setCursor(panel, row int) {
+	p, ok := m.current()
+	if !ok || panel < 0 || panel >= len(p.panels) || !p.panels[panel].stops() {
 		return
 	}
-	for len(m.cur) < len(menus) {
+	if panel != m.sect {
+		if s, ok := m.look(); ok {
+			m.top = s.Bring(panel)
+		}
+	}
+	for len(m.cur) < len(p.panels) {
 		m.cur = append(m.cur, 0)
 	}
-	n := len(menus[sect])
-	if n == 0 {
+	m.sect, m.given = panel, false
+	if l := m.list(panel); l != nil {
+		l.goTo(row)
 		return
 	}
-	m.sect = sect
-	m.cur[sect] = (idx%n + n) % n
+	n := len(p.panels[panel].opts)
+	m.cur[panel] = (row%n + n) % n
 }
 
-// moveCursor steps the cursor within its menu, wrapping at both ends.
-func (m *model[S]) moveCursor(delta int) {
-	m.digits = ""
-	m.setCursor(m.sect, m.cursorAt()+delta)
-}
-
-// movePanel moves the focus to the next menu on the page, keeping each menu's
-// own row so switching back returns where it was.
-func (m *model[S]) movePanel(delta int) {
-	menus := m.menus()
-	n := len(menus)
-	if n < 2 {
+// holdFocus gives the focus to the first panel on screen that takes it, until the user has
+// chosen one: when a page has just been opened, say, and while there is none where they have
+// gone to. Such a focus goes where the page goes. One that is chosen stays on screen, and the
+// page goes with it.
+func (m *model[S]) holdFocus() {
+	p, ok := m.current()
+	chosen := !m.given && m.sect >= 0 && m.sect < len(p.panels) && p.panels[m.sect].stops()
+	if !ok || chosen || !slices.ContainsFunc(p.panels, panelDef[S].stops) {
 		return
 	}
+	m.given = true
+	if s, ok := m.look(); ok {
+		m.focusShown(s, 1)
+	}
+}
+
+// focusShown gives the focus to a panel on screen: the first that takes it, or with dir -1 the
+// last. If there is none, no panel has it.
+func (m *model[S]) focusShown(s sight[S], dir int) {
+	first, end := s.Shown()
+	from := first - 1
+	if dir < 0 {
+		from = end
+	}
+	m.sect = -1
+	if i := s.nextStop(from, dir); i >= first && i < end {
+		m.sect = i
+	}
+}
+
+// step moves up or down in a panel and round at its ends. When there is nothing to move in, it
+// shows the next panels of a page that scrolls.
+func (m *model[S]) step(dir int) {
 	m.digits = ""
-	for step := 1; step <= n; step++ {
-		cand := ((m.sect+delta*step)%n + n) % n
-		if len(menus[cand]) > 0 {
-			m.sect = cand
-			m.setCursor(cand, m.cursorAt())
+	if m.count() > 1 {
+		m.setCursor(m.sect, m.cursorAt()+dir)
+	} else if s, ok := m.look(); ok {
+		m.turn(s, dir)
+	}
+}
+
+// pageStep moves on by what is on screen. It goes through the rows of the panel with the focus
+// and then of those after it, as long as some of them are not on screen, and then to the next
+// panels. When there is nothing more it goes to the end of the panel.
+func (m *model[S]) pageStep(dir int) {
+	m.digits = ""
+	s, ok := m.look()
+	if !ok {
+		return
+	}
+	key, hidden := scroll.PageDown, func(p scroll.Pos) int { return p.Total - p.At - p.Shown }
+	if dir < 0 {
+		key, hidden = scroll.PageUp, func(p scroll.Pos) int { return p.At }
+	} else if top := s.Bring(m.sect); top != s.Top { // the panel is cut short: first all of it
+		m.top, m.given = top, false
+		return
+	}
+	for i := m.sect; i >= 0 && i < len(s.panels); i += dir {
+		if pos := s.rows[i]; pos.Shown > 0 && hidden(pos) > 0 {
+			m.setCursor(i, pos.Cursor(key, m.rowIn(i)))
 			return
 		}
+	}
+	if !m.turn(s, dir) {
+		m.edge(dir)
+	}
+}
+
+// turn shows the next panels of a page that scrolls, or with dir -1 those before, and reports
+// whether there are any. The focus goes along.
+func (m *model[S]) turn(s sight[S], dir int) bool {
+	top := s.Next()
+	if dir < 0 {
+		top = s.Prev()
+	}
+	return m.scrollTo(s, top, dir)
+}
+
+// scrollTo has the page begin with the row of panels top.
+func (m *model[S]) scrollTo(s sight[S], top, dir int) bool {
+	if top == s.Top {
+		return false
+	}
+	m.sect, m.given, m.top = -1, false, top
+	if s, ok := m.look(); ok {
+		m.focusShown(s, dir)
+	}
+	return true
+}
+
+// edge goes to the last row of the panel with the focus, or with dir -1 to the first. When none
+// has it, it goes to that end of the page.
+func (m *model[S]) edge(dir int) {
+	m.digits = ""
+	last := m.count() - 1
+	if last >= 0 {
+		if dir < 0 {
+			last = 0
+		}
+		m.setCursor(m.sect, last)
+	} else if s, ok := m.look(); ok {
+		top := 0
+		if dir > 0 {
+			top = s.Last()
+		}
+		m.scrollTo(s, top, dir)
+	}
+}
+
+// movePanel moves the focus to the next panel that takes it, on screen or not, keeping each
+// panel's own row so switching back returns where it was.
+func (m *model[S]) movePanel(dir int) {
+	p, ok := m.current()
+	if !ok {
+		return
+	}
+	from := m.sect
+	if from < 0 { // on from what is on screen, where no panel takes it
+		if s, ok := m.look(); ok {
+			from, _ = s.Shown()
+		}
+	}
+	if i := p.nextStop(from, dir); i != from {
+		m.digits = ""
+		m.setCursor(i, m.rowIn(i))
 	}
 }
 
 // activate runs the highlighted option.
 func (m *model[S]) activate() tea.Cmd {
 	m.digits = ""
+	if l := m.list(m.sect); l != nil {
+		l.enter()
+		return nil
+	}
 	items := m.currentItems()
 	idx := m.cursorAt()
 	if idx < 0 || idx >= len(items) || items[idx].actions() == 0 {
@@ -328,12 +497,12 @@ func (m *model[S]) runRow(o Option[S]) tea.Cmd { return m.runRowAt(o, m.rowOf(o)
 // moment is not run again either: two rows that run each other would never end. Nor is one
 // with a question open that its action has asked.
 func (m *model[S]) runRowAt(o Option[S], row rowID) tea.Cmd {
-	if m.busy(row) || slices.Contains(m.opening, row) {
+	if m.busy(row) || slices.ContainsFunc(m.opening, row.is) {
 		m.setFlash(o.Label+" is still running.", false, FlashHint)
 		m.flashRow = row
 		return nil
 	}
-	if slices.ContainsFunc(m.popups, func(p *popup[S]) bool { return p.row == row }) {
+	if slices.ContainsFunc(m.popups, func(p *popup[S]) bool { return p.row.is(row) }) {
 		return nil
 	}
 	m.opening = append(m.opening, row)
@@ -412,40 +581,21 @@ func (m *model[S]) findRow(match func(number string) bool) (page, sect, idx int,
 	return 0, 0, 0, false
 }
 
-// saveCursor remembers the cursor of the current page, so leaving it (to
-// another page or into a view) and returning puts the user back.
-func (m *model[S]) saveCursor() {
-	if m.view != "" {
-		return
-	}
-	m.pageSec[m.page] = m.sect
-	m.pageCur[m.page] = append([]int(nil), m.cur...)
-}
-
-// restoreCursor puts the cursor of the current page back where it was left.
-func (m *model[S]) restoreCursor() {
-	menus := m.menus()
-	m.cur = make([]int, max(len(menus), 1))
-	if saved := m.pageCur[m.page]; len(saved) == len(m.cur) {
-		copy(m.cur, saved)
-	}
-	m.sect = 0
-	if s := m.pageSec[m.page]; s >= 0 && s < len(menus) {
-		m.sect = s
-	}
-	m.digits = ""
-}
-
 // cyclePage moves to the next (delta > 0) or previous page, wrapping.
 func (m *model[S]) cyclePage(delta int) {
 	n := len(m.d.pages)
 	if n == 0 {
 		return
 	}
-	m.saveCursor()
-	m.page = ((m.page+delta)%n + n) % n
-	m.restoreCursor()
+	m.turnTo(((m.page+delta)%n + n) % n)
 	m.syncPage()
+}
+
+// turnTo puts page idx in place of the one on screen, each with its cursor.
+func (m *model[S]) turnTo(idx int) {
+	m.pageCur[m.page] = m.cursor
+	m.page, m.cursor = idx, m.pageCur[idx]
+	m.digits = ""
 }
 
 // gotoPage switches to page idx and, when sect is not negative, focuses a
@@ -455,15 +605,13 @@ func (m *model[S]) gotoPage(idx, sect, row int) {
 		return
 	}
 	if idx != m.page {
-		m.saveCursor()
-		m.page = idx
 		m.release()
 	}
-	m.restoreCursor()
-	if sect >= 0 {
+	m.turnTo(idx)
+	m.syncPage()
+	if sect >= 0 && m.view == "" && m.page == idx { // its Session may have led the user elsewhere
 		m.setCursor(sect, row)
 	}
-	m.syncPage()
 }
 
 // openView shows a registered view, remembering where it came from.
@@ -471,13 +619,11 @@ func (m *model[S]) openView(id string) {
 	if id == m.view {
 		return
 	}
-	m.saveCursor()
 	m.leave(m.view)
-	m.stack = append(m.stack, m.view)
-	m.view = id
+	m.stack = append(m.stack, covered{m.view, m.cursor, m.scrolled})
+	m.view, m.cursor, m.scrolled, m.digits = id, cursor{}, scrolled{}, ""
+	m.arrive("")
 	m.syncPage()
-	m.viewScroll, m.viewTotal = 0, 0
-	m.resetCursor()
 	m.enter(id)
 }
 
@@ -547,7 +693,10 @@ func (m *model[S]) leave(id string) {
 // gotoPage starts the session of the page it lands on.
 func (m *model[S]) leaveViews() {
 	m.leave(m.view)
-	m.view, m.stack, m.viewScroll, m.viewTotal = "", nil, 0, 0
+	if len(m.stack) > 0 {
+		m.cursor = m.stack[0].cursor // the page's
+	}
+	m.view, m.stack, m.scrolled = "", nil, scrolled{}
 }
 
 // back returns to the view or page the current view was opened from.
@@ -555,21 +704,18 @@ func (m *model[S]) back() {
 	if m.view == "" {
 		return
 	}
-	prev := ""
+	var prev covered
 	if n := len(m.stack); n > 0 {
 		prev = m.stack[n-1]
 		m.stack = m.stack[:n-1]
 	}
 	m.leave(m.view)
-	m.view = prev
-	m.viewScroll, m.viewTotal = 0, 0
-	if prev == "" {
-		m.restoreCursor()
+	m.view, m.cursor, m.scrolled, m.digits = prev.view, prev.cursor, prev.scrolled, ""
+	if m.view == "" {
 		m.syncPage()
 		return
 	}
-	m.resetCursor()
-	m.enter(prev)
+	m.enter(m.view)
 }
 
 func absDuration(d time.Duration) time.Duration {

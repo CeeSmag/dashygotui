@@ -18,6 +18,7 @@ import (
 // first, and Rights asks for administrator rights.
 var myFeatureJob = stdaddons.Job[dashboard.State]{
 	Label: "My Feature",
+	Help:  "Say here what the user gets from it, in a sentence or two.",
 	// The work belongs in a method of State. It must return when ctx is cancelled.
 	Work: func(ctx context.Context, _ dashboard.State) (string, error) {
 		fmt.Fprintln(logs.TaskOutput(ctx), "What the work writes is shown here.")

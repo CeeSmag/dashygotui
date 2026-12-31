@@ -16,4 +16,7 @@ import (
 // With a Key it is saved between runs in the settings file, and any feature reads it with
 // c.Store().Get("my_feature", &on). One that the application keeps itself, such as a
 // password, has a Get and a Save instead of the Key.
-var myFeatureSetting = stdaddons.Toggle[dashboard.State]{Key: "my_feature", Label: "My Feature"}
+var myFeatureSetting = stdaddons.Toggle[dashboard.State]{
+	Key: "my_feature", Label: "My Feature",
+	Help: "Say here what changes for the user when it is on.",
+}

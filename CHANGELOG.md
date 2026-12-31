@@ -9,13 +9,41 @@ the API; each such change is listed under **Changed** or **Removed**.
 
 ### Added
 
+Finding the way:
+
+- **A help screen** on `?` and F1: where the user is, what the highlighted row is for, what
+  Enter does with it, and what can be pressed. **`Page.Help`** says what a page is for. An
+  `Option.Help` is also shown below the rows of its panel while the row is highlighted. The
+  ready-made rows have one.
+- **`/` goes anywhere**: to a page, a row, a window or a panel, by its name, number, hotkey,
+  place or `Help`. It runs nothing, and Esc leads back. In a `modal.Choice`, a view with a
+  `Table` and `DirBrowser` it finds in the list.
+- **`!` shows again what the footer has said**, the newest first, and `y` copies a message.
+  `[!] 1 error` stays in the footer until somebody has seen the error. It is in memory only.
+- **`KeyMap.Help`, `Find` and `Messages`** are these keys. They give way: a shortcut, a hotkey
+  or a view of the application with the same key keeps it.
+- **A page with more panels than fit scrolls**, and its last row names those above and below.
+  Whatever has more rows than fit shows a bar in its border and "rows 7-14 of 20".
+- The title of the terminal says how the work goes and how it ended.
+- A `Prio` below 0 names a key on the help screen only. `dashtest.Audit` draws the help of
+  every page and view.
+
+Showing things:
+
+- **`Table` and `Column`**, as `Widget.Table` and `View.Table`: a list of things in columns
+  that fit any width. The cursor stays on its thing while others come and go. Enter opens a
+  thing, and what can be done with it.
+- **`modal.Notice.Link`**: an address to click, to copy with `y`, and as a QR code where there
+  is room. An address in the `Next` of a list of steps has the same.
+
 Starting an application:
 
 - **`dashygotui new app [name]`** writes a small dashboard in the current folder: it runs,
   passes `check` and has an audit test. It never overwrites a file. It is a copy of the
   new `examples/starter`.
-- **`dashygotui new setting <name>`**, **`new job <name>`** and **`new steps <name>`** write a
-  saved setting, a job and a list of steps.
+- **`dashygotui new setting <name>`**, **`new job <name>`**, **`new steps <name>`** and
+  **`new table <name>`** write a saved setting, a job, a list of steps and a table. Named after a
+  window, as `<window>_<name>`, a setting, a job and a table get the file name that belongs there.
 
 Rows and panels:
 
@@ -38,12 +66,14 @@ Pop-ups:
 - **`modal.Notice.Keys`, `OnClose` and `Tail`**: a live pop-up with keys of its own.
 - `modal.Choice.Save`, `Pending` and `OnSaved`; `modal.Edit.Repeat`, which asks twice;
   `modal.Item.Value`.
-- **`PasteModal`**: a pop-up of your own takes what the user pastes.
+- **`PasteModal`**: a pop-up of your own takes what the user pastes. `modal.Choice.TakePaste`
+  does so for its search.
 
 Work and settings:
 
 - **`stdaddons.Job`**: a row for work that takes a while, with progress, live output, stop,
-  try again, a question and administrator rights first.
+  try again, a question and administrator rights first. `MustFinish` is for work that nothing
+  may stop halfway, and `OnSuccess` runs after each success.
 - **`RunTask` and `Exec` take a `then`**, called with the result when the task has ended. No
   hook and no pop-up sees that result.
 - **`RunFirst`**, an error with which a task has a command run in the terminal first: one
@@ -53,7 +83,8 @@ Work and settings:
   A busy row shows `[63%]`.
 - **`stdaddons.Toggle`, `Number`, `Pick` and `Text`** can be kept by the application:
   `Get` and `Save`, beside `Ask`, `Status` and `ID`. `Toggle.Help`, `Pick.Rows` (choices
-  known at run time), `Pick.Own` (a value of the user's own), `Text.Repeat`.
+  known at run time), `Pick.Own` (a value of the user's own) with `Pick.Validate`,
+  `Text.Repeat`.
 - **Package `steps`**: `List`, things to be done in order, such as setting a machine up.
   Their rows, a window that leads through them, and `List.Badge`.
 
@@ -64,9 +95,54 @@ Also:
 - **`browse.NewUncounted` and `Navigator.NextCount`**: list a directory at once and
   count its folders in the background. `browse.New` still counts before it returns.
   Additive.
+- `browse.Navigator.Len` and `logs.Viewer.Position`: how much there is, and where the user is
+  in it.
 
 ### Changed
 
+- **Leaving asks first while something runs that the user knows of**: Enter waits for its end,
+  x stops it, Esc stays. This goes for `q`, the force-quit keys and `Context.Quit`. Work of
+  less than two seconds, such as saving a setting, is waited for without a question. While the
+  question is on screen every key is an answer to it: no `ScopeEverywhere` shortcut and no
+  `OnForceQuit` runs.
+  `Context.Quit` takes effect when its command runs, so it works in a `tea.Sequence`, and
+  `ModalDepth` counts the question.
+- **A closed terminal ends the work properly** in what `new app` writes. An existing
+  application adds `signal.NotifyContext(context.Background(), syscall.SIGHUP)` in `main`.
+- **A question is read before it is accepted.** Where the text of a `modal.Confirm` or a
+  `modal.Typed` does not fit, Enter goes on a page, as the last row says, until its end has been on
+  screen. The first line of a list of steps does the same with what will happen.
+- **The key that led to a window, a view or a page does nothing there for 0.7 seconds**, or while it
+  is held down. Back and Quit always lead out.
+- **`dashtest.Audit` finds more**: it checks the symbols at every size, and reaches every page and
+  row whatever keys are bound. In an existing application it may name a place that was wrong all the
+  time: write `c.Theme().Trunc(s, w)` for `text.Trunc(s, w)`. Letters and digits of any script pass.
+- **A long `Badge` or `Note` is cut short before the name of its row**, down to 12 cells or half of
+  the row. Put what matters first.
+- A row whose `Run` calls `Context.RunRow` is busy with it, and shows the same spinner.
+- The footer says "Row 12" where it said "#12", while a number is typed.
+- **Five panels and more stand in rows of two**, or of three from 150 columns, where they
+  stood in one column. `LayoutRows` stays one column.
+- **PgUp and PgDn go a page** everywhere, and on a page of panels then on to the next ones.
+  Only a panel in which the user can do something takes the focus, which a table does.
+- **A key that does nothing says so**, "[z] does nothing here. ? for help, / to find.", unless
+  `OnUnboundKey` is set. That is no longer called for `?`, F1 and `/`.
+- **The footer offers `[/] Find` and `[?] Help`**, so other hints give way sooner: the refresh
+  rate first, at 60 columns `[←→] Panel`, and at 80 a view's own hints with the default `Prio`.
+  "Page 3/3" is gone: the tab bar names the key.
+- **What a `Secret` hides reads `***` in every message, task result and poll error**, whatever its
+  length. Of one with less than four characters the whole word goes that it is in.
+- `Flash`, `FlashError` and `FlashResult` are kept for the list of past messages, and shown on one
+  line without control characters.
+- Settings say "Name: saved.", "Limit: 50 GB." and "Bell: on." where they said "Name saved.",
+  "Limit set to 50 GB." and "Bell on.".
+- Web addresses can be clicked on in the texts of pop-ups, in the reason a value was refused and in
+  what a job writes.
+  `modal.Notice.Lines` keep their colours, and other escape sequences are taken out.
+  `dashtest.Plain` takes out links as well.
+- Meters show what is missing as `□`, and `chart.HeatStrip` draws `░▒▓█`, so both can be read
+  without colour.
+- A scrolling `View` with a panel has one column more for its `Body`.
 - **Code that stores `RunTask` or `Exec` in a variable or an interface of the old type, or
   writes a `modal.Item` without field names, no longer compiles.** Calls are as before.
 - **A pop-up is not answered by a key that was not meant for it.** The key that opened it
@@ -87,8 +163,7 @@ Also:
 - **While a task runs, the screen is drawn when there is something new**, at most ten times
   a second and at least once a second. `Config.Timer` may be called off the update loop, and
   `ScrollableModal.ScrollMax` is asked for after every message.
-- A long error in `Edit`, `Choice` and `Typed` wraps, a `Choice` with no entries says so, and
-  a `Secret` that `Validate` or `Save` names is shown as `***`.
+- A long error in `Edit`, `Choice` and `Typed` wraps, and a `Choice` with no entries says so.
 - `Widget.Render` is optional with `Fields`; `MinHeight` then follows the fields.
 - **`dashygotui new`** takes flags after the name too, and its files no longer start with
   steps it has already done. The README starts with `new app`, and the cookbook with "Which
@@ -128,6 +203,38 @@ Also:
 
 ### Fixed
 
+- **Leaving stopped an installation, or lost a value that was being saved, without a word.**
+- **A `Confirm` or a `Typed` with more text than fits hid the end of it.** The text scrolls,
+  and the border says which lines are shown. A long `Accept` no longer cuts off the key that
+  cancels, and a long `Help` in an `Edit`, a `Choice` or a `Slider` leaves the rest in sight.
+- **Panels and rows were cut off without a word on small terminals.**
+- Panels above each other get the height they want where there is room.
+  `LayoutTwoTopOneBottom` went by the bottom panel, and other layouts cut panels beside empty
+  rows.
+- The cursor and the scroll position stay where they were: in a panel the focus has left, in a
+  window or view that another was opened over, after `GotoPage`, and on a page that showed its
+  `Fallback`.
+- While a pop-up is open, the footer names only keys that work, and the footer of `DirBrowser`
+  no longer names Back keys that do something else there. A narrow tab bar keeps `[Tab]` and the
+  tab of the page on screen.
+- **A `Secret` could be read in an error**: of a save, of a poll, or in what `Submit` and `OnChange`
+  say.
+- **A failure was shown together with the message of a success**: "✗ The server is running. exit
+  status 1". With an error only the error is said.
+- The error for a hotkey or a shortcut on a key that is taken says where it is in the map, and what
+  the key does.
+- "Setting not saved" was covered at once by "Refresh rate".
+- **The highlight of a `modal.Choice` with `Rows` slid to another entry** when one above it came or
+  went, and Enter took that. It stays on its entry, and when that goes none is highlighted.
+- **A settings editor put an old value back** when the value had changed elsewhere and Enter was
+  pressed without typing.
+- A folder name with a line break broke the folder picker, a Backspace that was held in its search
+  led out to the parent folders, and the "Terminal too small" notice drew a symbol that the console
+  may not have.
+- `Typed.Prompt` was cut off on a narrow terminal; it takes up to three lines.
+- **Escape sequences in a text from outside**, such as the error of a command, reached the terminal
+  in the footer, in a badge and in the errors of an editor, and marks that turn the direction of
+  writing around could make a name read as another.
 - **Pasting works.** Pasted text, and Ctrl+V, go into the field of `modal.Edit` and
   `modal.Typed` and into the search of `DirBrowser`; it was lost. A paste is never taken as
   keys.

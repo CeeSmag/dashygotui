@@ -9,7 +9,7 @@ var practiceGuideOpt = dashboard.Option{Label: "Lead Me Through It", Opens: "pra
 func practiceNext(s dashboard.State) []string {
 	return []string{
 		"The practice server " + s.Practice.Status("name", "").Text + " is ready. If it existed, you would open:", "",
-		"  http://localhost:8080", "",
+		"  https://practice.local:8443", "",
 		"Nothing on this computer was changed. Start the showcase again to practice once more.",
 	}
 }

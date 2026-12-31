@@ -113,6 +113,7 @@ func TestMissingShortNameSaysWhatToAdd(t *testing.T) {
 		"Hotkey":   "add the short name there: type Hotkey = dashygotui.Hotkey[State]",
 		"Job":      "add the short name there: type Job = stdaddons.Job[State]",
 		"Steps":    "add the short name there: type Steps = steps.List[State]",
+		"Table":    "add the short name there: type Table[R any] = dashygotui.Table[State, R]",
 		"Settings": "make it a field or method of State",
 	} {
 		rep := guard.CheckApp(mapApp(t, mapSrc(t, mapAddons+"x_view.go", `package addons

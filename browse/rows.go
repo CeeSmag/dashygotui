@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/CeeSmag/dashygotui/internal/scroll"
 	"github.com/CeeSmag/dashygotui/text"
 	"github.com/CeeSmag/dashygotui/theme"
 )
@@ -42,11 +43,8 @@ func (n *Navigator) Rows(th *theme.Theme, cols, bodyRows int) []string {
 	return out
 }
 
-// firstRow is the first visible entry on screen in a list of rows rows, which
-// keeps the cursor in the middle where it can.
-func (n *Navigator) firstRow(rows int) int {
-	return max(min(n.cursor-rows/2, len(n.visible())-rows), 0)
-}
+// firstRow is the first visible entry on screen in a list of rows rows.
+func (n *Navigator) firstRow(rows int) int { return scroll.Around(n.cursor, n.Len(), rows).At }
 
 func columns(cols int) (items, size, date bool) {
 	need := 2 + 8
@@ -83,7 +81,7 @@ func formatRow(th *theme.Theme, e Entry, selected bool, cols int, showItems, sho
 	if selected {
 		ptr = th.Key.Render(th.G.Pointer) + " "
 	}
-	namePart := padRight(th.Trunc(e.Name+"/", nameW), nameW)
+	namePart := padRight(th.Trunc(oneLine(e.Name)+"/", nameW), nameW)
 	if selected {
 		namePart = th.White.Render(namePart)
 	}

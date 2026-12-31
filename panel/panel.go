@@ -5,7 +5,7 @@
 // title and an optional badge, and whose bottom border can carry a subtitle:
 //
 //	╭─┐ System ┌───┐ ● ONLINE ┌───────────────────────────╮
-//	│ CPU     [■■■■■■■■■■■■■■■■]   12.5%                  │
+//	│ CPU     [■■□□□□□□□□□□□□□□]   12.5%                  │
 //	├── NETWORK ────────────────────────────────────────────┤
 //	│ Net     ▲ 340.0 KB/s   ▼ 1.2 MB/s                    │
 //	╰─┘ app.service └─────────────────────────────────────╯

@@ -2,9 +2,13 @@ package dashtest
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+	"unicode"
+
+	"charm.land/bubbles/v2/key"
 
 	"github.com/CeeSmag/dashygotui"
 	"github.com/CeeSmag/dashygotui/text"
@@ -27,9 +31,10 @@ func auditSizes() [][2]int {
 	return [][2]int{{1, 1}, {5, 3}, {20, 6}, {39, 9}, {40, 10}, {41, 11}, {60, 15}, {80, 24}, {120, 40}, {200, 60}}
 }
 
-// ttySafe reports whether r may be drawn on the Linux console.
+// ttySafe reports whether r may be drawn on the Linux console. A letter, a mark on one and a digit
+// are of a name, in whatever script: that is the application's data, and nobody can choose another.
 func ttySafe(r rune) bool {
-	return (r >= 0x20 && r <= 0x7e) || strings.ContainsRune("─│┌┐└┘├┤░▒▓█\n", r)
+	return (r >= 0x20 && r <= 0x7e) || strings.ContainsRune("─│┌┐└┘├┤░▒▓█", r) || unicode.In(r, unicode.L, unicode.M, unicode.Nd)
 }
 
 // Audit checks an application's dashboard against the library's rendering
@@ -37,12 +42,14 @@ func ttySafe(r rune) bool {
 // application's tests.
 //
 // It builds the dashboard (a configuration or registration error fails the
-// test), then draws every page and every view at a sweep of terminal sizes from
-// 1x1 to 200x60 and requires each frame to be exactly the terminal's size, with
-// no panic. It then repeats the pages and views in TTY mode and requires that
-// only characters the Linux console can show were drawn. With [WalkOptions] it
-// also opens every option of every page and checks that the result obeys the
-// same rules.
+// test), then draws every page and every view, each also with the help screen over
+// it, at a sweep of terminal sizes from 1x1 to 200x60 and requires each frame to be
+// exactly the terminal's size, with no panic. It then repeats the pages and views in TTY
+// mode and requires that at each size only characters the Linux console can show were drawn:
+// text.Trunc, for one, ends in "…", where the theme's Trunc has what the console can show.
+// Letters and digits of any script pass, since they are in the names of people and files.
+// With [WalkOptions] it also opens every option of every page and checks that the result
+// obeys the same rules. Which keys the application has bound makes no difference.
 //
 // The audit never touches the user's settings if cfg.Store is nil (it is in
 // memory then), and cfg.Poll should be a fake.
@@ -57,6 +64,11 @@ func Audit[S any](tb testing.TB, cfg dashygotui.Config[S], opts ...AuditOption) 
 		tb.Fatalf("dashtest.Audit: building the dashboard: %v", err)
 	}
 	out := dash.Outline()
+	keys, own := dashygotui.DefaultKeyMap(), &cfg.Keys
+	own.Help = withKey(own.Help, keys.Help, helpKey)
+	own.NextPage = withKey(own.NextPage, keys.NextPage, nextKey)
+	own.Select = withKey(own.Select, keys.Select, openKey)
+	cfg.StartView = nil // or else that would be drawn in place of the pages
 
 	for _, tty := range []bool{false, true} {
 		c := cfg
@@ -70,8 +82,12 @@ func Audit[S any](tb testing.TB, cfg dashygotui.Config[S], opts ...AuditOption) 
 			try(tb, what, func() {
 				d := New(tb, c, 120, 40)
 				fill(d)
-				d.Press(strings.Split(strings.Repeat("tab,", i), ",")[:i]...)
+				for range i {
+					d.Press(nextKey)
+				}
 				audit(tb, d, what, tty)
+				d.Press(helpKey)
+				audit(tb, d, "the help of "+what, tty)
 			})
 		}
 		for _, id := range out.Views {
@@ -82,6 +98,8 @@ func Audit[S any](tb testing.TB, cfg dashygotui.Config[S], opts ...AuditOption) 
 				d := New(tb, vc, 120, 40)
 				fill(d)
 				audit(tb, d, what, tty)
+				d.Press(helpKey)
+				audit(tb, d, "the help of "+what, tty)
 			})
 		}
 		if set.walk {
@@ -91,12 +109,36 @@ func Audit[S any](tb testing.TB, cfg dashygotui.Config[S], opts ...AuditOption) 
 					d := New(tb, c, 120, 40)
 					fill(d)
 					d.Type(fmt.Sprint(o.Number))
-					d.Press("enter")
+					d.Press(openKey)
 					audit(tb, d, what, tty)
 				})
 			}
 		}
 	}
+}
+
+// These keys are on no keyboard. With them the audit opens the help, turns the pages and opens the
+// rows, whatever the application has bound to that: the keys for the user may be for something of
+// its own, which an audit must not do.
+const (
+	helpKey = "dashtest.help"
+	nextKey = "dashtest.next"
+	openKey = "dashtest.open"
+)
+
+// withKey is b, by default def, with the key name after its own, so that the screen still names one
+// of those. A help that is switched off stays so, but no page and no row is left out for that.
+func withKey(b, def key.Binding, name string) key.Binding {
+	if len(b.Keys()) == 0 {
+		b = def
+	}
+	if name != helpKey {
+		b.SetEnabled(true)
+	}
+	if b.Enabled() {
+		b.SetKeys(append(slices.Clone(b.Keys()), name)...)
+	}
+	return b
 }
 
 // try runs one audited scenario and reports a panic in it, instead of letting
@@ -122,6 +164,7 @@ func fill(d *Driver) {
 // panic ends the scenario; try reports it.
 func audit(tb testing.TB, d *Driver, what string, tty bool) {
 	tb.Helper()
+	seen := map[rune]bool{}
 	for _, sz := range auditSizes() {
 		cols, rows := sz[0], sz[1]
 		d.Resize(cols, rows)
@@ -129,6 +172,12 @@ func audit(tb testing.TB, d *Driver, what string, tty bool) {
 		if len(lines) != rows {
 			tb.Errorf("audit: %s at %dx%d drew %d rows, want %d", what, cols, rows, len(lines), rows)
 			continue
+		}
+		for _, r := range strings.Join(lines, "") {
+			if tty && !ttySafe(r) && !seen[r] {
+				seen[r] = true
+				tb.Errorf("audit: %s drew %q (U+%04X) in TTY mode, at %dx%d; use the theme's glyphs (Context.Theme().G) and plain ASCII", what, r, r, cols, rows)
+			}
 		}
 		for i, l := range lines {
 			if w := text.Width(l); w != cols {
@@ -138,14 +187,4 @@ func audit(tb testing.TB, d *Driver, what string, tty bool) {
 		}
 	}
 	d.Resize(120, 40)
-	if !tty {
-		return
-	}
-	seen := map[rune]bool{}
-	for _, r := range d.Screen() {
-		if !ttySafe(r) && !seen[r] {
-			seen[r] = true
-			tb.Errorf("audit: %s drew %q (U+%04X) in TTY mode; use the theme's glyphs (Context.Theme().G) and plain ASCII", what, r, r)
-		}
-	}
 }

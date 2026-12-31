@@ -12,12 +12,18 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
+
+	"github.com/CeeSmag/dashygotui/internal/find"
+	"github.com/CeeSmag/dashygotui/internal/pasted"
+	"github.com/CeeSmag/dashygotui/internal/scroll"
 )
 
 // Entry is one directory in the current listing.
@@ -119,7 +125,7 @@ func (n *Navigator) Reset(dir string) {
 func (n *Navigator) Dir() string { return n.cwd }
 
 // Err is a short listing error to show, or empty.
-func (n *Navigator) Err() string { return n.err }
+func (n *Navigator) Err() string { return oneLine(n.err) }
 
 // Searching reports whether the filter input is active.
 func (n *Navigator) Searching() bool { return n.search }
@@ -130,10 +136,13 @@ func (n *Navigator) Filter() string { return n.filter }
 // ShowHidden reports whether directories whose names start with '.' are listed.
 func (n *Navigator) ShowHidden() bool { return n.showHidden }
 
-// ToggleHidden shows or hides dot-directories and keeps the cursor valid.
+// ToggleHidden shows or hides dot-directories. The cursor stays on its entry, if that
+// is still visible.
 func (n *Navigator) ToggleHidden() {
+	on, _ := n.Selected()
 	n.showHidden = !n.showHidden
 	n.clampCursor()
+	n.Focus(on.Name)
 }
 
 // Cursor is the index into [Navigator.Visible].
@@ -142,7 +151,11 @@ func (n *Navigator) Cursor() int { return n.cursor }
 // Home is the user home directory used for "~" display, or empty.
 func (n *Navigator) Home() string { return n.home }
 
-// Visible returns the listing after hidden-name and search filters.
+// Len is how many entries [Navigator.Visible] returns, without making the list.
+func (n *Navigator) Len() int { return len(n.visible()) }
+
+// Visible returns the listing after hidden-name and search filters. The search finds the
+// names with all of its words in them, in any order, whatever the case and the accents.
 func (n *Navigator) Visible() []Entry {
 	var out []Entry
 	for _, i := range n.visible() {
@@ -159,13 +172,13 @@ func (n *Navigator) visible() []int {
 	if n.vis != nil && n.visKey == key {
 		return n.vis
 	}
-	q := strings.ToLower(n.filter)
+	query := find.For(n.filter)
 	vis := make([]int, 0, len(n.entries))
 	for i, e := range n.entries {
 		if !n.showHidden && strings.HasPrefix(e.Name, ".") {
 			continue
 		}
-		if q != "" && !strings.Contains(strings.ToLower(e.Name), q) {
+		if _, ok := query.Rank(e.Name); !ok {
 			continue
 		}
 		vis = append(vis, i)
@@ -284,7 +297,14 @@ func ValidateName(dir, name string) error {
 	return nil
 }
 
-// DisplayPath returns path with the home prefix rewritten as "~".
+// oneLine is a name or a path as it is drawn: in one line, without what does something to the
+// terminal. Anybody may have given a folder its name.
+func oneLine(s string) string {
+	s, _ = pasted.Line(s, false)
+	return s
+}
+
+// DisplayPath returns path as it can be shown: in one line, with the home prefix rewritten as "~".
 func (n *Navigator) DisplayPath(path string) string {
 	if n.home != "" {
 		if path == n.home {
@@ -292,10 +312,10 @@ func (n *Navigator) DisplayPath(path string) string {
 		}
 		prefix := n.home + string(os.PathSeparator)
 		if strings.HasPrefix(path, prefix) {
-			return "~/" + path[len(prefix):]
+			return oneLine("~/" + path[len(prefix):])
 		}
 	}
-	return path
+	return oneLine(path)
 }
 
 // NextCount returns the work of counting the next directories of a
@@ -434,10 +454,14 @@ func sortEntries(ents []Entry) {
 }
 
 // HandleKey updates the navigator for key. bodyRows is the visible list height
-// for page scrolling. The returned Action is ActionNone when the host need not
-// do more; handled is true when the key was consumed. Outside search "q" is not:
-// it is the host's key for closing.
+// for page scrolling: a page leaves one entry of the last one on screen. The returned
+// Action is ActionNone when the host need not do more; handled is true when the key was
+// consumed. Outside search "q" is not: it is the host's key for closing.
 func (n *Navigator) HandleKey(key string, bodyRows int) (action Action, handled bool) {
+	if move := n.moveKey(strings.ToLower(key)); move != scroll.None {
+		n.cursor = scroll.Around(n.cursor, n.Len(), bodyRows).Cursor(move, n.cursor)
+		return ActionNone, true
+	}
 	if n.search {
 		return n.searchKey(key)
 	}
@@ -446,24 +470,6 @@ func (n *Navigator) HandleKey(key string, bodyRows int) (action Action, handled 
 	}
 	key = strings.ToLower(key)
 	switch key {
-	case "up", "k", "ctrl+p":
-		n.move(-1)
-		return ActionNone, true
-	case "down", "j", "ctrl+n":
-		n.move(1)
-		return ActionNone, true
-	case "pgup":
-		n.move(-max(bodyRows, 1))
-		return ActionNone, true
-	case "pgdown":
-		n.move(max(bodyRows, 1))
-		return ActionNone, true
-	case "home":
-		n.cursor = 0
-		return ActionNone, true
-	case "end":
-		n.cursor = max(len(n.visible())-1, 0)
-		return ActionNone, true
 	case "enter", "right":
 		n.Open("")
 		return ActionNone, true
@@ -485,8 +491,7 @@ func (n *Navigator) HandleKey(key string, bodyRows int) (action Action, handled 
 		return ActionCreate, true
 	case "esc":
 		if n.filter != "" {
-			n.filter = ""
-			n.clampCursor()
+			n.look("")
 			return ActionNone, true
 		}
 		return ActionNone, false
@@ -504,8 +509,7 @@ func (n *Navigator) searchKey(key string) (Action, bool) {
 	case "esc", "ctrl+s":
 		n.search = false
 		if low == "esc" {
-			n.filter = ""
-			n.clampCursor()
+			n.look("")
 		}
 		return ActionNone, true
 	case "enter", "right":
@@ -528,41 +532,65 @@ func (n *Navigator) searchKey(key string) (Action, bool) {
 		n.Parent()
 		return ActionNone, true
 	case "backspace":
-		if n.filter != "" {
+		if n.filter != "" { // and with nothing left still, so that one that is held leads nowhere
 			r := []rune(n.filter)
-			n.filter = string(r[:len(r)-1])
-			n.clampCursor()
-		} else {
-			n.search = false
+			n.look(string(r[:len(r)-1]))
 		}
 		return ActionNone, true
-	case "up", "ctrl+p":
-		n.move(-1)
-		return ActionNone, true
-	case "down", "ctrl+n":
-		n.move(1)
-		return ActionNone, true
 	case "space":
-		n.filter += " "
-		n.clampCursor()
+		n.look(n.filter + " ")
 		return ActionNone, true
 	}
-	if strings.HasPrefix(low, "ctrl+") || strings.HasPrefix(low, "alt+") ||
-		low == "tab" || low == "shift+tab" || low == "pgup" || low == "pgdown" ||
-		low == "home" || low == "end" {
-		return ActionNone, false
-	}
-	if rs := []rune(key); len(rs) == 1 {
-		n.filter += string(rs)
-		n.clampCursor()
+	if utf8.RuneCountInString(key) == 1 {
+		n.look(n.filter + key)
 		return ActionNone, true
 	}
 	return ActionNone, false
 }
 
-func (n *Navigator) move(delta int) {
-	n.cursor += delta
+// moveKey is the movement that the key called name stands for, or scroll.None.
+func (n *Navigator) moveKey(name string) scroll.Key {
+	switch name {
+	case "k", "j":
+		if n.search {
+			return scroll.None // it types
+		}
+		if name == "j" {
+			return scroll.Down
+		}
+		return scroll.Up
+	case "up", "ctrl+p":
+		return scroll.Up
+	case "down", "ctrl+n":
+		return scroll.Down
+	case "pgup":
+		return scroll.PageUp
+	case "pgdown":
+		return scroll.PageDown
+	case "home":
+		return scroll.Home
+	case "end":
+		return scroll.End
+	}
+	return scroll.None
+}
+
+// look changes what the user looks for. The cursor stays on its entry while that is
+// visible, and goes to the one whose name fits best when it is not.
+func (n *Navigator) look(filter string) {
+	on, _ := n.Selected()
+	n.filter = filter
 	n.clampCursor()
+	if e, _ := n.Selected(); e.Name == on.Name {
+		return
+	}
+	query, least := find.For(filter), math.MaxInt
+	for i, at := range n.visible() {
+		if rank, _ := query.Rank(n.entries[at].Name); filter != "" && rank < least {
+			n.cursor, least = i, rank
+		}
+	}
+	n.Focus(on.Name)
 }
 
 func (n *Navigator) jumpTo(r rune) {

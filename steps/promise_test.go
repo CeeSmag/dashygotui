@@ -3,6 +3,7 @@ package steps_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -112,7 +113,7 @@ func TestNothingIsDoneBehindTheUsersBack(t *testing.T) {
 					items = append([]addon{m.job("Tools")}, items...)
 				}
 				d := m.start(t, append(items, m.job("Server"))...)
-				d.RequireContains(map[bool]string{true: "you do this one", false: "asks you"}[k.atOnce && !k.mayAsk])
+				d.RequireContains(map[bool]string{true: "waits for you", false: "asks you"}[k.atOnce && !k.mayAsk])
 				d.Press("enter")
 				ticks(d, 5)
 				if times > 0 {
@@ -183,6 +184,45 @@ func TestASwitchIsNotDoneByAKeyOnItsWay(t *testing.T) {
 	d.Press("enter", "enter", "enter")
 	if times != 1 {
 		t.Fatalf("one press too many, and it was thrown %d times", times)
+	}
+
+	// Who presses it all the time gets it done as soon as it could be read. A key that is held down
+	// does nothing, for as long as that lasts.
+	for name, tt := range map[string]struct {
+		every time.Duration
+		done  time.Duration // when, 0 for never
+	}{
+		"twice a second":    {500 * time.Millisecond, 2 * time.Second},
+		"once a second":     {time.Second, 2 * time.Second},
+		"five times":        {200 * time.Millisecond, 2 * time.Second},
+		"every three":       {3 * time.Second, 3 * time.Second},
+		"held down":         {33 * time.Millisecond, 0},
+		"held down, slowly": {100 * time.Millisecond, 0},
+	} {
+		m, times = newMachine(), 0
+		d = m.start(t, sw)
+		m.is["Internet"] = todo
+		ticks(d, 1)
+		d.Press("enter") // begins the list, and the switch comes on
+		at := time.Duration(0)
+		for at < 6*time.Second && times == 0 {
+			at += tt.every
+			d.Advance(tt.every)
+			d.Press("enter")
+		}
+		if times == 0 {
+			at = 0
+		}
+		if at != tt.done {
+			t.Errorf("%s: it was thrown after %v, want %v", name, at, tt.done)
+		}
+		if tt.done == 0 { // and once it is let go of, a press is one again
+			d.Advance(time.Second)
+			d.Press("enter")
+			if times != 1 {
+				t.Errorf("%s: then a press throws it %d times, want once", name, times)
+			}
+		}
 	}
 
 	// Enter on the first line goes there, and does not throw it from afar.
@@ -263,6 +303,130 @@ func TestItsOwnRowSaysWhyFirst(t *testing.T) {
 	}
 }
 
+// Enter on the row that opens the window, pressed twice, does not start all that is left: nobody
+// has read yet what that is.
+func TestTheEnterThatOpenedTheWindowStartsNothing(t *testing.T) {
+	m := newMachine()
+	c := m.config(m.job("Tools"), m.job("Server"))
+	c.StartView = nil
+	d := dashtest.New(t, c, 100, 30)
+	d.Advance(3 * time.Second)
+	d.Press("enter")
+	d.Advance(200 * time.Millisecond)
+	d.Press("enter")
+	d.RequireContains("Do everything that is left (2)")
+	m.requireDid(t)
+	d.Advance(time.Second)
+	d.Press("enter")
+	m.requireDid(t, "Tools")
+}
+
+// What doing everything will do is read to its end before Enter starts it, as a question is.
+func TestAListIsReadBeforeItStarts(t *testing.T) {
+	open := func(cols, rows, n int, change func(m *machine, jobs []jobs)) (*machine, *dashtest.Driver) {
+		m := newMachine()
+		all, items := make([]jobs, n), make([]addon, n)
+		for i := range n {
+			name := fmt.Sprintf("Step %d", i+1)
+			all[i] = m.job(name)
+			all[i].Changes = func(state) []string { return []string{"installs a package for it", "REMOVES the old " + name} }
+		}
+		if change != nil {
+			change(m, all)
+		}
+		for i, j := range all {
+			items[i] = j
+		}
+		return m, dashtest.New(t, m.config(items...), cols, rows)
+	}
+	started := func(m *machine) { t.Helper(); m.requireDid(t, "Step 1") }
+
+	// A pane of 20 lines: the line above, six steps of three lines, and what follows does not count.
+	m, d := open(80, 24, 6, nil)
+	d.RequireContains("REMOVES the old Step 6", "PgDn: more")
+	requireFooter(t, d, "[↵] Start")
+	d.Press("enter")
+	started(m)
+
+	for _, size := range [][2]int{{40, 10}, {80, 24}} {
+		m, d = open(size[0], size[1], 9, nil)
+		requireFooter(t, d, "[↵] More")
+		for i := 0; !d.Contains("REMOVES the old Step 9"); i++ {
+			if d.Press("enter"); len(m.did) > 0 || i > 20 {
+				t.Fatalf("begun %q, and the end was not on screen:\n%s", m.did, d.Screen())
+			}
+		}
+		requireFooter(t, d, "[↵] Start")
+		d.Press("pgup", "pgup")
+		d.RequireAbsent("REMOVES the old Step 9")
+		requireFooter(t, d, "[↵] Start") // it has been read
+		d.Press("enter")
+		started(m)
+	}
+
+	// Enter that is held down goes to the end, and does not start it.
+	m, d = open(80, 24, 30, nil)
+	for range 60 {
+		d.Press("enter")
+		d.Advance(40 * time.Millisecond)
+	}
+	d.RequireContains("REMOVES the old Step 30")
+	m.requireDid(t)
+	d.Advance(time.Second)
+	d.Press("enter")
+	started(m)
+
+	// It holds in a smaller terminal, and until there is more to do or the window is opened again.
+	m, d = open(80, 40, 7, func(m *machine, _ []jobs) { m.is["Step 7"] = off })
+	requireFooter(t, d, "[↵] Start")
+	d.Resize(80, 14)
+	requireFooter(t, d, "[↵] Start")
+	m.is["Step 2"] = good // less is no more
+	ticks(d, 1)
+	requireFooter(t, d, "[↵] Start")
+	m.is["Step 7"] = todo
+	ticks(d, 1)
+	requireFooter(t, d, "[↵] More")
+	d.Resize(80, 40)
+	requireFooter(t, d, "[↵] Start")
+	d.Resize(80, 14)
+	d.Press("esc", "enter")
+	requireFooter(t, d, "[↵] More")
+	d.Press("enter")
+	m.requireDid(t)
+
+	// Going on after a stop, trying again and a single step are as they always were.
+	m, d = open(80, 14, 9, nil)
+	d.Press("pgdown", "pgdown", "pgdown")
+	d.RequireContains("REMOVES the old Step 9") // which draws it, as a terminal does after every key
+	d.Press("home")
+	m.during["Step 1"] = func() { d.Press("x") }
+	d.Press("enter")
+	ticks(d, 1)
+	started(m)
+	d.Press("home")
+	requireFooter(t, d, "[↵] Start")
+	d.Press("enter")
+	m.requireDid(t, "Step 1", "Step 1")
+
+	_, d = open(80, 14, 9, func(m *machine, all []jobs) { all[0].Rights = m.admin("Step 1").Rights })
+	d.Press("pgdown", "pgdown", "pgdown", "enter")
+	d.FinishExec(errors.New("exit status 1"))
+	d.Press("home")
+	d.RequireContains("Not started")
+	requireFooter(t, d, "[↵] Start")
+	d.Press("enter")
+	if len(d.Execs()) != 1 {
+		t.Error("Enter does not try again")
+	}
+
+	m, d = open(40, 10, 9, nil)
+	d.Press("down")
+	requireFooter(t, d, "[↵] Do it")
+	d.Press("enter")
+	started(m)
+}
+
 func TestLeavingWhileAStepWaits(t *testing.T) {
 	m := newMachine()
 	page := dashygotui.Page[state]{Row: row{Label: "Network", Status: m.status("Network")}, Panels: []dashygotui.Panel[state]{{Title: "Doors", Items: []addon{row{Label: "Door", Do: func(*ctx) {}}}}}}
@@ -277,6 +441,20 @@ func TestLeavingWhileAStepWaits(t *testing.T) {
 	if strings.Contains(footer(d), "waits") {
 		t.Errorf("the footer is %q", footer(d))
 	}
+
+	d = newMachine().waiting(t) // and leaving by the search is like any other way
+	d.Press("/")
+	d.Type("write")
+	d.Press("enter")
+	d.RequireContains("❯ [4] Write")
+	requireFooter(t, d, "Set Up waits for you: Name.")
+}
+
+// waiting is a list that waits for the user to name something, in its window.
+func (m *machine) waiting(t *testing.T) *dashtest.Driver {
+	d := m.start(t, m.question("Name"), m.job("Tools"))
+	d.Press("enter", "esc")
+	return d
 }
 
 // A status that is only a value, such as the name of a branch, leaves nothing to do.

@@ -20,7 +20,8 @@ type Option[S any] struct {
 	// none. Optional.
 	ID string
 	// Badge returns the row's current state, already styled, such as "[ON ✓]". While
-	// a task of the row says how far it is, that is shown instead: "[63%]". Optional.
+	// a task of the row says how far it is, that is shown instead: "[63%]". On a narrow panel
+	// the end of a long one is cut off before the Label is, so put what matters first. Optional.
 	Badge func(*Context[S]) string
 	// Status says how what the row is about stands, read from the state. It is drawn
 	// as the row's badge when Badge is not set, cut short on a narrow panel, and is
@@ -30,7 +31,10 @@ type Option[S any] struct {
 	// Note is fixed, muted text shown in place of a badge, drawn "[Note]". It is
 	// ignored when Badge or Status is set. Optional.
 	Note string
-	// Help says in a sentence or two what the row is for. A list of steps shows it.
+	// Help says in a sentence or two what the row is for: what it does for the person who
+	// reads it, not how. It is shown while the row is highlighted, below the rows of the panel
+	// where that has empty ones: all of it, or its first sentence when there is no room for
+	// more. The help screen ([KeyMap].Help) shows it at any size, and a list of steps as well.
 	// Optional.
 	Help string
 
@@ -66,16 +70,16 @@ func (o Option[S]) run(c *Context[S]) tea.Cmd {
 	return runAction(c, o.Ask, o.Run, o.Do, o.Opens, o.Modal)
 }
 
-// Widget is a read-only panel: a chart, a gauge, a status readout. The map
-// places it as a panel of a page ([Panel].Widget).
+// Widget is a panel that shows something: a chart, a gauge, a status readout, or a
+// list of things, its Table. The map places it as a panel of a page ([Panel].Widget).
 type Widget[S any] struct {
 	// Title is shown in the panel's top border. Required.
 	Title string
 	// Subtitle is shown in the panel's bottom border. Optional.
 	Subtitle string
 	// MinHeight is the height in rows, borders included, the widget would like
-	// when panels are stacked. It defaults to what Fields need, and with a Render
-	// to 11 or more. It follows the number of fields, not what they say, so give a
+	// when panels are stacked. It defaults to what Fields and Table need, and with a
+	// Render to 11 or more. It follows the number of fields, not what they say, so give a
 	// field that comes and goes its place all the time.
 	MinHeight int
 	// Badge returns the state shown in the top border, already styled.
@@ -83,14 +87,20 @@ type Widget[S any] struct {
 	Badge func(*Context[S]) string
 	// Fields are the labelled rows of a status panel: names, values and meters,
 	// lined up and fitted to the panel by [panel.Fields]. It is called once a
-	// frame. A widget needs Fields, Render or both.
+	// frame. A widget needs Fields, Render or Table.
 	Fields func(*Context[S]) []panel.Field
 	// Render returns the panel's body rows for the given inner size. Rows wider
 	// than the width are truncated and missing rows are left blank, but
-	// returning exactly the right size is faster and clearer. With Fields it draws
+	// returning exactly the right size is faster and clearer. A widget does not
+	// scroll: when it returns more rows than fit, its border says so, "rows 1-4 of
+	// 9". With Fields it draws
 	// below them, a graph say, in the rows they leave, and is not called when they
 	// leave none.
 	Render func(*Context[S], Size) []string
+	// Table is a [Table], in place of Render. The user moves in it as in a panel of
+	// rows, and opens a thing with Enter. With Fields it stands below them. The Badge
+	// defaults to how many things there are, "[14]".
+	Table tableOf[S]
 	// Tick is called on every refresh tick, for a widget that samples data over
 	// time (a graph's history, say): the [Hook] Tick of the widget itself, so the
 	// widget is one value. It runs on the update loop and must not block.
@@ -100,12 +110,12 @@ type Widget[S any] struct {
 
 // View is a full-screen body opened from a row, a shortcut or
 // [Context.OpenView], and left with Back or Quit (Esc/`b`/`q` by default): a
-// log, a long text, a table with keys of its own. The map places it as a row of
+// log, a long text, a list of things. The map places it as a row of
 // a panel (the row opens it), or in [Map.Views] when it has no row. For a full
 // page of panels opened from a row, place a [Page] as the row instead: a
 // sub-page.
 //
-// A view draws a header, its Body and a footer.
+// A view draws a header, its Body or its Table, and a footer.
 type View[S any] struct {
 	// ID is the name [Context.OpenView], an option's Opens and
 	// [Config.StartView] use. A view in [Map.Views] needs one; a view placed as
@@ -113,13 +123,17 @@ type View[S any] struct {
 	ID string
 	// Title names the view in the header and its panel. Required.
 	Title string
-	// Badge is shown in the view's panel (Follow, Framed, Panel). Optional.
+	// Badge is shown in the view's panel (Follow, Framed, Panel, Table). Optional.
 	Badge func(*Context[S]) string
 	// Header returns extra header segments, shown after the view title and
 	// before the clock, such as "Mode: ON". They are dropped before the title
 	// when the terminal is narrow. Optional.
 	Header func(*Context[S]) []panel.Segment
-	// Hints returns extra footer hints, shown with the view's own. Optional.
+	// Hints returns extra footer hints, shown with the view's own, and on the help screen,
+	// which can name more keys than the footer has room for: see [Hint].Prio. Name every key
+	// that Keys takes. One named here is the view's, and is not offered for anything else; for
+	// one that the view only takes as text, say while it has a search open, leave out the
+	// Label. Optional.
 	Hints func(*Context[S]) []Hint
 	// Mode is the footer's left-hand label, such as "LIVE". It defaults to the
 	// Title in capitals.
@@ -133,8 +147,12 @@ type View[S any] struct {
 	// Its action is opening the view, so it sets no Run, Do, Opens or Modal.
 	// Optional.
 	Row Option[S]
-	// Body draws the view. It returns rows for the given body size. Required.
+	// Body draws the view. It returns rows for the given body size. A view needs a
+	// Body or a Table.
 	Body func(*Context[S], Size) []string
+	// Table is a [Table], in place of Body: the view is a list of things in a panel,
+	// in which "/" finds something.
+	Table tableOf[S]
 	// Follow makes the view a log: Scroll and Tail, drawn in a panel. It needs
 	// Body.
 	Follow bool
@@ -149,9 +167,10 @@ type View[S any] struct {
 	// Scroll makes the engine scroll the body. Body may then return more rows
 	// than fit: the dashboard shows a window of them, scrolls it with the
 	// Up/Down, PageUp/PageDown, Home and End keys, and draws a scroll bar down
-	// the right-hand edge (Body is given one column less to leave room for it,
-	// but only when there is something to scroll). It needs Body. The scroll
-	// position starts at the top each time the view is opened.
+	// the right-hand edge. That is the border of the panel; without a panel Body
+	// is given one column less to leave room for it, but only when there is
+	// something to scroll. It needs Body. The scroll position starts at the top
+	// each time the view is opened, and is kept while another one is open over it.
 	Scroll bool
 	// Tail makes a scrolling body behave like a log being written at the bottom:
 	// the view starts at the newest rows (the bottom), Up goes back in time, End
@@ -166,7 +185,7 @@ type View[S any] struct {
 	// history is full. It needs Tail. Optional.
 	Appended func(*Context[S]) int
 	// Keys sees every key press first. Return handled == true to stop the
-	// dashboard from acting on it. Optional.
+	// dashboard from acting on it. Hints tells the user which keys these are. Optional.
 	Keys func(ctx *Context[S], msg tea.KeyPressMsg) (cmd tea.Cmd, handled bool)
 	// OnEnter is called when the view becomes the one on screen: when it is
 	// opened, and when the user comes back to it from a view opened over it. Use
@@ -199,7 +218,7 @@ type ViewPanel[S any] struct {
 	// view's Badge.
 	Badge func(*Context[S]) string
 	// Subtitle is shown in the bottom border, before the scroll position when
-	// the body scrolls. Optional.
+	// the body scrolls, and cut short when there is no room for both. Optional.
 	Subtitle string
 }
 
@@ -217,6 +236,9 @@ type Page[S any] struct {
 	ShortTitle string
 	// TinyTitle is used when the terminal is narrower than 75 columns.
 	TinyTitle string
+	// Help says in a sentence or two what the page is for. The help screen begins with it.
+	// That of a sub-page defaults to its Row's Help. Optional.
+	Help string
 	// Layout arranges the page's panels. The zero value is [LayoutAuto].
 	Layout Layout
 	// Badge is shown after the title on the active tab. Optional.
@@ -244,7 +266,8 @@ type Page[S any] struct {
 	// quits, and a pop-up over the page does not end it. Optional.
 	Session func(*Context[S]) (end func())
 	// Panels are what the page shows, in order: each a widget or a list of rows,
-	// arranged by Layout.
+	// arranged by Layout. Where one would get less than three rows of its own the
+	// page scrolls, and says which panels are not on screen.
 	Panels []Panel[S]
 	// Row is the row that opens the page when the page is placed as a row of a
 	// panel: a sub-page, a window the row opens. It is an ordinary option, often

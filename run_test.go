@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -13,6 +14,9 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/CeeSmag/dashygotui"
+	"github.com/CeeSmag/dashygotui/dashtest"
+	"github.com/CeeSmag/dashygotui/internal/collect"
+	"github.com/CeeSmag/dashygotui/stdaddons"
 )
 
 // screen is a terminal nobody looks at. It notes when it was last written to.
@@ -135,5 +139,91 @@ func TestQuittingWithNothingUnderWayDoesNotWait(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// A job that must finish is not told to stop by what ends the dashboard, and Run returns only
+// once it has ended.
+func TestRunWaitsForWhatMustFinish(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct{ takes, waits time.Duration }{
+		"however long":                   {3 * time.Hour, 3*time.Hour - time.Second},
+		"and not for one that has ended": {time.Millisecond, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				t.Cleanup(func() { time.Sleep(4 * time.Hour) }) // see quitAfter
+				var done, told atomic.Bool
+				dash, err := dashygotui.New(baseConfig(mustFinish(func(run context.Context) {
+					time.Sleep(tt.takes)
+					done.Store(true)
+					told.Store(run.Err() != nil)
+				})))
+				if err != nil {
+					t.Fatal(err)
+				}
+				run, closed := context.WithCancel(t.Context())
+				keyboard, press := io.Pipe()
+				defer keyboard.Close()
+				var at time.Time
+				go func() {
+					_, _ = io.WriteString(press, "x")
+					time.Sleep(time.Second)
+					at = time.Now()
+					closed() // as main does when the terminal is closed
+				}()
+				if _, err := dash.RunWith(run, tea.WithInput(keyboard), tea.WithOutput(io.Discard), tea.WithWindowSize(120, 30), tea.WithoutSignalHandler()); err != nil {
+					t.Errorf("Run: %v", err)
+				}
+				if waited := time.Since(at); waited != tt.waits || !done.Load() || told.Load() {
+					t.Errorf("Run returned after %v with the work done = %v and told to stop = %v, want %v, done and not told", waited, done.Load(), told.Load(), tt.waits)
+				}
+			})
+		})
+	}
+}
+
+// mustFinish is a job on the key x that must finish.
+func mustFinish(work func(run context.Context)) *collect.List[state] {
+	r := collect.New[state]()
+	r.Add(dashygotui.Hotkey[state]{Key: "x", Item: stdaddons.Job[state]{Label: "Update", MustFinish: true,
+		Work: func(run context.Context, _ state) (string, error) { work(run); return "", nil }}})
+	return r
+}
+
+// What must finish does not begin when the dashboard is over: nobody would see it.
+func TestWhatMustFinishDoesNotBeginAfterTheEnd(t *testing.T) {
+	t.Parallel()
+	dash, err := dashygotui.New(baseConfig(mustFinish(func(context.Context) { t.Error("it began after the end") })))
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, quit := context.WithCancel(context.Background())
+	m := &rawModel{t: t, m: dash.Model(run)}
+	cmd := m.send(dashtest.KeyPress("x"))
+	quit()
+	for _, msg := range messages(cmd) {
+		m.send(msg)
+	}
+}
+
+// A list of jobs, or a then, goes on where work ends. After the user has chosen to stop and
+// leave it must not begin the next one, in the moment before the program is over.
+func TestNothingBeginsOnceTheUserHasLeft(t *testing.T) {
+	t.Parallel()
+	never := func(context.Context) (string, error) { t.Error("the next one ran"); return "", nil }
+	m, start := newRaw(t, baseConfig(shortcut(func(c *ctx) tea.Cmd {
+		return c.RunTask("one", "One...", ok, func(c *ctx, _ result) tea.Cmd { return c.RunTask("two", "Two...", never) })
+	})))
+	m.exec(start)
+	ends := messages(m.send(dashtest.KeyPress("x")))
+	m.send(dashtest.KeyPress("ctrl+c"))
+	left := messages(m.send(dashtest.KeyPress("ctrl+c")))
+	for _, msg := range ends {
+		m.exec(m.send(msg))
+	}
+	if !slices.Contains(left, tea.Msg(tea.QuitMsg{})) {
+		t.Errorf("the second key sent %v, want it to quit", left)
 	}
 }

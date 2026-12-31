@@ -43,8 +43,14 @@ func (c *Context[S]) PopModal() { c.m.popPopup() }
 
 // ModalDepth is the number of open modals: 0 for none, and more than 1 when
 // [Context.PopModal] comes back to one. A pop-up of your own can word its Esc
-// hint with it, and a [Hook] can tell whether the user is busy in one.
-func (c *Context[S]) ModalDepth() int { return len(c.m.popups) }
+// hint with it, and a [Hook] can tell whether the user is busy in one. The question whether
+// to leave while something is under way counts as well.
+func (c *Context[S]) ModalDepth() int {
+	if c.m.leaving != nil {
+		return len(c.m.popups) + 1
+	}
+	return len(c.m.popups)
+}
 
 // Ask shows question and runs yes once the user accepts it; closing it any other
 // way does nothing more. A question is a pop-up that calls [Context.Accept]: a
@@ -86,7 +92,8 @@ type popup[S any] struct {
 	modal  Modal[S]
 	scroll int
 	by     opener
-	sudden bool // it came while the user was at the keys, who have not paused since
+	sudden bool   // it came while the user was at the keys, who have not paused since
+	update uint64 // the Update that opened it
 
 	// The key pressed last before it opened, until that is pressed again and means it, see
 	// early. When it opened, and when that key last came.
@@ -131,7 +138,7 @@ func (m *model[S]) topPopup() *popup[S] {
 // newPopup makes a pop-up that is about to open.
 func (m *model[S]) newPopup(mod Modal[S]) *popup[S] {
 	now := m.now()
-	p := &popup[S]{modal: mod, key: m.key, opened: now, keyAt: now}
+	p := &popup[S]{modal: mod, key: m.key, opened: now, keyAt: now, update: m.frame.Load()}
 	if m.after != nil {
 		if p.sudden = m.after.typing; p.key == "esc" {
 			p.key = "" // it closes whatever came by itself
@@ -224,29 +231,53 @@ func (m *model[S]) startCallback(p *popup[S], result bool) (done func()) {
 func (m *model[S]) paste(text string) (cmd tea.Cmd, taken bool) {
 	m.keyPressed("")
 	top := m.topPopup()
-	if top == nil || m.tooSmall() {
+	if m.asks() {
+		return nil, true // the question is over what the user was typing in
+	}
+	if m.tooSmall() {
 		return nil, false
+	}
+	if top == nil {
+		at := m.viewSpot()
+		if at == nil || !at.find.Typing() {
+			return nil, false
+		}
+		at.find.Paste(text)
+		return nil, true
 	}
 	if top.sudden {
 		return nil, true // it was meant for what the user was typing in
 	}
-	pm, ok := top.modal.(PasteModal[S])
-	if !ok {
-		return nil, false
-	}
 	defer m.startCallback(top, false)()
-	return pm.HandlePaste(m.ctx, text), true
+	switch mod := top.modal.(type) {
+	case PasteModal[S]:
+		return mod.HandlePaste(m.ctx, text), true
+	case findModal[S]:
+		return nil, mod.TakePaste(m.ctx, text)
+	}
+	return nil, false
+}
+
+// findModal is a list, the modal.Choice, that takes a paste only while the user looks for
+// something in it, and says whether it did. It is no [PasteModal]: a letter may do something in it.
+type findModal[S any] interface {
+	TakePaste(ctx *Context[S], text string) (taken bool)
 }
 
 // keyPressed notes that the user is at the keys: name is the key, or "" for a paste. When
 // they had paused before this one, they have seen the pop-ups that are open.
 func (m *model[S]) keyPressed(name string) {
+	m.sawErrors()
 	now := m.now()
 	if now.Sub(m.keyAt) >= pause {
 		for _, p := range m.popups {
 			p.sudden = false
 		}
+		if m.leaving != nil {
+			m.leaving.opened.sudden = false
+		}
 	}
+	m.away.news, m.away.done = "", ""
 	m.keys++
 	m.key, m.keyAt = name, now
 }

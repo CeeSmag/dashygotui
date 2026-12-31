@@ -49,8 +49,8 @@ import (
 // Epoch returns the fixed time a Driver's clock starts at.
 func Epoch() time.Time { return time.Date(2026, time.January, 1, 12, 0, 0, 0, time.UTC) }
 
-// ansi matches the escape sequences that style terminal output.
-var ansi = regexp.MustCompile(`\x1b\[[0-9;:?]*[ -/]*[@-~]`)
+// ansi matches the escape sequences that style terminal output, and those around a link.
+var ansi = regexp.MustCompile(`\x1b\[[0-9;:?]*[ -/]*[@-~]|\x1b\]8;[^\x07\x1b]*(?:\x07|\x1b\\)`)
 
 // Driver runs one dashboard under test.
 type Driver struct {

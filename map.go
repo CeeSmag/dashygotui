@@ -82,7 +82,7 @@ func (h Hotkey[S]) Addons() []Addon[S] { return []Addon[S]{h} }
 // isWidget reports whether the panel holds a widget, as opposed to rows.
 func (p Panel[S]) isWidget() bool {
 	w := p.Widget
-	return w.Render != nil || w.Fields != nil || w.Title != "" || w.Tick != nil || w.Badge != nil
+	return w.Render != nil || w.Fields != nil || w.Table != nil || w.Title != "" || w.Tick != nil || w.Badge != nil
 }
 
 // Addons implements [Addon], so a page can be a row of a panel: a sub-page.
@@ -229,8 +229,17 @@ func (c *mapper[S]) widget(pn Panel[S], path string) (Widget[S], bool) {
 		c.reg.fail(path, "widget has no Title")
 		ok = false
 	}
-	if w.Render == nil && w.Fields == nil {
-		c.reg.fail(path, "widget %q has no Render or Fields", w.Title)
+	switch {
+	case w.Table != nil && w.Render != nil:
+		c.reg.fail(path, "widget %q sets both Render and Table", w.Title)
+		ok = false
+	case w.Table != nil:
+		if msg := tableProblem(w.Table); msg != "" {
+			c.reg.fail(path, "widget %q: %s", w.Title, msg)
+			ok = false
+		}
+	case w.Render == nil && w.Fields == nil:
+		c.reg.fail(path, "widget %q has no Render or Fields, nor a Table", w.Title)
 		ok = false
 	}
 	if !ok {
@@ -300,6 +309,9 @@ func (c *mapper[S]) item(it Addon[S], path, parent string, sc *scope[S], depth i
 	case Invalid[S]:
 		c.reg.fail(path, "%s", v.Reason)
 	default:
+		if h, ok := it.(hider[S]); ok {
+			c.reg.hidden = append(c.reg.hidden, h.Hidden)
+		}
 		// A ready-made addon: its options are rows here, a view with a Row is a
 		// row that opens it, and any other view, shortcut or hook it brings along
 		// is registered without a row of its own.

@@ -14,11 +14,12 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/CeeSmag/dashygotui/internal/polls"
+	"github.com/CeeSmag/dashygotui/internal/said"
 	"github.com/CeeSmag/dashygotui/internal/toosmall"
 	"github.com/CeeSmag/dashygotui/internal/views"
+	"github.com/CeeSmag/dashygotui/internal/work"
 	"github.com/CeeSmag/dashygotui/layout"
 	"github.com/CeeSmag/dashygotui/panel"
-	"github.com/CeeSmag/dashygotui/text"
 	"github.com/CeeSmag/dashygotui/theme"
 )
 
@@ -80,14 +81,13 @@ type model[S any] struct {
 	startErr      error // a setting could not be loaded at start
 
 	// Where the user is.
-	view    string   // "" is the dashboard pages
-	stack   []string // views to come back to
+	view    string    // "" is the dashboard pages
+	stack   []covered // what to come back to
 	page    int
-	pageCur [][]int // remembered cursor rows per page
-	pageSec []int   // remembered focused panel per page
-	sect    int     // focused menu
-	cur     []int   // cursor row per menu
-	digits  string  // the number typed so far
+	pageCur []cursor   // where the user was on each page when it was left
+	cursor             // where they are on the page or window on screen
+	digits  string     // the number typed so far
+	arrived arrival[S] // where the search has taken them, see arriving
 
 	popups   []*popup[S]  // the open pop-ups, each opened over the one before; the last is on screen
 	callback *callback[S] // the pop-up callback that is running, if any
@@ -98,7 +98,11 @@ type model[S any] struct {
 	flash      string
 	flashBad   bool
 	flashUntil time.Time
-	flashRow   rowID // the row the message says is still running, if it says that
+	flashRow   rowID     // the row the message says is still running, if it says that
+	flashID    int       // the message in said that it is, or 0 when it is not kept
+	said       []message // what the footer has said, the newest first; see keep
+	lastSaid   int       // the id of the newest
+	downAt     time.Time // when a poll failed last
 
 	tasks   []weak.Pointer[task] // those that have not ended, oldest first; see task and underWay
 	ended   []endedTask          // the last one of each tag, the one that ended last at the end; see remember
@@ -109,6 +113,13 @@ type model[S any] struct {
 	opening []rowID              // the rows whose actions are running now, each run by the one before
 	frame   atomic.Uint64        // counts the Updates, each of which draws one; see follow
 	working workers              // the functions of tasks that are running now
+
+	finishing workers     // those that must not be stopped
+	known     *work.Known // what the library's own addons say of their work
+	leaving   *leaving[S] // the question whether to leave, while it is open
+	away      away        // for a user who looks somewhere else
+	pressing  bool        // a key press is being handled
+	shut      time.Time   // when a pop-up last closed by itself
 
 	// queue holds commands that code running inside Update produced without
 	// being able to return them (view hooks, for one). Update sends them on.
@@ -121,14 +132,37 @@ type model[S any] struct {
 	pageOn  int    // index of the page whose Session is running, or -1 when no page is on screen
 	pageEnd func() // that session's end function, if it returned one
 
-	viewScroll int // rows scrolled off the top of the open view's body (off the bottom, for a Tail view)
-	viewSeq    int // the open Tail view's Appended count when last looked at
-	viewTotal  int // rows the open Tail view's body had when last looked at
+	scrolled // how far the open view is
 
 	built *builtBody // the open view's body, built by this Update for the frame after it; see buildBody
 
 	quitting bool
 	exit     ExitInfo
+}
+
+// cursor is where the user is on a page or in a window. Panels go by their place on the page,
+// widgets as well. The rows may be gone for a while: a page that shows its Fallback has none.
+type cursor struct {
+	sect  int   // the panel with the focus; none has it when the user can do nothing in this one
+	given bool  // the user has not chosen it: see holdFocus
+	cur   []int // the highlighted row of each panel; one that is missing is the first
+	top   int   // the first row of panels on screen, as in [place.Page]
+
+	lists map[int]list // the tables among the panels, each with a cursor of its own
+}
+
+// scrolled is how far the body of a view is scrolled.
+type scrolled struct {
+	viewScroll int // rows scrolled off its top (off the bottom, for a Tail view)
+	viewSeq    int // a Tail view's Appended count when last looked at
+	viewTotal  int // rows a Tail view's body had when last looked at
+}
+
+// covered is a view, or the pages when its name is "", that another view was opened over.
+type covered struct {
+	view string
+	cursor
+	scrolled
 }
 
 // newModel builds a fresh model on the dashboard. run cancels background work.
@@ -139,17 +173,30 @@ func newModel[S any](run context.Context, d *Dashboard[S]) *model[S] {
 		interval: d.cfg.Interval,
 		store:    d.cfg.Store,
 		spacing:  DefaultSpacing(),
-		pageCur:  make([][]int, len(d.pages)),
-		pageSec:  make([]int, len(d.pages)),
+		pageCur:  make([]cursor, len(d.pages)),
 		palette:  theme.DefaultID,
 		pageOn:   -1,
 		state:    d.cfg.Initial,
 	}
 	m.ctx = &Context[S]{m: m}
 	*Local[views.Where](m.ctx, "") = views.Where{
-		In:  func(id string) bool { return id == m.view || slices.Contains(m.stack, id) },
+		In: func(id string) bool {
+			return id == m.view || slices.ContainsFunc(m.stack, func(c covered) bool { return c.view == id })
+		},
 		Way: func(id string) string { return d.ref(id, "?") }, // no view has that ID and a row in it
+
+		PopUps: func() int { return len(m.popups) },
+		Again: func() {
+			if top := m.topPopup(); top != nil {
+				top.key, top.opened, top.keyAt = m.key, m.now(), m.now()
+				return
+			}
+			m.arrive("")
+		},
 	}
+	m.known = Local[work.Known](m.ctx, "")
+	m.known.Ended = m.workEnded
+	*Local[said.Footer](m.ctx, "") = said.Footer{Hint: func(words string) { m.setFlash(m.wording(words), false, FlashHint) }}
 	if d.cfg.Spacing != nil {
 		m.spacing = d.cfg.Spacing.Clamp()
 	}
@@ -160,7 +207,6 @@ func newModel[S any](run context.Context, d *Dashboard[S]) *model[S] {
 	m.bgMode = d.cfg.Background
 	m.loadSettings()
 	m.rebuildTheme()
-	m.resetCursor()
 	return m
 }
 
@@ -258,7 +304,7 @@ func (m *model[S]) now() time.Time { return m.d.cfg.Clock() }
 // Init implements tea.Model. It starts the clock and the first poll.
 func (m *model[S]) Init() tea.Cmd {
 	if m.startErr != nil {
-		m.setFlash("settings not loaded: "+text.OneLine(m.startErr.Error()), true, FlashResult)
+		m.say(saidError, "settings not loaded: "+m.startErr.Error(), m.startErr.Error())
 	}
 	for _, id := range m.d.cfg.StartView {
 		m.openView(id)
@@ -345,6 +391,11 @@ func (m *model[S]) scheduleDue() tea.Cmd {
 func (m *model[S]) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	m.built = nil // handling msg may change what the view's Body returns
 	next, cmd := m.update(msg)
+	m.holdLists()
+	m.holdFocus()
+	if !m.quitting {
+		m.later(m.attend())
+	}
 	m.holdPopup()
 	m.holdTail()
 	m.later(m.follow())
@@ -375,12 +426,8 @@ func (m *model[S]) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case stateMsg[S]:
 		m.polling = false
 		if msg.err != nil {
-			// Say why once, when the data goes stale, unless an addon's own message
-			// is up (it says more); the STALE marker in the footer stays either way.
-			if m.stateErr == nil && (m.flash == "" || m.showingPending()) {
-				m.setFlash(m.th.G.Cross+" poll failed: "+text.OneLine(msg.err.Error()), true, FlashResult)
-			}
-			m.stateErr = msg.err
+			m.pollFailed(msg.err)
+			m.stateErr = m.maskErr(msg.err)
 		} else {
 			m.state, m.stateErr, m.ready = msg.state, nil, true
 			n := Local[polls.Count](m.ctx, "")
@@ -397,6 +444,8 @@ func (m *model[S]) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.onTask(msg)
 	case firstDoneMsg:
 		return m, m.afterFirst(msg)
+	case leaveMsg:
+		return m, m.goAway(msg)
 	case redrawMsg:
 		return m, nil // Bubble Tea draws after every message
 	case tea.KeyPressMsg:
@@ -421,7 +470,7 @@ func (m *model[S]) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m *model[S]) onTick(now time.Time) tea.Cmd {
 	m.ticks++
 	if m.flash != "" && now.After(m.flashUntil) {
-		m.flash, m.flashBad = "", false
+		m.setFlash("", false, 0)
 	}
 	if m.flash == "" {
 		m.showPending() // a task still running keeps saying so
@@ -435,25 +484,16 @@ func (m *model[S]) onTick(now time.Time) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// setFlash shows a message in the footer for d.
+// setFlash shows a message in the footer for d, or none when it is empty. It is not kept: that
+// is for [model.say].
 func (m *model[S]) setFlash(msg string, bad bool, d time.Duration) {
-	m.flash, m.flashBad, m.flashRow = msg, bad, rowID{}
-	m.flashUntil = m.now().Add(d)
-}
-
-// flashResult shows the outcome of an action: a tick for success, a cross and
-// the reason for a failure.
-func (m *model[S]) flashResult(msg string, err error) {
-	switch {
-	case err != nil:
-		out := text.OneLine(err.Error())
-		if msg != "" {
-			out = text.OneLine(msg) + " " + out
+	for i, e := range m.said {
+		if e.id == m.flashID && m.now().Sub(e.came) < pause {
+			m.said[i].missed = true
 		}
-		m.setFlash(m.th.G.Cross+" "+out, true, FlashResult)
-	case msg != "":
-		m.setFlash(m.th.G.Check+" "+text.OneLine(msg), false, FlashResult)
 	}
+	m.flash, m.flashBad, m.flashRow, m.flashID = msg, bad, rowID{}, 0
+	m.flashUntil = m.now().Add(d)
 }
 
 // ExitInfo reports why the dashboard asked to quit. It is meant for programs
@@ -473,7 +513,7 @@ func (m *model[S]) View() tea.View {
 	v := tea.NewView(m.render(m.cols, m.rows))
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeNone
-	v.WindowTitle = m.title()
+	v.WindowTitle = m.windowTitle()
 	if m.bgMode != BackgroundOff {
 		if bg, fg, ok := m.th.Backdrop(); ok {
 			v.BackgroundColor, v.ForegroundColor = bg, fg
@@ -500,6 +540,9 @@ func (m *model[S]) render(cols, rows int) string {
 func (m *model[S]) screen(cols, rows int) []string {
 	if cols < layout.MinCols || rows < layout.MinRows {
 		quit := cmp.Or(m.keyLabel(m.d.keys.Quit), m.keyLabel(m.d.keys.Force))
+		if m.leaving != nil {
+			return toosmall.Say(m.th, cols, rows, m.smallWords(quit))
+		}
 		return toosmall.Notice(m.th, cols, rows, layout.MinCols, layout.MinRows, quit)
 	}
 	var s []string
@@ -507,6 +550,9 @@ func (m *model[S]) screen(cols, rows int) []string {
 		s = m.viewScreen(cols, rows)
 	} else {
 		s = m.dashScreen(cols, rows)
+	}
+	if m.asks() {
+		return panel.Overlay(panel.Frame(s, cols, rows), m.box(Size{Cols: cols, Rows: rows}), cols, rows)
 	}
 	if top := m.topPopup(); top != nil {
 		box := top.modal.Render(m.ctx, Size{Cols: cols, Rows: rows})

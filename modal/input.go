@@ -9,6 +9,9 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/CeeSmag/dashygotui"
+	"github.com/CeeSmag/dashygotui/internal/harmless"
+	"github.com/CeeSmag/dashygotui/internal/link"
+	"github.com/CeeSmag/dashygotui/internal/said"
 	"github.com/CeeSmag/dashygotui/text"
 	"github.com/CeeSmag/dashygotui/theme"
 )
@@ -63,6 +66,10 @@ func inputStyles(th *theme.Theme) textinput.Styles {
 // break at its end is dropped, one inside is a space. When it is too long, or a Secret
 // had characters in it that nobody can see, the modal says so.
 //
+// The field, the reason why a value was refused and the keys are always on screen. A Help
+// that does not fit above them scrolls with the up, down and page keys, and the border says
+// which of its lines are on screen; Home and End move in the field.
+//
 // Cancelling while Save runs tells it to stop, by its ctx, and waits for its end. A
 // Save that stopped leaves the editor open, with the text; one that finished after
 // all has saved, so the modal closes and OnSaved runs. Cancelling once more leaves
@@ -78,9 +85,9 @@ type Edit[S any] struct {
 	// Initial prefills the input.
 	Initial string
 	// Secret masks the input and hides Current. The value is not shown anywhere: where
-	// Validate or Save names it in a message or an error, that reads "***" instead. Only
-	// a value of less than four characters is left there, because it is a part of other
-	// words.
+	// Validate or Save names it in a message or an error, that reads "***" instead, and so
+	// does all that the footer says from then on. Of a value of less than four characters the
+	// whole word reads so that it is in: it may be a part of any word.
 	Secret bool
 	// Repeat asks for the value a second time and accepts it only when both are
 	// the same: for a new password, which nobody can see while typing it. Cancelling the
@@ -92,7 +99,7 @@ type Edit[S any] struct {
 	// AllowEmpty lets an empty value through to Submit or Save. By default an
 	// empty value closes the modal with "Nothing was changed."
 	AllowEmpty bool
-	// Pending is the footer message while Save runs.
+	// Pending is the footer message while Save runs. It defaults to "Saving...".
 	Pending string
 	// Validate rejects a value with an error shown inline. Optional.
 	Validate func(value string) error
@@ -126,7 +133,7 @@ type Edit[S any] struct {
 // HandleKey implements dashygotui.Modal.
 func (e *Edit[S]) HandleKey(ctx *dashygotui.Context[S], msg tea.KeyPressMsg) tea.Cmd {
 	e.ensure(ctx)
-	switch editRules(ctx.Keys()).action(msg.String()) {
+	switch does := editRules(ctx.Keys()).action(msg.String()); does {
 	case actCancel:
 		switch {
 		case escSave(ctx, &e.saver):
@@ -140,6 +147,9 @@ func (e *Edit[S]) HandleKey(ctx *dashygotui.Context[S], msg tea.KeyPressMsg) tea
 		return nil
 	case actAccept:
 		return e.accept(ctx)
+	case actUp, actDown, actPageUp, actPageDown, actFirst, actLast:
+		scrollText(ctx, e.box(ctx, ctx.Size()), does)
+		return nil
 	}
 	if e.saving {
 		return nil
@@ -173,16 +183,16 @@ func (e *Edit[S]) accept(ctx *dashygotui.Context[S]) tea.Cmd {
 		}
 	case value == "" && !e.AllowEmpty:
 		ctx.PopModal()
-		ctx.Flash("Nothing was changed.")
+		dashygotui.Local[said.Footer](ctx, "").Hint("Nothing was changed.")
 		return nil
 	}
 	if e.Validate != nil {
 		if err := e.Validate(value); err != nil {
 			why := err.Error()
 			if e.Secret {
-				why = hide(value, why)
+				why = said.Without(why, value)
 			}
-			e.errText = text.OneLine(why)
+			e.errText = harmless.Line(why)
 			return nil
 		}
 	}
@@ -190,6 +200,10 @@ func (e *Edit[S]) accept(ctx *dashygotui.Context[S]) tea.Cmd {
 		e.first, e.second, e.agreed, e.errText = value, true, false, ""
 		e.input.SetValue("")
 		return nil
+	}
+	if e.Secret {
+		e.secret = value
+		dashygotui.Local[said.Footer](ctx, "").Hide(value)
 	}
 	if e.Ask == nil {
 		return e.store(ctx, value)
@@ -210,11 +224,7 @@ func (e *Edit[S]) store(ctx *dashygotui.Context[S], value string) tea.Cmd {
 	switch {
 	case e.Save != nil:
 		save := e.Save
-		work := func(c context.Context) (string, error) { return save(c, value) }
-		if e.Secret {
-			work = hiding(value, work)
-		}
-		return startSave(ctx, &e.saver, e.Pending, work)
+		return startSave(ctx, &e.saver, e.Pending, func(c context.Context) (string, error) { return save(c, value) })
 	case e.Submit != nil:
 		ctx.CloseModal()
 		return e.Submit(ctx, value)
@@ -237,17 +247,24 @@ func (e *Edit[S]) ensure(ctx *dashygotui.Context[S]) {
 		limit = defaultEditLimit
 	}
 	e.input = newInput(ctx.Theme(), e.Initial, limit, e.Secret)
+	if e.Secret { // a new one may take their place
+		dashygotui.Local[said.Footer](ctx, "").Hide(e.Initial, e.Current)
+	}
 }
 
 // Render implements dashygotui.Modal.
 func (e *Edit[S]) Render(ctx *dashygotui.Context[S], size dashygotui.Size) []string {
 	e.ensure(ctx)
+	return e.box(ctx, size).draw(ctx.Theme(), size.Rows, ctx.ModalScroll())
+}
+
+func (e *Edit[S]) box(ctx *dashygotui.Context[S], size dashygotui.Size) tall {
 	th := ctx.Theme()
 	w := width(size.Cols, 66)
 	inner := w - 4
-	var body []string
+	var help, body []string
 	if e.Help != "" {
-		body = append(body, text.Wrap(e.Help, inner)...)
+		help = link.Wrap(th, e.Help, inner)
 	}
 	if e.Current != "" && !e.Secret {
 		body = append(body, "", th.Muted.Render("Current: ")+th.Trunc(text.OneLine(e.Current), max(inner-9, 1)))
@@ -263,17 +280,20 @@ func (e *Edit[S]) Render(ctx *dashygotui.Context[S], size dashygotui.Size) []str
 	body = append(body, "", drawInput(th, &e.input, inner))
 	body = append(body, e.rows(th, inner)...)
 	k := ctx.Keys()
-	back := editRules(k).back(k)
+	rs := editRules(k)
+	back := rs.back(k)
 	if back == "Ctrl+B" { // named already
 		back = "Esc"
 	}
 	body = append(body, "", keys(th, "Enter", enter, "Ctrl+B/"+back, cancel))
-	return popup(th, e.Title, "", w, size.Rows, body)
+	return tall{title: e.Title, w: w, text: help, rest: body, by: rs.upDown(th, k)}
 }
 
 // Typed asks the user to type a word out before an irreversible action, so it
 // cannot be confirmed by a stray Enter. Esc and the dashboard's Back key cancel,
 // except a Back key that types or edits, such as the default b: the field gets it.
+// Lines that do not all fit scroll above the field, as the Help of an [Edit] does. Until the last
+// one has been on screen Enter goes on a page, and what was typed stays, as in a [Confirm].
 type Typed[S any] struct {
 	// Title is shown in the pop-up's top border.
 	Title string
@@ -297,6 +317,7 @@ type Typed[S any] struct {
 	input   textinput.Model
 	ready   bool
 	errText string
+	question
 }
 
 // HandleKey implements dashygotui.Modal.
@@ -304,11 +325,18 @@ func (t *Typed[S]) HandleKey(ctx *dashygotui.Context[S], msg tea.KeyPressMsg) te
 	t.ensure(ctx)
 	k := ctx.Keys()
 	rs := typedRules(k)
-	switch rs.action(msg.String()) {
+	switch does := rs.action(msg.String()); does {
 	case actCancel:
 		ctx.PopModal()
 		return nil
+	case actUp, actDown, actPageUp, actPageDown, actFirst, actLast:
+		scrollText(ctx, t.box(ctx, ctx.Size()), does)
+		return nil
 	case actAccept:
+		if box := t.box(ctx, ctx.Size()); !t.read { // what was typed stays
+			more(ctx, box)
+			return nil
+		}
 		value := strings.TrimSpace(t.input.Value())
 		t.input.SetValue("") // coming back to it, the word must be typed again
 		switch {
@@ -348,15 +376,30 @@ func (t *Typed[S]) ensure(ctx *dashygotui.Context[S]) {
 // Render implements dashygotui.Modal.
 func (t *Typed[S]) Render(ctx *dashygotui.Context[S], size dashygotui.Size) []string {
 	t.ensure(ctx)
+	return t.box(ctx, size).draw(ctx.Theme(), size.Rows, ctx.ModalScroll())
+}
+
+func (t *Typed[S]) box(ctx *dashygotui.Context[S], size dashygotui.Size) tall {
 	th := ctx.Theme()
 	w := width(size.Cols, 72)
 	inner := w - 4
-	body := wrapAll(t.Lines, inner)
-	body = append(body, "", th.Amber.Render(th.Trunc(t.Prompt, inner)), drawInput(th, &t.input, inner))
+	var why []string
 	if t.errText != "" {
-		body = append(append(body, ""), reason(th, t.errText, inner)...)
+		why = append(why, reason(th, t.errText, inner)...)
+	}
+	body := []string{""}
+	// It says which word: that may be at its end. There is room for a line of the text all the same.
+	for _, line := range cut(th, text.Wrap(t.Prompt, inner), min(max(size.Rows-5-len(why), 1), 3), inner) {
+		body = append(body, th.Amber.Render(line))
+	}
+	if body = append(body, drawInput(th, &t.input, inner)); len(why) > 0 {
+		body = append(append(body, ""), why...)
 	}
 	k := ctx.Keys()
-	body = append(body, "", keys(th, typedRules(k).back(k), cancelWord(ctx)))
-	return popup(th, t.Title, "", w, size.Rows, body)
+	rs := typedRules(k)
+	back, cancel := rs.back(k), cancelWord(ctx)
+	hints := []string{keys(th, back, cancel)}
+	body = append(append(body, ""), hints...)
+	box := tall{title: t.Title, w: w, text: wrapAll(th, t.Lines, inner), rest: body, by: rs.upDown(th, k)}
+	return t.ask(th, box, size.Rows, ctx.ModalScroll(), hints, back, cancel)
 }

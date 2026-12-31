@@ -8,10 +8,15 @@ import (
 	"os"
 	osexec "os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
+
+	"charm.land/bubbles/v2/key"
+
+	"github.com/CeeSmag/dashygotui"
 )
 
 // runCLI runs the command in the current directory and returns its output.
@@ -220,7 +225,9 @@ func TestNewWritesEveryKind(t *testing.T) {
 		case strings.HasPrefix(kind, "sub") && kind != "subpage":
 			name = "thing_part" // an element of the thing subpage
 		case kind == "setting", kind == "job": // they are rows
-			name, file = "thing_"+kind, "opt"
+			name, file = "a_"+kind, "opt"
+		case kind == "table": // it is a view
+			name, file = "a_table", "view"
 		case kind == "steps": // a piece of the map
 			name, file = "thing_steps", "map"
 		}
@@ -330,6 +337,27 @@ func TestNewElementNeedsItsSubpage(t *testing.T) {
 	}
 	if code, out, errOut := runCLI(t, "new", "subopt", "diag_logs"); code != exitOK || !strings.Contains(out, "inside its subpage's window: diagLogsSubopt") {
 		t.Errorf("code %d, out %q, stderr %q", code, out, errOut)
+	}
+}
+
+// A setting, a job and a table are elements of a window when their name says so, and then
+// their file has the name that rule A14 wants.
+func TestNewNamesWhatIsInsideAWindow(t *testing.T) {
+	t.Chdir(app(t))
+	if _, out, _ := runCLI(t, "new", "subpage", "disk"); !strings.Contains(out, "new setting disk_<name>") {
+		t.Errorf("new subpage does not say what is inside is called:\n%s", out)
+	}
+	for _, tt := range []struct{ kind, name, file, place string }{
+		{"setting", "limit", "limit_opt.go", "in the Items of a panel: limitSetting"},
+		{"setting", "disk_limit", "disk_limit_subopt.go", "in a panel inside its subpage's window: diskLimitSetting"},
+		{"job", "disk_check", "disk_check_subopt.go", "in a panel inside its subpage's window: diskCheckJob"},
+		{"table", "disk_files", "disk_files_subview.go", "in a panel inside its subpage's window: diskFilesTable"},
+		{"steps", "disk_setup", "disk_setup_map.go", "diskSetupSteps()"},
+	} {
+		code, out, errOut := runCLI(t, "new", tt.kind, tt.name)
+		if code != exitOK || !strings.Contains(out, "/"+tt.file+"\n") || !strings.Contains(out, tt.place+"\n") {
+			t.Errorf("new %s %s: code %d, %s%s\nwant %s, %s", tt.kind, tt.name, code, out, errOut, tt.file, tt.place)
+		}
 	}
 }
 
@@ -838,5 +866,21 @@ func TestKindsAreListedInFull(t *testing.T) {
 	runCLI(t, "init")
 	if got := read(t, "AGENTS.md"); !strings.Contains(got, "new <"+strings.Join(kinds(), "|")+"> <name>") {
 		t.Errorf("AGENTS.md does not list the kinds:\n%s", got)
+	}
+}
+
+// The guide names every key that the library has: a hotkey on one of them is an error, and
+// an author looks there for what is free.
+func TestTheGuideNamesEveryKey(t *testing.T) {
+	_, out, _ := runCLI(t, "rules", "addons")
+	_, keys, _ := strings.Cut(out, "\n## Keys\n")
+	keys, _, _ = strings.Cut(keys, "\n## ")
+	km := reflect.ValueOf(dashygotui.DefaultKeyMap())
+	for i := range km.NumField() {
+		for _, name := range km.Field(i).Interface().(key.Binding).Keys() {
+			if !strings.Contains(keys, "`"+name+"`") {
+				t.Errorf("the section on keys does not name `%s`, of KeyMap.%s", name, km.Type().Field(i).Name)
+			}
+		}
 	}
 }

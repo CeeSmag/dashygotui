@@ -1,6 +1,10 @@
 package dashygotui
 
-import "charm.land/bubbles/v2/key"
+import (
+	"slices"
+
+	"charm.land/bubbles/v2/key"
+)
 
 // KeyMap lists the keys the dashboard itself reacts to. Zero-value bindings are
 // replaced by their defaults, so a partial KeyMap only overrides what it sets.
@@ -15,8 +19,8 @@ type KeyMap struct {
 	Down     key.Binding // move the cursor down
 	Left     key.Binding // previous panel
 	Right    key.Binding // next panel
-	PageUp   key.Binding // move up by several rows
-	PageDown key.Binding // move down by several rows
+	PageUp   key.Binding // move up by what is on screen: in the panel, then to those before
+	PageDown key.Binding // move down by what is on screen: in the panel, then to the next ones
 	Home     key.Binding // first row
 	End      key.Binding // last row
 	Select   key.Binding // open the highlighted option
@@ -27,6 +31,14 @@ type KeyMap struct {
 	Force    key.Binding // quit from anywhere, including over a pop-up
 	Slower   key.Binding // lower the refresh rate
 	Faster   key.Binding // raise the refresh rate
+
+	// The three keys that help the user find their way: "?" (or F1), "/" and "!". Unlike the
+	// others they give way: a shortcut, a hotkey, a view or a pop-up of the application with
+	// the same key keeps it, and so does a text field. The footer then does not offer the
+	// library's.
+	Help     key.Binding // say where the user is, what the highlighted row is for, and what can be pressed here
+	Find     key.Binding // find a row, a window or a page by its name, and go there; in a View with a Table and in a modal.Choice, find in the list
+	Messages key.Binding // show again what the footer has said
 }
 
 // DefaultKeyMap returns the default key bindings.
@@ -48,6 +60,9 @@ func DefaultKeyMap() KeyMap {
 		Force:    key.NewBinding(key.WithKeys("ctrl+q", "ctrl+c"), key.WithHelp("ctrl+q", "quit")),
 		Slower:   key.NewBinding(key.WithKeys("-", "_"), key.WithHelp("-", "slower")),
 		Faster:   key.NewBinding(key.WithKeys("+", "="), key.WithHelp("+", "faster")),
+		Help:     key.NewBinding(key.WithKeys("?", "f1"), key.WithHelp("?", "help")),
+		Find:     key.NewBinding(key.WithKeys("/"), key.WithHelp("/", "find")),
+		Messages: key.NewBinding(key.WithKeys("!"), key.WithHelp("!", "messages")),
 	}
 }
 
@@ -75,27 +90,33 @@ func (k KeyMap) withDefaults() KeyMap {
 	fill(&k.Force, d.Force)
 	fill(&k.Slower, d.Slower)
 	fill(&k.Faster, d.Faster)
+	fill(&k.Help, d.Help)
+	fill(&k.Find, d.Find)
+	fill(&k.Messages, d.Messages)
 	return k
 }
 
-// reserved reports whether name is bound to a navigation or control action, or
-// is a digit, and so may not be claimed by a shortcut or hotkey. The force-quit
-// keys count only when includeForce is set: a [ScopeEverywhere] shortcut may
-// take them over.
-func (k KeyMap) reserved(name string, includeForce bool) bool {
-	bindings := []key.Binding{
-		k.Up, k.Down, k.Left, k.Right, k.PageUp, k.PageDown, k.Home, k.End,
-		k.Select, k.NextPage, k.PrevPage, k.Back, k.Quit, k.Slower, k.Faster,
+// reserved says what the key called name does in every dashboard, if it is bound to a navigation or
+// control action or is a digit, and so may not be claimed by a shortcut or hotkey, or is "". The
+// force-quit keys count only when includeForce is set: a [ScopeEverywhere] shortcut may
+// take them over. Help, Find and Messages are not among them: they give way.
+func (k KeyMap) reserved(name string, includeForce bool) (does string) {
+	if len(name) == 1 && name[0] >= '0' && name[0] <= '9' {
+		return "goes to a row, as every digit does"
 	}
-	if includeForce {
-		bindings = append(bindings, k.Force)
-	}
-	for _, b := range bindings {
-		for _, kk := range b.Keys() {
-			if kk == name {
-				return true
-			}
+	for _, own := range []struct {
+		key.Binding
+		does string
+	}{
+		{k.Up, "moves up"}, {k.Down, "moves down"}, {k.Left, "goes to the panel before"}, {k.Right, "goes to the next panel"},
+		{k.PageUp, "moves a page up"}, {k.PageDown, "moves a page down"}, {k.Home, "goes to the start"}, {k.End, "goes to the end"},
+		{k.Select, "opens the row"}, {k.NextPage, "turns to the next page"}, {k.PrevPage, "turns to the page before"},
+		{k.Back, "leads back"}, {k.Quit, "quits"}, {k.Slower, "refreshes less often"}, {k.Faster, "refreshes more often"},
+		{k.Force, "quits from anywhere"},
+	} {
+		if slices.Contains(own.Keys(), name) && (includeForce || own.does != "quits from anywhere") {
+			return own.does
 		}
 	}
-	return len(name) == 1 && name[0] >= '0' && name[0] <= '9'
+	return ""
 }

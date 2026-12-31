@@ -46,7 +46,7 @@ func UnicodeGlyphs() Glyphs {
 		Check: "✓", Cross: "✗", Up: "▲", Down: "▼", Both: "↔", Ellipsis: "…",
 		UpDown: "↑↓", LeftRight: "←→", Enter: "↵",
 		EchoChar:  "•",
-		MeterFill: "■", MeterEmpty: "■",
+		MeterFill: "■", MeterEmpty: "□",
 		SliderKnob: "●", SliderFill: "■", SliderRail: "─",
 		Spinner: []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"},
 		Ramp:    []string{"▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"},

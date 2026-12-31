@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 
+	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/CeeSmag/dashygotui"
@@ -15,6 +16,7 @@ import (
 	"github.com/CeeSmag/dashygotui/internal/collect"
 	"github.com/CeeSmag/dashygotui/modal"
 	"github.com/CeeSmag/dashygotui/panel"
+	"github.com/CeeSmag/dashygotui/text"
 )
 
 type auditState struct{}
@@ -167,6 +169,102 @@ func TestAuditCatchesGlyphsTheConsoleCannotShow(t *testing.T) {
 		if strings.Contains(e, "(unicode)") {
 			t.Errorf("a glyph is fine in Unicode mode: %s", e)
 		}
+	}
+}
+
+// The help is drawn over every page and view, with the text of its first row, and nothing of the
+// application's runs for it.
+// The names of people, files and places are the application's data, in whatever script. A symbol is
+// not, though it may look like a letter.
+func TestAuditLetsLettersPass(t *testing.T) {
+	draws := func(s string) []string {
+		c := goodConfig()
+		addWidget(&c, dashygotui.Widget[auditState]{Title: "People", Render: func(*actx, dashygotui.Size) []string { return []string{s} }})
+		return audit(t, c)
+	}
+	for _, name := range []string{"José", "Zoë Ångström", "Jose\u0301", "Łukasz", "Ελένη", "Борис", "山田太郎", "محمد", "शर्मा", "٣٤", "ß æ ø"} {
+		if errs := draws(name); len(errs) > 0 {
+			t.Errorf("%s: %q", name, errs)
+		}
+	}
+	for _, symbol := range []string{"…", "“", "–", "✓", "●", "→", "€", "°", "²", "½", "\u00a0", "⠋", "🙂", "╭"} {
+		if errs := draws("a " + symbol + " b"); len(errs) == 0 || !strings.Contains(errs[0], fmt.Sprintf("drew %q", []rune(symbol)[0])) {
+			t.Errorf("%s has passed: %q", symbol, errs)
+		}
+	}
+}
+
+func TestAuditDrawsTheHelp(t *testing.T) {
+	cfg := goodConfig()
+	cfg.Map.Pages[0].Help = "Everything \u2013 and more"
+	ran := 0
+	cfg.Map.Shortcuts = []dashygotui.Shortcut[auditState]{{Key: "?", Do: func(*actx) { ran++ }}, {Key: "f1", Do: func(*actx) { ran++ }}}
+	collect.From(cfg).Add(dashygotui.Page[auditState]{ID: "w", Row: dashygotui.Option[auditState]{Label: "Window", Help: "A window \u2026"}, Panels: []dashygotui.Panel[auditState]{
+		{Widget: dashygotui.Widget[auditState]{Title: "In it", Render: func(*actx, dashygotui.Size) []string { return nil }}}}})
+	errs := strings.Join(audit(t, cfg), "\n")
+	for _, want := range []string{"the help of page p (tty) drew", "the help of view w (tty) drew"} {
+		if !strings.Contains(errs, want) {
+			t.Errorf("the audit does not say %q:\n%s", want, errs)
+		}
+	}
+	if strings.Contains(errs, "(unicode)") || strings.Contains(errs, "audit: page") || ran > 0 {
+		t.Errorf("the shortcuts ran %d times:\n%s", ran, errs)
+	}
+	cfg.Keys.Help = key.NewBinding(key.WithKeys("?"), key.WithDisabled())
+	if errs := audit(t, cfg); len(errs) > 0 {
+		t.Errorf("a help that is switched off is drawn:\n%s", strings.Join(errs, "\n"))
+	}
+}
+
+// With other keys, or none, for the next page and for opening a row, and with a view to start in,
+// the audit still draws every page and opens every row.
+func TestAuditGoesEverywhereWithAnyKeys(t *testing.T) {
+	off := key.NewBinding(key.WithKeys("tab"), key.WithDisabled())
+	bind := func(name string) key.Binding { return key.NewBinding(key.WithKeys(name)) }
+	for name, change := range map[string]func(*dashygotui.Config[auditState]){
+		"default keys": func(*dashygotui.Config[auditState]) {},
+		"other keys": func(c *dashygotui.Config[auditState]) {
+			c.Keys.NextPage, c.Keys.Select = bind("ctrl+n"), bind("ctrl+o")
+		},
+		"switched off":       func(c *dashygotui.Config[auditState]) { c.Keys.NextPage, c.Keys.Select = off, off },
+		"keys that do harm":  func(c *dashygotui.Config[auditState]) { c.Keys.NextPage, c.Keys.Quit = bind("ctrl+n"), bind("tab") },
+		"a view to start in": func(c *dashygotui.Config[auditState]) { c.StartView = []string{"v"} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := goodConfig()
+			opened := 0
+			cfg.Map.Pages = append(cfg.Map.Pages, dashygotui.Page[auditState]{Title: "Two", Panels: []dashygotui.Panel[auditState]{
+				{Widget: dashygotui.Widget[auditState]{Title: "W", Render: func(*actx, dashygotui.Size) []string { return []string{"\u2713"} }}},
+				{Title: "Rows", Items: []dashygotui.Addon[auditState]{dashygotui.Option[auditState]{Label: "Open", Do: func(*actx) { opened++ }}}}}})
+			change(&cfg)
+			errs := strings.Join(audit(t, cfg, dashtest.WalkOptions()), "\n")
+			if !strings.Contains(errs, "audit: page Two (tty) drew") || strings.Contains(errs, "page p") {
+				t.Errorf("page Two was not drawn:\n%s", errs)
+			}
+			if opened != 2 { // in both modes
+				t.Errorf("the row was opened %d times, want 2", opened)
+			}
+		})
+	}
+}
+
+// A symbol may be drawn only where there is little room, such as the one with which text.Trunc cuts a
+// line short.
+func TestAuditLooksForSymbolsAtEverySize(t *testing.T) {
+	drawn := func(cut func(*actx, string, int) string) string {
+		cfg := goodConfig()
+		cfg.Map.Pages[0].Panels = []dashygotui.Panel[auditState]{{Widget: dashygotui.Widget[auditState]{Title: "Long",
+			Render: func(c *actx, s dashygotui.Size) []string {
+				return []string{cut(c, strings.Repeat("words ", 9), s.Cols)}
+			}}}}
+		return strings.Join(audit(t, cfg), "\n")
+	}
+	if errs := drawn(func(c *actx, s string, w int) string { return c.Theme().Trunc(s, w) }); errs != "" {
+		t.Errorf("the theme's ellipsis is reported:\n%s", errs)
+	}
+	errs := drawn(func(_ *actx, s string, w int) string { return text.Trunc(s, w) })
+	if !strings.HasPrefix(errs, "audit: page p (tty) drew '\u2026' (U+2026) in TTY mode, at 40x10") {
+		t.Errorf("one that is only drawn on a narrow terminal is not reported:\n%s", errs)
 	}
 }
 

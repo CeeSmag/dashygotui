@@ -38,6 +38,13 @@ type Viewer struct {
 	anchors  map[string]uint64 // per category: Seq of the entry at the top while scrolled; 0 means live
 	read     map[string]uint64 // per category: newest Seq seen when it was left
 	min      Level             // entries below this level are hidden
+	drawn    drawn
+}
+
+// drawn is what [Viewer.Rows] has drawn last.
+type drawn struct {
+	cols, rows       int // of the entries, without the tabs
+	at, shown, total int // see Position
 }
 
 // ViewerOption configures a [Viewer].
@@ -178,8 +185,28 @@ func (v *Viewer) scrollTo(es []Entry, i int) {
 	v.anchors[v.cat] = es[i].Seq
 }
 
-// HandleKey scrolls on the named key and reports whether it used it. rows is
-// the height of the view, used as the page size. The keys are up/k (newer),
+// Position says which entries [Viewer.Rows] has drawn last: shown of the total that the
+// level and the category let through, below the at newest. The last of them may be cut off.
+func (v *Viewer) Position() (at, shown, total int) {
+	return v.drawn.at, v.drawn.shown, v.drawn.total
+}
+
+// pageUp is the place of the entry that a page up from the one at cur brings to the top: that
+// one is the last on screen then.
+func (v *Viewer) pageUp(es []Entry, cur int) int {
+	to, room := cur, v.drawn.rows-1
+	for to > 0 {
+		if room -= len(entryLines(es[to-1], v.drawn.cols)); room < 0 {
+			break
+		}
+		to--
+	}
+	return min(to, cur-1)
+}
+
+// HandleKey scrolls on the named key and reports whether it used it. A page is what is on
+// screen but for one entry; rows, the height of the view, is only used for it until
+// [Viewer.Rows] has been called. The keys are up/k (newer),
 // down/j (older), pgup, pgdown, home (back to live), end (oldest) and f, which
 // cycles the minimum level shown, plus the category key if one was set. Pass
 // the key name as the terminal reports it ("c", "C", "up", "pgdown"): the case
@@ -198,16 +225,19 @@ func (v *Viewer) HandleKey(name string, rows int) bool {
 	name = strings.ToLower(name)
 	es := v.entries()
 	cur := v.top(es)
-	page := max(rows-1, 1)
+	up, down := cur-max(rows-1, 1), cur+max(rows-1, 1)
+	if v.drawn.shown > 0 {
+		up, down = v.pageUp(es, cur), cur+max(v.drawn.shown-1, 1)
+	}
 	switch name {
 	case "up", "k":
 		v.scrollTo(es, cur-1)
 	case "down", "j":
 		v.scrollTo(es, cur+1)
 	case "pgup":
-		v.scrollTo(es, cur-page)
+		v.scrollTo(es, up)
 	case "pgdown":
-		v.scrollTo(es, cur+page)
+		v.scrollTo(es, down)
 	case "home":
 		delete(v.anchors, v.cat)
 	case "end":
@@ -244,6 +274,7 @@ func (v *Viewer) Rows(th *theme.Theme, cols, rows int) []string {
 		out = append(out, v.tabs(th, cols, all))
 	}
 	head := len(out)
+	v.drawn = drawn{cols: cols, rows: rows - head, at: v.top(es), total: len(es)}
 	switch {
 	case len(es) == 0 && v.buf.Len() == 0:
 		out = append(out, th.Muted.Render("no log entries yet"))
@@ -258,6 +289,7 @@ func (v *Viewer) Rows(th *theme.Theme, cols, rows int) []string {
 	default:
 		for i := v.top(es); i < len(es) && len(out) < rows; i++ {
 			out = append(out, v.entryRows(th, es[i], cols)...)
+			v.drawn.shown++
 		}
 	}
 	for len(out) < rows {
@@ -326,15 +358,7 @@ func (v *Viewer) entryRows(th *theme.Theme, e Entry, cols int) []string {
 		tag = th.Cyan
 	}
 	head := th.Muted.Render(e.Time.Format("15:04:05")) + " " + tag.Render(fmt.Sprintf("%-5s", e.Level)) + " "
-	body := sanitize(e.Text)
-	width := cols - prefixWidth
-	if width < 8 {
-		return []string{th.Trunc(head+body, cols)}
-	}
-	lines := text.Wrap(body, width)
-	if len(lines) == 0 {
-		lines = []string{""}
-	}
+	lines := entryLines(e, cols)
 	out := make([]string, len(lines))
 	indent := strings.Repeat(" ", prefixWidth)
 	for i, l := range lines {
@@ -345,6 +369,16 @@ func (v *Viewer) entryRows(th *theme.Theme, e Entry, cols int) []string {
 		}
 	}
 	return out
+}
+
+// entryLines is the text of e as it is broken into rows of cols cells: beside its time and
+// level, or in one row that will be cut short where that leaves no room.
+func entryLines(e Entry, cols int) []string {
+	body := sanitize(e.Text)
+	if width := cols - prefixWidth; width >= 8 {
+		return text.Wrap(body, width)
+	}
+	return []string{body}
 }
 
 // sanitize replaces control characters, including escape sequences, with a

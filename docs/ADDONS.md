@@ -19,10 +19,11 @@ map; no other file is edited.
 | a saved setting (`new setting`) | `<name>_opt.go` | a `stdaddons.Toggle`, `Number`, `Pick` or `Text` | in a panel's `Items` |
 | work that takes a while (`new job`) | `<name>_opt.go` | a `stdaddons.Job` | in a panel's `Items` |
 | things to be done in order (`new steps`) | `<name>_map.go` | a function returning a `steps.List` | in a panel's `Items`: `setupSteps()` |
-| a read-only panel | `<name>_widget.go` | a `Widget` | as a panel: `{Widget: x}` |
+| a panel that shows something | `<name>_widget.go` | a `Widget` | as a panel: `{Widget: x}` |
+| a list of things in columns (`new table`) | `<name>_view.go`, or `_widget.go` for a panel | a `View` or a `Widget` with a [`Table`](#tables) | as a view or a widget |
 | a full-screen view | `<name>_view.go` | a `View` | in a panel's `Items` (the row opens it), or `Map.Views` |
 | a window: panels opened from a row | `<name>_subpage.go` | the `Option` that opens it (no action, no hotkey), and its `Session` and `Badge` | a `Page` with that `Row`, in a panel's `Items`, with its `Panels` |
-| a row, widget, view or pop-up inside a window | `<subpage>_<name>_subopt.go`, `_subwidget.go`, `_subview.go`, `_submodal.go` | as its plain kind | inside its subpage's window, and nowhere else |
+| a row (a setting or a job too), widget, view (or table) or pop-up inside a window | `<subpage>_<name>_subopt.go`, `_subwidget.go`, `_subview.go`, `_submodal.go` | as its plain kind | inside its subpage's window, and nowhere else |
 | what a tab does (badge, fallback, session) | `<name>_page.go` | functions | on the tab in the map |
 | the map of one page or window | `<name>_map.go` | a function returning the `Page` | in `Map.Pages`, or a panel's `Items` |
 | a custom pop-up | `<name>_modal.go` | an `Option` with a `Modal` | in a panel's `Items` |
@@ -74,7 +75,8 @@ func Map() dashboard.Map {
 ```
 
 - **Pages** are the tabs, in order. A page's **panels** are arranged by its
-  `Layout`, in order; a panel is one widget or a list of rows.
+  `Layout`, in order; a panel is one widget or a list of rows. There may be more of
+  them than fit, see [Pages with many panels](#pages-with-many-panels).
 - **Rows are numbered by position**, across the tab pages in map order. A panel's
   `Number` sets where its count starts; typing `1` then `0` jumps to `[10]`. Two
   rows with one number is a startup error.
@@ -120,11 +122,71 @@ var storageOpt = dashboard.Option{
 - `Status` says how what the row is about stands: a tone and a few words, read from the
   state. It is drawn as the badge, and a list of steps goes by it too. See "How a row
   stands".
-- `Help` says what the row is for, in a sentence or two. A list of steps shows it.
+- `Help` says what the row is for, in a sentence or two. See "Help for the user".
 - `ID` is the name other features use for the row. See "One row names another".
 - Its number and its hotkey are the map's (`dashboard.Hotkey{Key: "s", Item:
-  storageOpt}`). A hotkey may not be a navigation key, a digit, or the same as a
+  storageOpt}`). A hotkey may not be one of the [keys that are taken](#keys), a digit, or the same as a
   shortcut or another row's hotkey; a clash is a startup error naming both places.
+
+## Help for the user
+
+`Option.Help` is one or two sentences for somebody who has never seen the application:
+
+```go
+var networkSubpage = dashboard.Option{
+	Label: "Local Network Access",
+	Help:  "Lets phones and computers in your home open your cloud. Nobody from outside gets in with this.",
+}
+```
+
+Say what it does **for the person**, not how it is done, and what they may be afraid of.
+
+| Not | But |
+| --- | --- |
+| Adds a firewall rule for TCP 8080. | Lets phones and computers in your home open your cloud. |
+| Runs the backup job. | Copies your photos to the other disk. You can go on working meanwhile. |
+| Network settings. | Who can open your cloud, and at which address. |
+
+- Do not say the label again, nor how the row stands: the `Status` does.
+- Put what matters most into the first sentence. Where there is no room for all of the text,
+  it stands alone.
+- Do not write which key opens the row, or what is in the window. The library says that.
+
+The text is shown
+
+- **below the rows** of the panel while the row is highlighted: whole, or its first sentence, or
+  not at all, but never cut off in the middle. It takes only rows that are empty, so nothing
+  moves for it, and a small terminal does not show it;
+- **on the help screen**, always whole;
+- in the search, for the entry that is highlighted, and the search finds the row by it;
+- in the window of a list of steps.
+
+`Page.Help` does the same for a page. That of a window defaults to the `Help` of its row. A
+setting, a `Job` and a `DirBrowser` have a `Help` too. The rows that are the same in every
+application, such as `ThemePicker` and `LogView`, say by themselves what they are for.
+
+**The help screen** opens with `?` or F1, on a page, in a window and in a view. It says what
+the page is for, then all about the highlighted row (its whole name, how it stands, its `Help`,
+and what Enter does with it), and then every key that works there: the hotkeys and shortcuts
+of the application, and the library's. There is nothing to write for it but the `Help` texts
+and, for a view with `Keys`, its `Hints`. No key in it acts on what is behind it. A pop-up has
+no help: it says itself what it is about and which keys it has.
+
+**The search** opens with `/`, in the same places and from the help screen. It lists everything
+in the map: the tabs, the rows on them and in every window, and the panels that are only read,
+each with the place where it is. There is nothing to write for it. What is typed is looked for in
+the name, the number, the hotkey, the place and the `Help`, whatever the order of the words, the
+case and the accents, and what is called so comes first: "phones" finds the row above by its
+`Help`. Enter goes to the row and never opens it: the window it is in opens, and Esc leads back
+to where the user was. So a `Label` should have the word in it that people look for.
+
+- A row on a page that shows its `Fallback` is not listed, for it is not there. Two rows that
+  open the same view or window are one entry.
+- A view in `Map.Views` is listed when a `Shortcut` opens it or `Config.StartView` names it. One
+  that only your code opens is not: it may need something that is done before. Nor is any other
+  `Shortcut`: the help screen names it.
+
+If the application has `?` or `/` for something else, that keeps the key; see "Keys".
 
 ## What an option does
 
@@ -209,9 +271,10 @@ Address` from a tab, `Setup > [8] Restart Server` from a window. A row that open
 or a window goes by that one's ID. A tab, or a view that no row opens, is named by its title.
 
 `return c.RunRow("restart")` runs the row as if the user had opened it: it asks its own
-question, shows the spinner, and does not run twice. It works from a row, a pop-up, a
-`then` function and a hook. Do not ask before it. With the ID of a tab or a view it goes
-there.
+question, shows the spinner, and does not run twice. It works from a pop-up, a `then` function, a
+hook, and from a row, which is busy with it then and shows the same: that is how a feature gets
+[a second one](COOKBOOK.md#a-row-in-two-places).
+Do not ask before it. With the ID of a tab or a view it goes there.
 
 Two rows with one ID, or a row and a view, are a startup error. A name that nothing has
 is not: the text shows the name, `RunRow` says so in the footer, and `dashygotui check`
@@ -254,8 +317,9 @@ A new value goes the same way in all four, wherever it is kept:
    the row of a `Toggle` is busy meanwhile, so a second press does nothing.
 3. An error is shown in the pop-up, beside the value, which can be corrected or tried
    again. A `Toggle` has no pop-up, so its error is in the footer.
-4. The footer shows the message that `Save` returned, or else a sentence such as "Port set
-   to 8080." Then `OnChange` runs, once, with the new value.
+4. The footer shows the message that `Save` returned, or else the label with the new value:
+   "Port: 8080.", "Debug Log: on.", and for a `Text` "Address: saved." Then `OnChange` runs,
+   once, with the new value.
 
 What the row shows:
 
@@ -268,24 +332,29 @@ What the row shows:
   the state, so it follows with that poll. So does `c.State()` in `OnChange`: use the value
   that it is given.
 - **A value changed by something other than the row** shows by the next tick from the
-  `Store`, which is read at most once per tick, and by the next poll from a `Get`.
+  `Store`, which is read at most once per tick, and by the next poll from a `Get`. An editor
+  that is open shows it as well, and has it in its field until the user presses a key: Enter
+  alone never puts an older value back.
 - **A `Secret`** never. The badge says `[set]`, the editor starts empty, and where the
-  application names the value in a message or an error, `***` stands there.
+  application names the value in a message or an error, `***` stands there: from `Save`, from
+  `OnChange`, from a task or the poll, before and after it is changed. Of one with fewer than four
+  characters the whole word reads `***`, since it may be a part of any word. What a task writes to
+  its output is shown as it comes, so do not write one there.
 
 Hidden is not encrypted. A `Secret` with a `Key` is written to the settings file as it was
 typed; the file can be read by its owner only (mode 0600), and by whatever backs it up. Give a
 password or a token a `Save` instead, which puts it where it belongs: a hash, the system's
 keyring, the service that it is for.
 
-A `Pick` with an `Own` takes any text for the user's own value. What is typed is checked by
-`Save`, whose error is shown beside it, so one that needs a check has a `Get` and a `Save`, not a
-`Key`.
+A `Pick` with an `Own` takes any text for the user's own value. Its `Validate` checks what is
+typed, as that of a `Text` does, wherever the value is kept. The error is shown beside the text.
 
 A setting that makes no sense is a startup error naming its place in the map, like any
 other mistake: neither a `Key` nor a `Save`, a `Key` with a `Get` or a `Save`, one of those
 two without the other (a `Secret` needs no `Get`), a `Default` with a `Get`, an empty
 number range, a `Pick` with no items or with two of the same label or value, a `Key`
-starting with `dashygotui.`, which the library keeps for its own settings.
+starting with `dashygotui.`, which the library keeps for its own settings, a `Validate` of a
+`Pick` with no `Own`.
 
 ## Widgets
 
@@ -323,8 +392,9 @@ var cpuWidget = dashboard.Widget{
 
 `Render` returns the **body rows** for the inner size and runs on every frame,
 so read from `c.State()`. With both, `Render` draws below the fields, a graph say, in the
-rows they leave. The map places the widget as a panel, `{Widget: cpuWidget}`,
-among the page's other panels in the order written.
+rows they leave. A widget does not scroll: when it returns more rows than fit, its border
+says `rows 1-4 of 9`, so put what matters first. The map places the widget as a panel,
+`{Widget: cpuWidget}`, among the page's other panels in the order written.
 
 A widget that **samples over time** keeps its history with `dashygotui.Local` (state
 that belongs to the dashboard; see "State that outlives a poll"), fed by its own
@@ -346,6 +416,68 @@ See `examples/demo/dashboard/addons/network_widget.go`. The only package-level
 variables in a feature file are its addon values, and nothing assigns to them: a
 variable that changes would be shared by every dashboard in the process.
 
+## Tables
+
+A list of things (users, builds, backups) is a `Table`: of a `View`, a full screen, or of a
+`Widget`, a panel of a page. `dashygotui new table backups` writes one.
+
+```go
+var backupsView = dashboard.View{
+	ID: "backups", Title: "Backups",
+	Table: dashboard.Table[dashboard.Backup]{
+		Rows: func(s dashboard.State) []dashboard.Backup { return s.Backups },
+		Key:  func(b dashboard.Backup) string { return b.ID },
+		Columns: []dashygotui.Column[dashboard.Backup]{
+			{Title: "Made", Text: func(b dashboard.Backup) string { return b.Made.Format("2006-01-02 15:04") }},
+			{Title: "Result", Status: dashboard.Backup.Result}, // a method: func (b Backup) Result() dashygotui.Status
+			{Title: "Size", Right: true, Text: func(b dashboard.Backup) string { return b.Size }},
+			{Title: "Reason", Text: func(b dashboard.Backup) string { return b.Reason }},
+		},
+		Empty: "No backups yet.",
+		Keys: func(_ *dashboard.Ctx, b dashboard.Backup) []dashboard.Shortcut {
+			return []dashboard.Shortcut{{Key: "x", Label: "Delete", Tone: dashygotui.ToneDanger, Ask: ..., Run: ...}}
+		},
+	},
+}
+```
+
+`dashboard.Table` is a short name like the others, but for a list of anything:
+`type Table[R any] = dashygotui.Table[State, R]`.
+
+- **Rows** are read from the state, in the order they are shown in. The function runs after
+  every key press and message, so return a list that is there already. Sort in `Poll`. It runs
+  before the first poll too, with `Config.Initial`: a state that is a pointer may be nil then.
+- **Key** is what tells a thing from all others for as long as it exists. The cursor stays on
+  its thing by it, whatever comes and goes above and below. When two things have the same
+  `Key`, the user can look at them, but nothing can be done with either.
+- **Columns** fit the width by themselves, so put the most important first: the first one names
+  the thing. Where there is no room the last are left out, whole, and the header says how many,
+  `+2`. A text is cut short to make room, and so is a long `Status`, but its mark and its first
+  words stay. A column that is `Right`, for numbers, is never cut. A column does not become
+  narrower again while the list is on screen, only when the user comes back to it.
+- **Enter opens a thing**: a pop-up with every column, those without room too, and texts to
+  their end. It shows the thing as it is now.
+- **Keys** are what can be done with it, in that pop-up, where no hotkey of the page reaches.
+  The function is called with the context and the thing as they are now, so leave out what makes
+  no sense: no "Stop" for what is not running, no "Remove" for the last one in `c.State()`. One
+  that the user would miss opens a [`Notice` that says why not](COOKBOOK.md#do-something-with-a-thing-in-a-list).
+  An `Ask` is put first. When the answer comes and the thing has gone, or its key means something
+  else by then, nothing is done and the footer says so. While a task that a key has started is
+  running, the key does not start it again in that table. Who leaves meanwhile
+  [is asked](#leaving-while-something-runs), about "Delete" and the name of the thing.
+- **A thing that goes** leaves its row under the cursor, crossed out, until the user moves on, so
+  that no key ever means the next one. A list that nobody has moved in shows its first row
+  instead: with the newest on top, that is the newest.
+- **`/` finds** in a view that is a table, in all columns, as in a [`Choice`](#long-lists). Esc
+  shows all again, and then leads back. In a panel the key is not the table's.
+- **In a panel** the table takes the focus like a list of rows. With `Fields` it stands below
+  them. Its panel is as high as its list, or `MinHeight`, and has no neighbour that would leave it
+  less than 60 columns.
+
+A value may come from anywhere: escape sequences are taken out of it, and marks that turn the
+direction of the text, and a line break is a space in the table. A number that changes its unit, "9.8 MB" and "1.2 GB", is easier to compare when all
+have the same.
+
 ## The Context
 
 Every callback receives a `*Context[S]`. It is valid **only during that
@@ -355,7 +487,7 @@ callback**: do not keep it or use it from another goroutine.
 | --- | --- |
 | the data | `c.State()`, `c.Ready()`, `c.Err()` |
 | colours | `c.Theme()` (pass to `panel`, `chart`) |
-| a footer message | `c.Flash`, `c.FlashError`, `c.FlashResult(msg, err)` |
+| a [footer message](#what-the-footer-says) | `c.Flash`, `c.FlashError`, `c.FlashResult(msg, err)` |
 | a pop-up | `c.OpenModal(m)`, `c.CloseModal()`; over the open one: `c.PushModal(m)`, `c.PopModal()` |
 | a question first | `c.Ask(question, yes)` |
 | the bound keys | `c.Keys()` (match with `key.Matches` in a pop-up or view of your own) |
@@ -368,10 +500,33 @@ callback**: do not keep it or use it from another goroutine.
 | saved settings | `c.Store().Get/Set` (namespace with your `Key`) |
 | end the program | `c.Quit(reason, message)` |
 
+### What the footer says
+
+`c.Flash` is for something to know, `c.FlashResult` for what was done or why not, and
+`c.FlashError` for what went wrong. Each is gone after a few seconds, but not lost: `!` opens a
+list of what was said, the newest first, where the highlighted message is shown whole and `y`
+copies it. You do nothing for that. So:
+
+- **Say what it is about.** The next morning "Backup failed: the disk is full" helps, and "exit
+  status 1" does not. The library puts the label of the row or the job before an error or a result
+  that does not name it.
+- **An error that nobody has seen stays in the footer** as `[!] 1 error`, until somebody opens the
+  list. It has been seen when it could be read for a second and then a key was pressed: while it
+  was there, or within half a minute when it was the answer to a key, or in a pop-up that came
+  with it. Use `c.Flash` for what needs nobody.
+- **The same message again is counted**, "(5 times since 09:12:01)". One that follows at once and
+  has all the words of the one before it takes its place, so a function after a task may say the
+  error once more with more words. `c.Flash("")` right after an error says that it can be read
+  somewhere else.
+- **What is not kept:** the pending message of a task, and what the library says about a key.
+- The list is in memory only: the newest 50 errors and 50 others, 2000 bytes of each. It is gone
+  when the dashboard ends. What has to be found later belongs in a [log](#logs).
+
 ### Tasks
 
 `RunTask` runs `fn` in the background and reports in the footer (`✓ text` or
-`✗ error`), then refreshes the data. Take what the task needs **before**
+`✗ error`), then refreshes the data. The text is for success only: beside an error it is
+not shown. Take what the task needs **before**
 starting it; the Context is not for other goroutines:
 
 ```go
@@ -428,9 +583,10 @@ when `fn` returns, not before, so pass `ctx` on to everything that waits. Its er
 `dashygotui.ErrStopped`, unless it was done all the same. To stop a command together with
 what it has started, see the [cookbook](COOKBOOK.md#stop-a-command-and-what-it-has-started).
 
-**Quitting** while a task runs cancels its `ctx` too. `Run` then waits for the tasks that
-are under way, for a second at most and with the terminal back to normal, so that a command
-gets its signal before the program ends. What needs longer than that is on its own.
+**Quitting** cancels the `ctx` of every task too. `Run` then waits for those that are under
+way, for a second at most and with the terminal back to normal, so that a command gets its
+signal before the program ends. What needs longer than that is on its own. A user who knows of
+the task is asked before that: see [below](#leaving-while-something-runs).
 
 ### Jobs
 
@@ -453,8 +609,7 @@ var runnerJob = stdaddons.Job[dashboard.State]{
 ```
 
 Only `Label` and `Work` are required. `Work` is the function of a `RunTask`: it writes what
-the user should see to `logs.TaskOutput(ctx)`, and returns when `ctx` is cancelled. A
-message that it returns with an error is not shown.
+the user should see to `logs.TaskOutput(ctx)`, and returns when `ctx` is cancelled.
 
 | The row shows | when |
 | --- | --- |
@@ -478,6 +633,12 @@ message that it returns with an error is not shown.
 - **`Rights`** comes before `Work`, once: nil, a `RunFirst` with the command that asks for
   the password, or another reason why not. When the user refuses, nothing has been changed,
   so the job has not failed. Nor has one that the user stopped.
+- **`OnSuccess`** is called once each time the work has succeeded, with its message, wherever
+  it was started from: to [leave after an update](COOKBOOK.md#leave-after-an-update), say. It
+  comes after everything else that the end of the work does.
+- **`MustFinish: true`** is for work that leaves something broken when it is stopped halfway.
+  x is offered nowhere, `ctx` is never cancelled, and who wants to leave can only wait; see
+  [below](#leaving-while-something-runs).
 - **Two jobs with one `Label`** need an `ID` each; without it that is a startup error.
 - **To show or stop a job elsewhere**, give it an `ID`. Its task goes by `"job."` and that:
   `c.Task("job.backup")` and `c.StopTask("job.backup")` for `ID: "backup"`.
@@ -485,6 +646,63 @@ message that it returns with an error is not shown.
 
 For work of a second or two that says nothing, an option with a `RunTask` is enough: its
 row shows a spinner and the footer the result.
+
+### Leaving while something runs
+
+A user who quits is asked first when something is under way that they know of: a job, a list of
+steps, a busy row, what a key of a [table](#tables) does with a thing, a pop-up that saves, or a
+task with a message in the footer. An author does nothing for this.
+
+| The user presses | and then |
+| --- | --- |
+| Enter | the dashboard closes by itself when all is done, with what comes next in a chain or a list |
+| x | the work is told to stop, and the dashboard closes |
+| Esc, or the Back or the Quit key | they stay |
+| a force-quit key again | the same as x, but not before the question could be read; it waits for what must not be stopped |
+
+- Under two seconds nobody is asked. The saving of a setting is waited for, and then the
+  dashboard closes.
+- Once the question is there, only the user closes it. When the work ends before they have
+  answered, it says so, and Enter leaves.
+- All keys are the question's while it can be seen. No shortcut of yours runs, whatever its
+  `Scope`, nor `OnForceQuit`.
+- What fails meanwhile keeps the user here, and so does a step that needs them. The question
+  says why until they have answered, or have tried it again and it has worked.
+- A pop-up that comes up at the end of the work is read before the dashboard closes. A key that
+  quits, pressed over it, stops nothing: it brings the question back to the front.
+- Meanwhile the title of the terminal says how it goes, for a user who looks at another window:
+  `13% Back Up Now - My App`, then `Done: ...` or `Failed: ...` until the next key.
+
+What an author has to know:
+
+- **A task with no message and no row** is the application's own affair: it is stopped, and
+  nobody is asked. So a task that never ends, such as one that watches something, gets no
+  message (`""`), and starts from a `Hook`, a `Session` or a pop-up, where it holds no row.
+  Otherwise the user is asked about it each time, and to wait for its end is to wait for ever.
+- **`c.Quit(reason, message)`** for a key of the user's asks in the same way. At the end of
+  your own work, from a `then` or an `OnSuccess`, it asks nothing: the dashboard closes at once
+  or, while something else is under way, as soon as that is done. The reason and the message
+  arrive as they were given. A user who stays has taken the quit back.
+- **An `OnForceQuit`, or a shortcut on a force-quit key**, comes before the question. When it
+  quits, the user is asked then.
+- **Work that must not be stopped** is a job with `MustFinish`. It may take as long as it
+  likes, so give what can hang a time limit of its own: `context.WithTimeout` in `Work`.
+- **A closed terminal** ends a Go program at once, in the middle of its work. `new app` writes
+  the line that prevents it into `main.go`. An application that is older adds it, and gives the
+  `ctx` to `Run`:
+
+```go
+ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGHUP)
+defer stop()
+```
+
+  Work is then told to stop as when the user quits, and a job with `MustFinish` goes on to its
+  end, unseen. A command that it runs has to be in a group of its own, as in the
+  [cookbook](COOKBOOK.md#stop-a-command-and-what-it-has-started): the terminal hangs up on
+  those in the group of the dashboard by itself. Nothing calls `OnSuccess` then: the dashboard
+  is gone.
+- **To end a program from outside** that waits for such a job, send it SIGTERM (`kill`) twice:
+  the first closes the dashboard, the second ends the program and leaves the work halfway.
 
 ### Updates from outside the UI
 
@@ -514,7 +732,8 @@ for tests.
 
 `c.Quit("reset", "message")` ends the dashboard; `Run` returns `ExitInfo`. The
 application's `main` then does what the reason asks (uninstall, restart, print),
-with the terminal back to normal. The library has no exit-handler registry.
+with the terminal back to normal. The library has no exit-handler registry. While something is
+under way the user may be [asked first](#leaving-while-something-runs).
 
 ## Persisted settings
 
@@ -531,16 +750,17 @@ rate).
 
 ## Views
 
-A view is a full-screen body: a log, a long text, a table with keys of its own. The
-map places it as a row (the row opens it) or in `Map.Views` (opened by a shortcut,
+A view is a full-screen body: a log, a long text, or a list of things, a [`Table`](#tables).
+The map places it as a row (the row opens it) or in `Map.Views` (opened by a shortcut,
 `Opens`, `c.OpenView(id)` or `StartView`); Back leaves it. For a page of panels
 opened from a row, use a subpage instead (a `Page` placed as a row).
 
 - **`Scroll: true`** makes the dashboard scroll a `Body` that returns more rows
   than fit: arrows, PgUp/PgDn, Home and End, a scroll bar down the right-hand
-  edge and a "Scroll" hint. Your `Body` is given one column less when there is
-  something to scroll, so the bar has room. The position starts at the top each
-  time the view opens.
+  edge and a "Scroll" hint. In a view with a panel the bar is in its border; without
+  one your `Body` is given one column less when there is something to scroll, so the
+  bar has room. The position starts at the top each time the view opens, and is kept while
+  another view is open over it.
 - **`Tail: true`** (with `Scroll`) is for a body that grows at the bottom, like
   `tail -f`: the view starts at the newest rows, Up goes back in time, End returns
   to live, and a view scrolled back **holds its place** while rows are appended.
@@ -550,7 +770,8 @@ opened from a row, use a subpage instead (a `Page` placed as a row).
   abandoned by `GotoPage`. They return a `tea.Cmd`, so a view can start a probe
   when it appears and stop it when it goes. They do not run when the dashboard
   quits; stop long work with the context you gave `Run`.
-- **`Keys`** sees every key first.
+- **`Keys`** sees every key first, but not what the user types to find something in a table. Name them in
+  `Hints`.
 - **`Row`** is how the row that opens the view looks, when the view is placed as
   a row: an `Option` with its hotkey and footer hint, a note or badge, and no
   action. `Label` defaults to the view's title.
@@ -565,12 +786,16 @@ opened from a row, use a subpage instead (a `Page` placed as a row).
   holds its place even when the list is full (its length no longer changes).
 - **`Panel`** draws a `Body` in a bordered panel instead of edge to edge: `Panel: &dashygotui.ViewPanel[S]{Title:
   "Live Logs", Subtitle: "newest first"}`. `Body` is then given the panel's inner
-  size, and a scrolling body shows `rows 12-40 of 310` in the bottom border.
+  size, and a scrolling body shows `rows 12-40 of 310` in the bottom border. Where there
+  is no room for both, the `Subtitle` is cut short.
 - **`Header`** returns extra header segments (`panel.Segment`) shown after the
   view's title and before the clock, such as `Mode: ON`. On a narrow terminal the
   lowest `Prio` goes first; the app title and view title stay.
 - **`Hints`** returns extra footer hints (`dashygotui.Hint{Key, Label, Tone,
-  Prio}`) for the view's own keys.
+  Prio}`) for the view's own keys. The help screen lists them all, those for which the
+  footer has no room as well. With a `Prio` below 0 a key is only there. While the view has
+  a text field open, so that `?` and `/` are typed into it, add `{Key: "?", Prio: -1}` and
+  `{Key: "/", Prio: -1}`, without a `Label`: the footer then offers F1 for the help, and no search.
 
 To open at a view, or a stack of them, set `Config.StartView` (bottom first); the
 last is on screen and Back walks down the rest. Each is opened as if the user had
@@ -616,9 +841,32 @@ follows the samples on screen, so a crest still travelling across keeps the
 ceiling up. In TTY mode the glyphs are ASCII. For full control use the
 primitives they are built from (`Braille`, `DualWave`, `WaveScaler`, `Resample`).
 
+## Pages with many panels
+
+List as many panels as belong together. There is nothing to set:
+
+- **Where they go.** Up to four as `Layout` says. Five and more stand in rows of two, of
+  three from 150 columns, and below each other under 80. `LayoutRows` is one column at
+  any width.
+- **When it scrolls.** As long as every panel gets three rows of its own, or all it has if
+  that is less, the page is one screen, and a panel with room to spare gives it to one
+  without. When there is less than that, the page scrolls by whole panels. Its last row
+  names what is above and below: `▲ 2 more: Actions, Machine │ ▼ 1 more: Disk`.
+- **The keys.** PgDn goes through the rows of a long panel and then to the next panels,
+  PgUp the other way. Left and Right go to the panels with rows and to tables, on screen or
+  not; any other widget is passed over, there is nothing to do in it. Where there is no row to move to, or only
+  one, Up and Down turn the page as well. A typed number, `GotoPage`, and coming back from a window
+  show the row with its panel.
+- **A panel with more rows than fit** has a scroll bar in its border and says
+  `rows 7-14 of 20`.
+
+Put first what people look at first: a page opens at its start, also when the first rows
+one can open are further down.
+
 ## Compact pages
 
-A page can offer a compact version for terminals too small for its layout:
+A page can offer a compact version for terminals too small for its layout. Without one it
+scrolls, so give it one only where a summary says more than the first panels do:
 
 ```go
 {ID: "monitor", Title: "Monitor", Layout: dashygotui.LayoutGrid2x2,
@@ -678,26 +926,50 @@ new setting, say. `Choice` takes a `Badge` for the top border, an `Intro` for li
 lines above the list, `Rows` (instead of `Items`) to recompute the entries on every
 frame, and `FooterSelect` / `FooterCancel` to reword the footer.
 
+### Long lists
+
+A `Choice` may have thousands of entries. It needs nothing of you for that.
+
+- PgUp and PgDn go a page and stop at the ends; Up and Down go round. More digits make a
+  number: 1, 3, 7 goes to `[137]`.
+- **`/` finds.** What is typed then leaves the entries that have all of its words in their
+  `Label`, `Detail` or `Badge`, in any order, whatever the case and the accents: "malaga"
+  finds "Málaga". So give an entry a `Detail` with the words that people look for. While
+  typing, letters and digits are text. An arrow key or Enter ends that, and Esc shows all
+  entries again before it cancels. They keep their numbers, and `index` in `OnSelect`, `Save`,
+  `Ask` and `OnMove` is always the place in the whole list.
+- The highlight stays on its entry as long as that is shown. When it is not, it goes to the
+  entry that fits best: first those with the words in their `Label`. `OnMove` is called then,
+  as it is for every other move.
+- **`Rows` may return another list every time.** The highlight stays on its entry while others
+  come and go, also while an `Ask` is open. An entry is told from the others by its `Value`,
+  or else its `Label`: give it a `Value` when the label says how it stands. When the entry
+  goes itself, none is highlighted, and Enter only says that it is not there any more.
+- The list always has room for two entries. On a small terminal a long `Help` is cut short
+  for it and ends in `…`, so say what matters first.
+
 ### What every key does
 
 "Out" closes the pop-up, or goes back to the one it was opened over.
 
 | | Esc | b, q | Enter | Space |
 | --- | --- | --- | --- | --- |
-| `Confirm`, `Slider` | out | out | accepts, closes all | nothing |
+| `Confirm`, once it was [read to its end](#long-texts) | out | out | accepts, closes all | nothing |
+| `Slider` | out | out | accepts, closes all | nothing |
 | `Confirm` with `Accept: "Back"` | out | out | out | nothing |
-| `Typed` | out | types | accepts, closes all | types |
+| `Typed`, once it was read to its end | out | types | accepts, closes all | types |
+| `Confirm`, `Typed` before that | out | as above | goes on a page | goes on a page, or types |
 | `Choice` | out | out | accepts, closes all | the same as Enter |
 | `Edit` | out | types | accepts, closes all | types |
 | `Notice` | out | out | out | out |
-| `Notice` with `Keys` or `OnClose` | out, then `OnClose` | the same | nothing | nothing |
+| `Notice` with `Keys`, `OnClose` or `Link` | out, then `OnClose` | the same | nothing | nothing |
 | any of them as a question | back to what it was asked over | the same | closes the question only, then goes on | as above |
 
 - These are the default keys. With `Config.Keys` the keys bound to Back, Select, Up,
-  Down, Left, Right, Home and End do in a pop-up what they do elsewhere, and its last
-  line names them.
+  Down, Left, Right, PageUp, PageDown, Home and End do in a pop-up what they do elsewhere,
+  and its last line names them.
 - Some keys never change. Esc leads out of every pop-up, whatever it is bound to.
-  Enter accepts, a digit jumps in a `Choice`, and `y` and `n` answer a `Confirm`. In a
+  Enter accepts, a number jumps in a `Choice`, and `y` and `n` answer a `Confirm`. In a
   text field a key that types or edits does just that, even when it is bound to Back.
   Select does not accept a `Confirm` or a `Slider`: that takes a deliberate Enter.
 - A pop-up with a `Save` stays open while it saves, and closes all once it has saved.
@@ -712,11 +984,38 @@ frame, and `FooterSelect` / `FooterCancel` to reword the footer.
   Esc there goes back to the first time, with its text. When the two differ both are typed
   again. Once they were the same, a "no" or a failed save does not ask for it again.
 
+### Long texts
+
+Say all that will happen: the `Lines` of a `Confirm` or a `Typed`, the `Help` of an `Edit`
+or a `Slider` and the text of a `Notice` may be longer than the terminal is high. They scroll,
+and nothing is left out.
+
+- **What the user needs to answer never scrolls away**, down to a terminal of 40x10: the
+  keys, and in an `Edit` or a `Typed` the field with the reason why a value was refused.
+- What does not all fit looks the same in a pop-up, a view, the log view and the folder
+  picker: the right-hand border is a scroll bar, and the bottom one says how to go on and what
+  is on screen, `lines 1-16 of 39` of a text above a field or a question, `rows 1-16 of 39` of
+  all else. Where it is narrow the word goes first, then the position. When everything is on
+  screen it says neither.
+- The arrow keys scroll by a line, PgUp and PgDn by a page, of which one line stays on screen,
+  Home and End to the ends. A mouse wheel arrives as arrow keys, so it scrolls and answers
+  nothing. In a text field letters are typed, also `j` and `k`, and Home and End move in the
+  field. In a `Slider` only PgUp and PgDn scroll: the others adjust it.
+- Scrolling leaves what was typed alone, and works while a `Save` runs. A pop-up one comes
+  back to is at the place where it was left.
+- **A `Confirm` and a `Typed` are read before they are accepted.** Until the last line has been
+  on screen Enter goes on a page, in a `Confirm` `y` and the Select keys as well, and the last
+  row says `Enter More`. The Enter that gets to the end does nothing more for 0.7 seconds, or
+  while it is held down. Then the question can be accepted, also when the user scrolls back or
+  the terminal becomes smaller. A question that is short needs none of this.
+- An `Edit` and a `Slider` do not wait for that: put what matters most first in their `Help`.
+
 ### Pasting
 
 What the user pastes with the terminal's own key goes into the field of an `Edit` or a
-`Typed`, at the cursor, and into the search of a `DirBrowser`. Anywhere else a paste does
-nothing, and nowhere is it taken as keys: it cannot accept, cancel or choose.
+`Typed`, at the cursor, and into the search of a `DirBrowser`. While the user looks for
+something in a `Choice`, or in a view that is a table, it is added to that. Anywhere else a paste
+does nothing, and nowhere is it taken as keys: it cannot accept, cancel or choose.
 
 - It becomes one line. A line break at its end is dropped, one inside is a space, and
   characters that nobody can see are left out.
@@ -752,6 +1051,10 @@ keeps its text, its highlighted entry and its place, and Esc comes back to it.
   that. One that a task opens at its end takes only Esc when the user was typing, until they
   have paused for a second. The footer says so when a key is not taken. A test
   whose clock stands still never meets the first; `d.Advance(time.Second)` is the pause.
+- **Nor does a key open a row that they have not seen.** The key that led to a window, a view
+  or another page, by a row, a hotkey, a shortcut or a pop-up, does nothing there for the same
+  0.7 seconds. A list of steps that comes to a step which does something at once takes no Enter
+  for it for two seconds. The Back and Quit keys always lead out, one step for each press.
 - A row whose `Run` opens or pushes a pop-up is not held by its tasks. A question does
   not free its row.
 
@@ -782,7 +1085,8 @@ error is shown in it, beside the text.
 
 A `Notice` with a `Content` function shows live state. `Keys` gives it keys of its own,
 `OnClose` runs when the user closes it, and `Tail` keeps it at its last line until the
-user scrolls up.
+user scrolls up. One with `Tail` is eight rows high at first and twice as high each time its
+text has outgrown it, so that it does not climb up the screen while it is read.
 
 ```go
 &modal.Notice[dashboard.State]{
@@ -806,6 +1110,45 @@ user scrolls up.
 - What the pop-up shows belongs in `State` or `dashygotui.Local`, not in the pop-up, when
   the user should be able to leave it and find it again.
 
+### An address to open
+
+A `Notice` with a `Link` shows an address that the user has to open somewhere: a web page of
+the service, a page to log in on, a place to download from.
+
+```go
+&modal.Notice[dashboard.State]{
+	Title: "Log In",
+	Lines: []string{"Open this address and log in. This window closes by itself then."},
+	Link:  func(c *dashboard.Ctx) string { return c.State().LoginURL }, // "" while there is none
+}
+```
+
+- **Use it wherever the address is what the pop-up is for.** One that is only mentioned can stay
+  in the `Lines`: it can be clicked there as well, but `y` does not copy it and it has no code.
+  So can one in the `Lines` or the `Help` of any other pop-up, and in what a `Job` writes. What a
+  `Content` function returns is drawn as it is, without links.
+- **The user opens it in the way that works for them.** On this computer with a click, where the
+  terminal can do that. On a phone with its camera: there is a QR code when there is room for
+  it, from 80x24 on for a short address and a line of text. In a browser elsewhere with `y`, which
+  copies the address and nothing else.
+- **Where there is little room** the code goes first, and a sentence says that a larger window has
+  it. The text scrolls above the address, which stays. An address that is too long for one line is
+  broken where the line ends, and each piece of it leads to the whole.
+- **Nobody can know whether the clipboard took it.** The terminal is asked to copy, which works
+  over ssh as well, but some do not, or only when their settings allow it, and none answers. So
+  the footer says "Copied, if your terminal allows it." Do not build on it, and do not say more
+  in a text of your own.
+- An address begins with `http://` or `https://` and has only ASCII in it, and no space: write
+  those and other letters as `url.URL.String` does. One that leads elsewhere than it seems to, such
+  as `https://bank.example@evil.example`, one that ends in a full stop or a bracket that belongs to
+  no other, and any other text is shown and copied, without a link and without a code.
+- `y` is the application's own when it is one of `Keys`. Then nothing copies the address, so better
+  leave it free.
+- Without colour (`NO_COLOR`) a light terminal shows the code with light and dark exchanged, which
+  not every camera reads.
+
+In a [list of steps](#things-to-be-done-in-order) an address in `Next` is all it takes.
+
 ### A pop-up of your own
 
 It implements `Modal[S]` (`HandleKey`, `Render`). Its state lives in the modal value,
@@ -815,7 +1158,8 @@ and clips it.
 - Close it with `c.PopModal()` on Esc and with `c.CloseModal()` when the work is done.
   One that only knows `CloseModal` still works, but closes those beneath it too.
 - As a question it calls `c.Accept()` when the user says yes.
-- `ScrollableModal` (`ScrollMax`) scrolls it with the movement keys, and `ResultModal`
+- `ScrollableModal` (`ScrollMax`) scrolls it with the movement keys, by five rows with PgUp
+  and PgDn, and `ResultModal`
   (`OnResult`) lets it take the result of its own tasks.
 - `PasteModal` (`HandlePaste`) gives it what the user pastes, as it was copied. With a
   `textinput` of your own: `m.input, cmd = m.input.Update(tea.PasteMsg{Content: text})`.
@@ -832,7 +1176,8 @@ Three kinds of key, from narrow to wide:
 
 A **shortcut** has a `Scope`. `ScopePages` (the default) works on the dashboard
 pages only. `ScopeEverywhere` works on pages, in views and over pop-ups, and
-comes before everything else, including the force-quit keys. That makes it the
+comes before everything else, including the force-quit keys. Only the question
+[whether to leave](#leaving-while-something-runs) comes before it. That makes it the
 right scope for a "stop everything" key:
 
 ```go
@@ -851,21 +1196,51 @@ A shortcut's footer hint can be worded and coloured: `Display: "Ctrl+Q"` writes
 the key as people say it, and `Tone` (`ToneDanger`, `ToneWarn`, `ToneInfo`,
 `ToneGood`, `ToneMuted`) draws the whole hint in a colour the theme chooses, so it
 follows the palette. A `Hotkey`'s `Display` and `Tone` do the same for the `(key)`
-shown after a row's label.
+shown after a row's label. While a pop-up is open the footer has only the hints of
+`ScopeEverywhere` shortcuts, because no other works.
 
-A shortcut may use any key Bubble Tea reports (`ctrl+r`, `f5`, `d`), except a
-navigation key or a digit. Only an `ScopeEverywhere` shortcut may take over the
-force-quit keys (`ctrl+q`, `ctrl+c`); if you do, keep a way out.
+**The keys that are taken.** A hotkey or a shortcut may be any key that Bubble Tea reports
+(`ctrl+r`, `f5`, `d`), but for these of the library's. One of them is a startup error:
 
-To keep the default quit but intercept it, set `Config.OnForceQuit` (for
-instance to open a "Stop and exit?" confirmation, with `c.PushModal`, so that what the user
-is typing stays). Rebind the built-in keys with
-`Config.Keys`; the tab bar, the footer and the ready-made pop-ups then show the
-keys you bound. To flash a footer hint when a key nothing handles is pressed, set
-`Config.OnUnboundKey`. On a view or subpage, `q` backs out like Esc; it only
-quits from a dashboard tab page. While the terminal is too small to draw the
-dashboard, `q` and the force-quit keys quit from anywhere (without calling
-`OnForceQuit`, whose pop-up nobody could see) and no other key does anything.
+| Key | What it does |
+| --- | --- |
+| `up` `k`, `down` `j`, `pgup`, `pgdown`, `home`, `end` | moves |
+| `left`, `right`, `tab`, `shift+tab` | goes to another panel, to another page |
+| `0` to `9` | goes to a row |
+| `enter`, `space` | opens the row |
+| `esc`, `b` | leads back |
+| `q` | quits; in a view or a window it leads back |
+| `+` `=`, `-` `_` | refreshes more often, less often |
+| `ctrl+q`, `ctrl+c` | quits from anywhere, the force-quit keys. A `ScopeEverywhere` shortcut may take them over; keep a way out then |
+
+**The keys that give way.** `?` and `f1` (`KeyMap.Help`), `/` (`Find`, which in a `Choice`, a view
+with a `Table` and a `DirBrowser` looks through the list) and `!` (`Messages`) are the
+application's when it uses them: a shortcut, a hotkey, a view or a pop-up with the same key keeps
+it, and so does a text field. Nothing warns of that, and the footer then does not offer the
+library's: with `!` taken, nobody finds an error again that they have missed. Do not write a help
+of your own on `?`: the library's follows every change of the map.
+
+**Other keys** for the library's come from `Config.Keys`; the tab bar, the footer and the
+ready-made pop-ups then show the keys you bound. Switch one off with
+`key.NewBinding(key.WithKeys("?"), key.WithDisabled())`. To intercept the force-quit keys set
+`Config.OnForceQuit`, for instance to open a "Stop and exit?" confirmation, with `c.PushModal`, so
+that what the user is typing stays. While the terminal is too small to draw the dashboard, `q` and
+the force-quit keys quit from anywhere (without calling `OnForceQuit`, whose pop-up nobody could
+see) and no other key does anything. While something is under way there the first press only says
+that the second one stops it.
+
+**What the footer has room for.** It names the few keys for now, and `[?] Help` for the rest.
+The least important go first: the refresh rate, then the hints of the application (`Prio` 30
+unless you say otherwise), those of hotkeys (40), moving to another panel (50), `[/] Find` (52),
+opening (55) and moving (60). Then `[?] Help` becomes `[?]`, so a hint with a `Prio` above 61 stays longer than
+the word; use that for the one key that a view is about. The way out always stays. At 40 columns
+a page has room for `[↑↓] Move [?] Help [q] Quit`. A `Prio` below 0 puts a hint on the help
+screen only. `[!] 1 error` stands at the right-hand end. It becomes `[!]` where a hint above 61
+needs the room, and goes only for one of 90 or more.
+
+**A key that does nothing** says so: "[z] does nothing here. ? for help, / to find." To say
+something else, set `Config.OnUnboundKey`; return `""` to stay silent. Keys that are typed into something
+do not come there.
 
 ## Logs
 
@@ -915,7 +1290,8 @@ are shown but cannot be switched. Entries added without a category are in
 `General`.
 
 The view shows the **newest entry on top**. Scroll with the arrows (or `j`/`k`),
-PgUp/PgDn; **Home** returns to the live top and **End** jumps to the oldest.
+PgUp/PgDn or your own keys for them; **Home** returns to the live top and **End** jumps to
+the oldest. The border says which entries are on screen: `rows 19-37 of 200`.
 Scrolled away from the top, the view holds the line you are reading while new
 entries arrive, and the badge counts how many are newer. **f** cycles the
 minimum level. Both the standard `log` package and `log/slog`
@@ -942,6 +1318,8 @@ shade-block graphs and the 16-colour palette.
   `th.G.Up`, `th.G.Down`, `th.G.Check`, `th.G.Cross`, `th.G.Pointer`,
   `th.G.Ellipsis`, `th.G.MeterFill`... and prefer plain ASCII in your own text
   (`...`, not `…`). The charts, panels and modals already do.
+- **Do not let a colour say it alone.** Many terminals show none. Add a mark or a word, as
+  `Status` does: `[✓ Running]`.
 
 ## Themes and backgrounds
 
@@ -989,7 +1367,7 @@ full height, and fall back to ASCII in TTY mode.
 | | Draws | Use it for |
 | --- | --- | --- |
 | `Sparkline` | one row of eighth-blocks | a trend beside a label |
-| `HeatStrip` | one row, colour carries the value | many series stacked |
+| `HeatStrip` | one row, colour and weight (`░▒▓█`) carry the value | many series stacked |
 | `BarGraph` | vertical bars, eighth-block tops | a spectrum or histogram |
 | `LineTrace` | a thin Braille line | an oscilloscope-style trace |
 | `DualWave` | two streams mirrored on an axis | download over upload |
@@ -1040,7 +1418,7 @@ func setupNext(s dashboard.State) []string { return []string{"Everything runs. O
 | any row with a `Status` that does something at once: a `Toggle`, an option with a `Do` or `Run` and no `Ask` | the user does it: the list stops there, says so, and waits for Enter on it. Once it is done, Enter does nothing |
 
 The label of a step says what to do: "Name the Server". For a setting, return a message from
-`Save` then, such as "The server is called attic." Without one the footer says "Name the Server
+`Save` then, such as "The server is called attic." Without one the footer says "Name the Server:
 saved."
 
 So the list does nothing on its own but the work of jobs, which the user has read about on
@@ -1061,16 +1439,22 @@ one step each:
 
 | Key | On the first line | On a step |
 | --- | --- | --- |
-| Enter | does everything that is left | does or opens that one |
+| Enter | does everything that is left, once what that is was on screen to its end; until then it goes on a page | does or opens that one |
 | Space | says how to leave a step out | leaves it out, or includes it |
-| x | stops what is under way | the same |
+| x | stops what is under way, or ends the list after a job with `MustFinish` | the same |
 | o | | shows all that the job wrote, in its pop-up: y copies it there |
-| y | copies what to do next, when all is done | |
+| y | copies what to do next, when all is done: the address in it, if there is one | |
 | PgUp, PgDn | scroll the text beside or below the list | the same |
 | Esc, b, q | leave; the work goes on | the same |
 
 What the user has said with Space holds until the step is done. If it is undone later, it
 is a step like the others again, so that a check-up does not miss it.
+
+**What is next.** When all is done the first line shows what `Next` returns. An address in it can
+be clicked, `y` copies it without the words around it, and there is a QR code for a phone when
+there is room for one, if need be in place of the list. With several addresses, code and `y` have
+the first. Addresses in a `Help`, in `Changes`, in a status and in the reason of a failure can be
+clicked too. More about them is under [An address to open](#an-address-to-open).
 
 **How a run goes.**
 
@@ -1088,6 +1472,9 @@ is a step like the others again, so that a check-up does not miss it.
   as no pop-up is open and they have left the page or view that the step opened.
 - The numbers count what is done and what will be. A step that is left out is in neither, so
   a list begins at "0/6 ready" and ends at "6/6 ready".
+- A user who [leaves the dashboard](#leaving-while-something-runs) during a run is asked, and
+  can wait for the end of the list. While it waits for an answer nothing is under way, so there
+  is nothing to ask: what is done stays done.
 - Nothing is saved. After a restart each step says how it stands, and what is done is done.
   So `Work` must be able to run twice: after a failure in the middle it does.
 
@@ -1150,22 +1537,13 @@ func TestStorage(t *testing.T) {
 }
 ```
 
-A command run with `c.Exec` is never started under `dashtest`: the driver records it
-and waits. `d.Execs()` lists the waiting commands as command lines, and
-`d.FinishExec(err)` ends the oldest one as if it had exited with `err` (nil for
-success), so the addon receives its `TaskResult` as it would in a terminal:
+A command run with `c.Exec`, or asked for with a `RunFirst`, is never started under `dashtest`:
+the driver records it and waits. `d.Execs()` lists the waiting commands as command lines, such as
+`vi notes.txt`, and `d.FinishExec(err)` ends the oldest one as if it had exited with `err`: with
+nil the task goes on, and an error refuses it.
 
-```go
-d.Press("e")                          // edit the notes in the user's editor
-if got := d.Execs(); len(got) != 1 || got[0] != "vi notes.txt" {
-	t.Fatalf("Execs = %q", got)
-}
-d.FinishExec(nil)                     // the editor exited cleanly
-d.RequireContains("Notes saved.")
-```
-
-The command of a `RunFirst` waits in the same way: `d.FinishExec(nil)` lets the task go on,
-and an error refuses it.
+An address on the screen has escape sequences around it that make it one to click on. `Screen`,
+`Lines` and `RequireContains` leave them out, `Raw` has them.
 
 A task runs on the test's own goroutine, inside the `Press` that starts it, and is over
 when that returns. To see the dashboard while it runs, let the fake that does the work
@@ -1183,6 +1561,10 @@ d.Press("a")
 d.RequireContains("stopped before it was done")
 ```
 
+A test that quits while a task runs is asked, as a user is, when the task has taken two
+seconds: after `d.Advance(2 * time.Second)`, `d.Press("q", "x")` stops it and leaves. Before
+that, `d.Press("q")` leaves by itself when the task is over.
+
 A test that changes the application's data itself calls `d.Tick()` before it reads the
 screen: a setting's badge and the body of a scrolling view may be kept until then.
 
@@ -1197,6 +1579,36 @@ the application owns, are still process-wide: clear them when a test needs a kno
 start.
 
 Add one `dashtest.Audit(t, cfg)` test per application: it draws every page and view at
-ten terminal sizes (exact frames, no panic) and in TTY mode (only console-safe
-characters). `new app` writes it. With `dashtest.WalkOptions()` it opens every option
-too, which runs the real actions: use that only where all of them may run in a test.
+ten terminal sizes (exact frames, no panic), and again in TTY mode (only console-safe
+characters, at each size). To cut a text short write `c.Theme().Trunc(s, w)`: `text.Trunc`
+ends in `…`, which the console may not have. Letters and digits of any script pass, since they are
+in the names of people and files. `new app` writes the test. With `dashtest.WalkOptions()` it opens every option too, which runs the real actions: use
+that only where all of them may run in a test.
+
+### Testing a list of steps
+
+The list goes on when a poll has shown that a step is done, so each step is followed by a
+`d.Tick()`. This is the [setup of the cookbook](COOKBOOK.md#lead-the-user-through-a-setup), from
+its first line to the end:
+
+```go
+// dashboard/setup_test.go: a run through the setup, with a server that is made up.
+func TestSetup(t *testing.T) {
+	t.Setenv("PATH", "") // no sudo: a test does not ask for a password
+	cfg := dashboard.Config(&server.Server{}, store.NewMemory(), addons.Map())
+	cfg.StartView = []string{"setup"}
+	d := dashtest.New(t, cfg, 110, 34)
+	d.Press("enter")  // does everything that is left
+	d.FinishExec(nil) // the command that asks for the password was given the right one
+	d.Type("attic")   // the editor of the first step is open
+	d.Press("enter")
+	d.Tick()          // the name is there: the job is next
+	d.FinishExec(nil) // without sudo nobody remembers the password, so it is asked for again
+	d.Tick()          // the tools are there: the last step needs the user
+	d.RequireContains("2/3 ready, needs you")
+	d.Advance(2 * time.Second) // before that a step that acts at once takes no Enter
+	d.Press("enter")
+	d.Tick()
+	d.RequireContains("3/3 ready")
+}
+```

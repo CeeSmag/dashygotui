@@ -175,7 +175,7 @@ func mapFindings(dir string, files, all []Source) []Finding {
 						case used[id.Name] > 1:
 							out = append(out, Finding{Rule: "A13", File: s.Rel, Line: s.Line(id.Pos()),
 								Msg:  id.Name + " is placed in the map more than once",
-								Hint: "place each feature once; a second way into a view is an option with Opens"})
+								Hint: "place each feature once; a second row for it is an option with Run: c.RunRow(id), and a second way into a view one with Opens"})
 						}
 					}
 				}
@@ -227,9 +227,9 @@ func featureImportFindings(s Source, dashPkg string, types map[string]bool) []Fi
 			f := Finding{Rule: "A2", File: s.Rel, Line: s.Line(sel.Pos()),
 				Msg:  fmt.Sprintf("uses %s.%s: from the dashboard package a feature uses only types", id.Name, sel.Sel.Name),
 				Hint: "make it a field or method of State, or move what looks generic into the library (record a gap)"}
-			if of := shortNameOf(sel.Sel.Name); of != "" {
+			if decl := shortNameOf(sel.Sel.Name); decl != "" {
 				f.Msg = fmt.Sprintf("uses %s.%s, which is no type of the dashboard package", id.Name, sel.Sel.Name)
-				f.Hint = fmt.Sprintf("add the short name there: type %s = %s[State]", sel.Sel.Name, of)
+				f.Hint = "add the short name there: " + decl
 			}
 			out = append(out, f)
 		}
@@ -238,18 +238,20 @@ func featureImportFindings(s Source, dashPkg string, types map[string]bool) []Fi
 	return out
 }
 
-// shortNameOf is the library type that a dashboard package gives the short name, as the
+// shortNameOf is how a dashboard package declares the short name of a library type, as the
 // templates and the documents have it, or "" for a name that is none of them.
 func shortNameOf(name string) string {
 	switch name {
 	case "Ctx":
-		return "dashygotui.Context"
+		return "type Ctx = dashygotui.Context[State]"
 	case "Job":
-		return "stdaddons.Job"
+		return "type Job = stdaddons.Job[State]"
 	case "Steps":
-		return "steps.List"
+		return "type Steps = steps.List[State]"
+	case "Table":
+		return "type Table[R any] = dashygotui.Table[State, R]"
 	case "Map", "Page", "Panel", "Addon", "Hotkey", "Option", "Widget", "View", "Modal", "Shortcut", "Hook":
-		return "dashygotui." + name
+		return "type " + name + " = dashygotui." + name + "[State]"
 	}
 	return ""
 }
@@ -262,6 +264,8 @@ func renameHint(base string) string {
 		return "a " + kind + " is a row: rename the file to " + name + "_opt.go"
 	case "option":
 		return "an option is a row: rename the file to " + name + "_opt.go"
+	case "table":
+		return "a table is a view or a widget: rename the file to " + name + "_view.go or " + name + "_widget.go"
 	case "steps":
 		return "a list of steps is a piece of the map: rename the file to " + name + "_map.go"
 	}

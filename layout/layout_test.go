@@ -1,6 +1,7 @@
 package layout_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -185,7 +186,32 @@ func TestArrangePlacement(t *testing.T) {
 			},
 		},
 		{
-			name: "five auto stacks", letters: "ABCDE", mode: layout.Auto, cols: cols, body: 30,
+			name: "five auto: rows of two", letters: "ABCDE", mode: layout.Auto, cols: cols, body: 30,
+			check: func(t *testing.T, got []string) {
+				first, mid, last := row(got, 0), row(got, 10), row(got, len(got)-1)
+				if strings.Trim(first, "A ") != strings.Repeat("B", 49) || strings.Trim(mid, "C ") != strings.Repeat("D", 49) || last != strings.Repeat("E", cols) {
+					t.Errorf("rows %q, %q and %q, want A and B, C and D, and E", first, mid, last)
+				}
+			},
+		},
+		{
+			name: "five auto: rows of three", letters: "ABCDE", mode: layout.Auto, cols: 150, body: 30,
+			check: func(t *testing.T, got []string) {
+				if first, last := row(got, 0), row(got, len(got)-1); !strings.Contains(first, "B  C") || !strings.Contains(last, "D  E") {
+					t.Errorf("rows %q and %q, want A, B and C above D and E", first, last)
+				}
+			},
+		},
+		{
+			name: "five are stacked when narrow", letters: "ABCDE", mode: layout.Auto, cols: 79, body: 30,
+			check: func(t *testing.T, got []string) {
+				if strings.Contains(row(got, 0), "B") {
+					t.Errorf("row 0 = %q, want only A", row(got, 0))
+				}
+			},
+		},
+		{
+			name: "five rows are always stacked", letters: "ABCDE", mode: layout.Rows, cols: 200, body: 30,
 			check: func(t *testing.T, got []string) {
 				if strings.Contains(row(got, 0), "B") {
 					t.Errorf("row 0 = %q, want only A", row(got, 0))
@@ -213,6 +239,76 @@ func TestArrangeHonoursWantedHeights(t *testing.T) {
 	}
 	if s != 4 {
 		t.Errorf("short panel got %d rows, want the 4 it asked for", s)
+	}
+}
+
+// A panel is not cut short while another has rows that it does not want.
+func TestArrangeGivesEachRowOfPanelsTheHeightItWants(t *testing.T) {
+	tests := []struct {
+		name  string
+		mode  layout.Mode
+		cols  int
+		wants []int // 0 is no preference
+		body  int
+		want  []int // the height each panel is drawn at
+	}{
+		{"two above one: by what the two want", layout.TwoTopOneBottom, 100, []int{9, 6, 4}, 30, []int{9, 9, 21}},
+		{"two above one: above half, when the one leaves it", layout.TwoTopOneBottom, 100, []int{6, 14, 4}, 20, []int{14, 14, 6}},
+		{"two above one: too much for both", layout.TwoTopOneBottom, 100, []int{30, 5, 30}, 20, []int{10, 10, 10}},
+		{"one above two: above half", layout.OneTopTwoBottom, 100, []int{14, 4, 5}, 20, []int{14, 6, 6}},
+		{"one above two: the rest is for the two", layout.OneTopTwoBottom, 100, []int{5, 30, 4}, 20, []int{5, 15, 15}},
+		{"auto is one above two", layout.Auto, 100, []int{14, 4, 5}, 20, []int{14, 6, 6}},
+		{"grid: halves", layout.Grid2x2, 100, []int{4, 4, 10, 4}, 21, []int{10, 10, 11, 11}},
+		{"grid: the top wants more", layout.Grid2x2, 100, []int{4, 15, 4, 3}, 21, []int{15, 15, 6, 6}},
+		{"grid: the bottom wants more", layout.Grid2x2, 100, []int{4, 3, 15, 4}, 21, []int{6, 6, 15, 15}},
+		{"grid: more than the top can give", layout.Grid2x2, 100, []int{4, 3, 30, 4}, 21, []int{4, 4, 17, 17}},
+		{"grid: too much for both", layout.Grid2x2, 100, []int{30, 3, 30, 4}, 21, []int{10, 10, 11, 11}},
+		{"grid: no preference is the middle", layout.Grid2x2, 100, []int{0, 0, 4, 4}, 21, []int{10, 10, 11, 11}},
+		{"grid: no preference is not robbed", layout.Grid2x2, 100, []int{30, 30, 0, 0}, 21, []int{10, 10, 11, 11}},
+		{"stack: the first wants more", layout.Rows, 50, []int{14, 4}, 20, []int{14, 6}},
+		{"stack: the last wants more", layout.Rows, 50, []int{4, 5, 30}, 21, []int{4, 5, 12}},
+		{"stack: two share what the third leaves", layout.Rows, 50, []int{12, 12, 3}, 21, []int{9, 9, 3}},
+		{"stack: too much for all", layout.Rows, 50, []int{30, 30, 30}, 20, []int{6, 7, 7}},
+		{"stack: no preference is a fair share", layout.Rows, 50, []int{14, 0}, 20, []int{10, 10}},
+		{"stack: less than a panel can be drawn in", layout.Rows, 50, []int{1, 9}, 20, []int{3, 17}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := make([]int, len(tt.wants))
+			ps := make([]layout.Panel, len(tt.wants))
+			for i, want := range tt.wants {
+				if want > 0 {
+					ps[i].Want = func(int) int { return want }
+				}
+				ps[i].Draw = func(w, h int) []string { got[i] = h; return fill("x").Draw(w, h) }
+			}
+			assertExact(t, tt.name, layout.Arrange(ps, tt.mode, 2, tt.cols, tt.body), tt.cols, tt.body)
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("panels that want %v of %d rows are %v tall, want %v", tt.wants, tt.body, got, tt.want)
+			}
+		})
+	}
+}
+
+// Text may wrap, so a panel is asked at the width it is drawn at.
+func TestArrangeAsksForTheHeightAtTheWidthOfThePanel(t *testing.T) {
+	for _, mode := range []layout.Mode{layout.Rows, layout.OneTopTwoBottom, layout.TwoTopOneBottom, layout.Grid2x2} {
+		n := 3
+		if mode == layout.Grid2x2 {
+			n = 4
+		}
+		ps := make([]layout.Panel, n)
+		for i := range ps {
+			asked := map[int]bool{}
+			ps[i].Want = func(w int) int { asked[w] = true; return 5 }
+			ps[i].Draw = func(w, h int) []string {
+				if len(asked) != 1 || !asked[w] {
+					t.Errorf("mode %v: panel %d is %d wide and was asked for its height at %v", mode, i, w, asked)
+				}
+				return fill("x").Draw(w, h)
+			}
+		}
+		layout.Arrange(ps, mode, 2, 101, 30)
 	}
 }
 

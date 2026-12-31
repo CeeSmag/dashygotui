@@ -1,6 +1,7 @@
 package steps
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -14,7 +15,9 @@ import (
 	"github.com/CeeSmag/dashygotui"
 	"github.com/CeeSmag/dashygotui/internal/job"
 	"github.com/CeeSmag/dashygotui/internal/keylabel"
+	"github.com/CeeSmag/dashygotui/internal/said"
 	"github.com/CeeSmag/dashygotui/internal/views"
+	"github.com/CeeSmag/dashygotui/internal/work"
 	"github.com/CeeSmag/dashygotui/logs"
 	"github.com/CeeSmag/dashygotui/text"
 )
@@ -41,6 +44,9 @@ const settle = 10 * time.Second
 // on its way to somewhere else must not answer what nobody has read.
 const quiet = 2 * time.Second
 
+// held is how soon the next press comes of a key that is held down, and not pressed again.
+const held = 150 * time.Millisecond
+
 // state is a [List] in one dashboard.
 type state[S any] struct {
 	List[S]
@@ -53,7 +59,9 @@ type state[S any] struct {
 	top     int       // the first line shown of the text beside the list
 	touched time.Time // when a key was last pressed in it
 	early   time.Time // until then, Enter is too early for a step that does something at once
+	pressed time.Time // when Select was last pressed in it
 	opening bool      // a step's row is being opened, which may cover the window
+	read    []string  // what of [state.will] has been on screen since the window was opened
 
 	// What is known of a step beside its status.
 	chosen   map[int]bool   // the user has included it, or left it out
@@ -76,9 +84,49 @@ type state[S any] struct {
 func (l List[S]) on(c *dashygotui.Context[S]) *state[S] {
 	return dashygotui.LocalWith(c, l.tag(), func() *state[S] {
 		steps, _ := l.compile() // Addons has reported a mistake at the start
-		return &state[S]{List: l, steps: steps, born: c.Now(), at: -1, stuck: -1,
+		st := &state[S]{List: l, steps: steps, born: c.Now(), at: -1, stuck: -1,
 			chosen: map[int]bool{}, unproven: map[int]string{}, had: map[int]bool{}}
+		known(c).AddRun(func() work.Run { return st.stands(c) })
+		return st
 	})
+}
+
+// known is what the engine is told of the list, for a user who leaves or looks elsewhere.
+func known[S any](c *dashygotui.Context[S]) *work.Known { return dashygotui.Local[work.Known](c, "") }
+
+// stands is how the run through the list stands. The job under way speaks for itself as well.
+func (l *state[S]) stands(c *dashygotui.Context[S]) work.Run {
+	r := work.Run{Label: l.Title}
+	switch {
+	case l.starting(c):
+		r.Where = "starting"
+	case l.at < 0, l.phase == working && !l.all: // nothing, or one job by itself
+	case l.phase == asking && (l.takes(c, l.at) || l.inside(c, l.at)):
+		r.Needs = l.steps[l.at].label
+	default:
+		nth, of := l.number(c, l.at)
+		r.Where = fmt.Sprintf("step %d of %d", nth, of)
+		if l.phase == proving && (nth == of || !l.all) {
+			r.Since = l.since // all is done but for the look whether it worked
+		}
+		if j := l.steps[l.at].job; j != nil {
+			r.Task = j.Tag
+		}
+	}
+	return r
+}
+
+// firm reports whether step i is work under way that must not be stopped halfway.
+func (l *state[S]) firm(c *dashygotui.Context[S], i int) bool {
+	return i >= 0 && l.steps[i].job != nil && l.steps[i].job.MustFinish && l.task(c, i).Running()
+}
+
+// stopping is how to stop step i, which is under way, as a sentence.
+func (l *state[S]) stopping(c *dashygotui.Context[S], i int) string {
+	if l.firm(c, i) {
+		return "It must not be stopped halfway."
+	}
+	return "x stops it."
 }
 
 // tag is what the list's state is kept under, and the tag of the task that sees to the
@@ -223,14 +271,20 @@ func (l *state[S]) waits(c *dashygotui.Context[S]) bool {
 // opens, or beyond it, or in a pop-up.
 func (l *state[S]) inside(c *dashygotui.Context[S], i int) bool {
 	id := l.steps[i].view
-	return c.ModalDepth() > 0 || id != "" && dashygotui.Local[views.Where](c, "").In(id)
+	where := dashygotui.Local[views.Where](c, "")
+	return where.PopUps() > 0 || id != "" && where.In(id)
+}
+
+// hint says something in the footer about the key just pressed, which nobody needs to read again.
+func hint[S any](c *dashygotui.Context[S], words string) {
+	dashygotui.Local[said.Footer](c, "").Hint(words)
 }
 
 // start does every step that is left. Rights are asked for now, once, so that the user
 // can walk away.
 func (l *state[S]) start(c *dashygotui.Context[S]) tea.Cmd {
 	if l.remaining(c) == 0 {
-		c.Flash(l.firstLine(c) + ".")
+		hint(c, l.firstLine(c)+".")
 		return nil
 	}
 	l.had, l.follow, l.stuck, l.refused, l.touched = map[int]bool{}, true, -1, nil, time.Time{}
@@ -251,6 +305,7 @@ func (l *state[S]) start(c *dashygotui.Context[S]) tea.Cmd {
 				c.Flash("Stopped. Nothing was started.")
 				return nil
 			case r.Err != nil:
+				known(c).Ended(l.Title, r.Err.Error())
 				if l.refused = r.Err; l.sees(0) {
 					c.Flash("") // the window says it, until the user has read it
 				}
@@ -292,7 +347,12 @@ func (l *state[S]) goOn(c *dashygotui.Context[S]) tea.Cmd {
 	}
 	l.at, l.all = -1, false
 	l.point(c, 0)
-	if !l.sees(0) && l.remaining(c) == 0 {
+	if l.remaining(c) > 0 { // a step has undone another
+		known(c).Ended(l.Title, "not everything is done")
+		return nil
+	}
+	known(c).Ended(l.Title, "")
+	if !l.sees(0) {
 		c.FlashResult(l.Title+": "+strings.ToLower(l.firstLine(c))+".", nil)
 	}
 	return nil
@@ -315,11 +375,11 @@ func (l *state[S]) begin(c *dashygotui.Context[S], i int) tea.Cmd {
 		return nil
 	}
 	if !l.shown {
-		c.Flash(s.job.Pending)
+		hint(c, s.job.Pending)
 	}
-	work := *s.job
-	work.Pending = "" // it would cover the window's keys in the footer
-	return work.Start(c, func(c *dashygotui.Context[S], r dashygotui.TaskResult) tea.Cmd {
+	quietly := *s.job
+	quietly.Pending = "" // it would cover the window's keys in the footer
+	return quietly.Start(c, func(c *dashygotui.Context[S], r dashygotui.TaskResult) tea.Cmd {
 		if l.sees(i+1) && (r.Err != nil || l.all) {
 			c.Flash("") // the window has its own place for how it ended
 		}
@@ -384,7 +444,7 @@ func (l *state[S]) advance(c *dashygotui.Context[S]) tea.Cmd {
 			if !stopped && !job.Refused(t.Err) && !l.sees(i+1) {
 				l.steps[i].job.SetUnread(c, true) // its own row says why, before it does it again
 			}
-			l.fail(c, stopped)
+			l.fail(c, stopped, t.Err.Error())
 			return nil
 		}
 		l.phase, l.since, l.looks = proving, c.Now(), 0
@@ -417,12 +477,13 @@ func (l *state[S]) wait(c *dashygotui.Context[S]) tea.Cmd {
 	if err := c.Err(); err != nil {
 		l.unproven[l.at] = "it ran without an error, but the dashboard cannot see whether it worked: " + text.OneLine(err.Error())
 	}
-	l.fail(c, false)
+	known(c).Ended(l.steps[l.at].label, l.unproven[l.at])
+	l.fail(c, false, l.unproven[l.at])
 	return nil
 }
 
-// fail ends the run at the step under way, which did not work or was stopped.
-func (l *state[S]) fail(c *dashygotui.Context[S], stopped bool) {
+// fail ends the run at the step under way, which did not work or was stopped, and why.
+func (l *state[S]) fail(c *dashygotui.Context[S], stopped bool, why string) {
 	i := l.at
 	if l.all && !stopped {
 		l.stuck = i
@@ -430,7 +491,7 @@ func (l *state[S]) fail(c *dashygotui.Context[S], stopped bool) {
 	l.at, l.all = -1, false
 	l.point(c, i+1)
 	if !stopped && !l.sees(i+1) {
-		c.FlashError(l.steps[i].label + " did not work." + l.where(c))
+		c.FlashError(l.steps[i].label + " did not work: " + strings.TrimRight(why, ". \n") + "." + l.where(c))
 	}
 }
 
@@ -438,6 +499,10 @@ func (l *state[S]) fail(c *dashygotui.Context[S], stopped bool) {
 func (l *state[S]) halt(c *dashygotui.Context[S]) {
 	l.all = false // also when the work ends well all the same
 	i := l.underWay(c)
+	if l.firm(c, i) {
+		hint(c, l.steps[i].label+" must not be stopped halfway. The list stops after it.")
+		return
+	}
 	if c.StopTask(l.tag()) || (i >= 0 && l.steps[i].job != nil && c.StopTask(l.steps[i].job.Tag)) {
 		return // its end is the end of the run
 	}
@@ -445,12 +510,38 @@ func (l *state[S]) halt(c *dashygotui.Context[S]) {
 	c.Flash("Stopped. What is done stays done.")
 }
 
+// will is what doing everything does, each step with what it changes.
+func (l *state[S]) will(c *dashygotui.Context[S]) (out []string) {
+	for i, s := range l.steps {
+		if l.takes(c, i) && i != l.underWay(c) {
+			out = append(out, strings.Join(append([]string{s.label}, l.changes(c, s)...), "\n"))
+		}
+	}
+	return out
+}
+
+// unread reports whether some of that has not been on screen yet. As a modal.Confirm is, it is read
+// to its end before Enter starts it. What is left of it after a stop has been read.
+func (l *state[S]) unread(c *dashygotui.Context[S]) bool {
+	if l.cursor > 0 || l.refused != nil {
+		return false
+	}
+	will, size := l.will(c), c.Size()
+	_, p := l.layout(c, dashygotui.Size{Cols: size.Cols, Rows: size.Rows - 2}) // as in scroll
+	if p.will > 0 && min(l.top, p.over())+p.room() >= p.will {
+		l.read = will
+	}
+	return slices.ContainsFunc(will, func(s string) bool { return !slices.Contains(l.read, s) })
+}
+
 // choose is Select in the window.
 func (l *state[S]) choose(c *dashygotui.Context[S]) tea.Cmd {
-	say := func(words string) tea.Cmd { c.Flash(words); return nil }
+	say := func(words string) tea.Cmd { hint(c, words); return nil }
 	i, at := l.cursor-1, l.underWay(c)
 	user := i >= 0 && l.steps[i].job == nil
 	atOnce := user && l.atOnce(c, i)
+	stays := c.Now().Sub(l.pressed) < held // the finger, on the key
+	l.pressed = c.Now()
 	switch {
 	case l.looking(c):
 		return say("One moment: still looking at how things stand.")
@@ -462,20 +553,24 @@ func (l *state[S]) choose(c *dashygotui.Context[S]) tea.Cmd {
 		return l.open(c, at)
 	case i >= 0 && l.steps[i].status != nil && l.good(c, i) && (atOnce || !user):
 		return say(l.steps[i].label + ": " + l.statusText(c, i) + ". There is nothing to do.")
-	case atOnce && c.Now().Before(l.early):
-		l.early = c.Now().Add(quiet) // a finger that stays on the key
+	case atOnce && (stays || c.Now().Before(l.early)):
 		return say("One moment: read this step first. Then press " + l.selectName(c) + ".")
 	case user:
 		l.early = c.Now().Add(quiet) // a second press would undo it: its status does not show it yet
 		return l.open(c, i)
 	case l.starting(c):
 		return say("One moment: getting ready.")
+	case i < 0 && l.at < 0 && l.unread(c):
+		if l.scroll(c, 1); !l.unread(c) { // the key may be held down
+			dashygotui.Local[views.Where](c, "").Again()
+		}
+		return nil
 	case i < 0 && l.at < 0:
 		return l.start(c)
 	case l.waits(c):
 		return say(l.steps[at].label + " comes first. It needs you.")
 	case at >= 0:
-		return say(l.steps[at].label + " is under way. x stops it.")
+		return say(l.steps[at].label + " is under way. " + l.stopping(c, at))
 	}
 	l.all, l.follow, l.touched, l.chosen[i] = l.stuck == i, true, time.Time{}, true
 	return l.begin(c, i)
@@ -486,11 +581,11 @@ func (l *state[S]) toggle(c *dashygotui.Context[S]) {
 	i := l.cursor - 1
 	switch {
 	case i < 0:
-		c.Flash("Space leaves one step out. Move to it first.")
+		hint(c, "Space leaves one step out. Move to it first.")
 	case l.task(c, i).Running():
-		c.Flash(l.steps[i].label + " is under way. x stops it.")
+		hint(c, l.steps[i].label+" is under way. "+l.stopping(c, i))
 	case l.good(c, i):
-		c.Flash(l.steps[i].label + " is done already.")
+		hint(c, l.steps[i].label+" is done already.")
 	default:
 		l.chosen[i] = !l.takes(c, i)
 	}
@@ -511,6 +606,7 @@ func (l *state[S]) next(c *dashygotui.Context[S]) []string {
 
 // opened and left are the window coming on screen and going off it.
 func (l *state[S]) opened(c *dashygotui.Context[S]) {
+	l.read = nil
 	if l.shown = true; l.at >= 0 {
 		l.follow = true
 		l.point(c, l.at+1)
@@ -524,7 +620,7 @@ func (l *state[S]) left(c *dashygotui.Context[S]) {
 	case l.waits(c):
 		c.Flash(l.Title + " waits for you: " + l.steps[l.at].label + ".")
 	default:
-		c.Flash(l.Title + " goes on: " + l.steps[l.at].label + ".")
+		hint(c, l.Title+" goes on: "+l.steps[l.at].label+".")
 	}
 }
 
@@ -572,7 +668,7 @@ func (l *state[S]) keys(c *dashygotui.Context[S], msg tea.KeyPressMsg) (tea.Cmd,
 		l.toggle(c)
 		return nil, true
 	case "x":
-		if l.underWay(c) >= 0 || l.starting(c) {
+		if at := l.underWay(c); (at >= 0 || l.starting(c)) && (l.all || !l.firm(c, at)) {
 			l.halt(c)
 			return nil, true
 		}
@@ -583,8 +679,8 @@ func (l *state[S]) keys(c *dashygotui.Context[S], msg tea.KeyPressMsg) (tea.Cmd,
 		}
 	case "y":
 		if next := l.next(c); l.cursor == 0 && next != nil {
-			c.Flash("Copied, if your terminal allows it.")
-			return tea.SetClipboard(strings.Join(next, "\n")), true
+			hint(c, "Copied, if your terminal allows it.")
+			return tea.SetClipboard(cmp.Or(l.address(c), strings.Join(next, "\n"))), true
 		}
 	}
 	switch {

@@ -54,20 +54,21 @@ func (c *Context[S]) Ticks() int { return c.m.ticks }
 // the "dashygotui." prefix belongs to the library.
 func (c *Context[S]) Store() Store { return c.m.store }
 
-// Flash shows a short hint message in the footer.
-func (c *Context[S]) Flash(msg string) { c.m.setFlash(msg, false, FlashHint) }
+// Flash shows a short message in the footer, or takes the one there away when msg is "". Like
+// that of FlashError and FlashResult it is kept in memory for the user to read again, see
+// [KeyMap].Messages. All three say it on one line, and "***" in place of what a Secret hides.
+func (c *Context[S]) Flash(msg string) { c.m.say(saidNote, msg, "") }
 
 // FlashError shows an error message in the footer.
-func (c *Context[S]) FlashError(msg string) {
-	c.m.setFlash(c.m.th.G.Cross+" "+msg, true, FlashResult)
-}
+func (c *Context[S]) FlashError(msg string) { c.m.say(saidError, msg, "") }
 
 // FlashResult shows the outcome of an action in the footer: a tick and the
 // text on success, a cross and the reason on failure.
 func (c *Context[S]) FlashResult(msg string, err error) { c.m.flashResult(msg, err) }
 
 // OpenView opens the registered full-screen view with the given ID. The Back
-// key returns to where the user came from.
+// key returns to where the user came from. The key that led there does nothing in
+// it for a moment, as in a pop-up: see [Context.PushModal].
 func (c *Context[S]) OpenView(id string) error {
 	if _, ok := c.m.d.views[id]; !ok {
 		return fmt.Errorf("no view %q is registered", id)
@@ -77,7 +78,12 @@ func (c *Context[S]) OpenView(id string) error {
 }
 
 // Back leaves the current view, returning to the previous view or the page.
-func (c *Context[S]) Back() { c.m.back() }
+func (c *Context[S]) Back() {
+	if c.m.view != "" {
+		c.m.back()
+		c.m.arrive("")
+	}
+}
 
 // Page returns the ID of the dashboard page the user is on.
 func (c *Context[S]) Page() string { return c.m.d.pages[c.m.page].page.ID }
@@ -89,6 +95,7 @@ func (c *Context[S]) GotoPage(id string) bool {
 		if p.page.ID == id {
 			c.m.leaveViews()
 			c.m.gotoPage(i, -1, 0)
+			c.m.arrive("")
 			return true
 		}
 	}
@@ -97,8 +104,15 @@ func (c *Context[S]) GotoPage(id string) bool {
 
 // Quit ends the dashboard. reason and message come back to the application in
 // [ExitInfo]; use them to ask for post-exit work such as an uninstall.
+//
+// While something is under way that the user knows of (see [Context.RunTask]), a Quit for a key
+// they have pressed asks them first, as the quit keys do. Any other, such as one at the end of
+// a task, waits for the end of the rest and says so. The reason and the message are kept for
+// then. The user can always stay instead: then nothing has happened.
 func (c *Context[S]) Quit(reason, message string) tea.Cmd {
-	return c.m.quit(ExitInfo{Reason: reason, Message: message})
+	msg := leaveMsg{info: ExitInfo{Reason: reason, Message: message}, pressed: c.m.pressing,
+		typing: c.m.after != nil && c.m.after.typing}
+	return func() tea.Msg { return msg }
 }
 
 // Refresh polls for fresh state now rather than waiting for the next interval.
@@ -225,6 +239,6 @@ func (c *Context[S]) Count(n int, what string) string {
 // setting that cannot be saved is still applied for this run.
 func (m *model[S]) persist(key string, v any) {
 	if err := m.store.Set(key, v); err != nil {
-		m.setFlash(m.th.G.Cross+" setting not saved: "+err.Error(), true, FlashResult)
+		m.say(saidError, "setting not saved: "+err.Error(), err.Error())
 	}
 }

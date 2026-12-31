@@ -1,6 +1,7 @@
 package dashygotui
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -23,6 +24,11 @@ import (
 // empty, is in the footer meanwhile. fn must return when ctx is cancelled: when
 // [Context.StopTask] stops the task, or when the dashboard quits, which waits for it for a
 // second at most (see [Dashboard.Run]).
+//
+// A user who wants to leave meanwhile is asked first, when they know of the task: it has a
+// pending message, or it keeps its row busy. One with neither is stopped without a word. So
+// give one that never ends, such as one that watches something, no message, and start it
+// from a hook, a session or a pop-up, where it holds no row.
 //
 // What fn writes to [logs.TaskOutput], and how far it says there that it is, can be
 // shown while it runs and afterwards; see [Context.Task]. When a command has to run in
@@ -103,11 +109,12 @@ func (c *Context[S]) Task(tag string) Task {
 // because its own is as a rule only the echo of that ("signal: terminated"); if it
 // finished after all, the task has succeeded.
 //
-// An [Context.Exec] cannot be stopped: it has the terminal, and its own Ctrl+C.
+// An [Context.Exec] cannot be stopped: it has the terminal, and its own Ctrl+C. Nor can a
+// job that must finish.
 func (c *Context[S]) StopTask(tag string) bool {
 	found := false
 	for t := range c.m.underWay() {
-		if t.tag == tag && t.cancel != nil {
+		if t.tag == tag && t.cancel != nil && !t.firm {
 			t.cancel(ErrStopped)
 			t.Stopping, found = true, true
 		}
@@ -155,6 +162,7 @@ type task struct {
 	cancel context.CancelCauseFunc
 	wrote  *writes
 	asked  bool // it has asked for its RunFirst
+	firm   bool // it must not be stopped halfway: nothing cancels its context
 }
 
 // endedTask is what is remembered of a task.
@@ -191,11 +199,21 @@ func (m *model[S]) remember(t *task) {
 }
 
 // rowID names a row: the window it is in ("" for a tab page) and its number,
-// which is unique there and never 0. The zero rowID is no row.
+// which is unique there and never 0. The zero rowID is no row. What a key of a [Table] does with a
+// thing is under way as a row is, but is in no map: it brings its name along.
 type rowID struct {
 	view   string
 	number int
+	name   string // for labelOf, or "" for a row of the map
+	by     *rowID // the row that has run this one, which is busy with it: see Context.RunRow
 }
+
+// is reports whether both are the same row. Their names do not count: a thing may be given another
+// one while its task is running.
+func (r rowID) is(o rowID) bool { return r.view == o.view && r.number == o.number }
+
+// holds reports whether o is busy while r is: it is r, or has run it.
+func (r rowID) holds(o rowID) bool { return r.is(o) || r.by != nil && r.by.holds(o) }
 
 // rowOf names a row of the page or window on screen.
 func (m *model[S]) rowOf(o Option[S]) rowID { return rowID{view: m.view, number: o.number} }
@@ -222,17 +240,27 @@ func (m *model[S]) newTask(tag string, then []func(*Context[S], TaskResult) tea.
 // runTask implements [Context.RunTask]. The command is the task and nothing else: what
 // draws it meanwhile is sent by Update.
 func (m *model[S]) runTask(tag, pending string, fn func(context.Context) (string, error), then []func(*Context[S], TaskResult) tea.Cmd) tea.Cmd {
+	if m.quitting {
+		return nil // the user has left: a list of jobs that goes on now must not begin another
+	}
 	t := m.newTask(tag, then)
-	t.fn, t.wrote = fn, &writes{}
-	ctx, cancel := context.WithCancelCause(logs.WithOutput(m.run, t.wrote))
+	t.fn, t.wrote, t.firm = fn, &writes{}, m.known.Job(tag).MustFinish
+	run, inside, working := m.run, m.run, &m.working
+	if t.firm {
+		inside, working = context.WithoutCancel(run), &m.finishing
+	}
+	ctx, cancel := context.WithCancelCause(logs.WithOutput(inside, t.wrote))
 	t.Output, t.cancel = logs.TaskOutput(ctx), cancel
 	// If t is dropped, m.run would hold on to ctx for good.
 	runtime.AddCleanup(t, func(cancel context.CancelCauseFunc) { cancel(nil) }, cancel)
 	t.start = func(fn func(context.Context) (string, error)) tea.Cmd {
 		return func() tea.Msg {
-			m.working.add(1) // before the look at ctx: who quits cancels that and then waits
-			defer m.working.add(-1)
-			text, err := "", ctx.Err() // it may have been stopped while it waited to begin
+			working.add(1) // before the look at the contexts: who quits cancels run and then waits
+			defer working.add(-1)
+			text, err := "", run.Err() // nothing begins after that, not even what must finish
+			if err == nil {
+				err = ctx.Err() // it may have been stopped while it waited to begin
+			}
 			if err == nil {
 				text, err = fn(ctx)
 			}
@@ -243,7 +271,7 @@ func (m *model[S]) runTask(tag, pending string, fn func(context.Context) (string
 		}
 	}
 	if pending != "" {
-		t.pending = pending
+		t.pending = m.wording(pending)
 		m.showPending()
 	}
 	return t.start(fn)
@@ -275,30 +303,42 @@ func (m *model[S]) onTask(msg taskMsg) tea.Cmd {
 
 // aftermath is what the end of a task opens and starts.
 type aftermath struct {
-	keys   int  // see task
-	typing bool // the user has pressed a key since that, and a moment ago: see popup.sudden
+	keys   int    // see task
+	typing bool   // the user has pressed a key since that, and a moment ago: see popup.sudden
+	label  string // of the job or the row
 }
 
 // endTask ends t and hands on its result. A pop-up that started it and has been closed
 // since is told last: the result of a save is what its OnSaved waits for, and it stands
 // whether or not anybody still looks.
 func (m *model[S]) endTask(t *task, message string, err error) tea.Cmd {
+	message, err = m.masked(message), m.maskErr(err)
 	if t.cancel != nil {
 		t.cancel(nil)
 	}
+	name := m.nameOf(t)
 	t.Ended, t.Err, t.Stopping = m.now(), err, false
 	m.tasks = slices.DeleteFunc(m.tasks, func(p weak.Pointer[task]) bool { return p.Value() == t })
 	m.remember(t)
-	m.after = &aftermath{keys: t.keys, typing: m.keys > t.keys && m.now().Sub(m.keyAt) < pause}
+	m.after = &aftermath{keys: t.keys, label: cmp.Or(m.known.Job(t.tag).Label, m.labelOf(t.row)), typing: m.keys > t.keys && m.now().Sub(m.keyAt) < pause}
 	defer func() { m.after = nil }()
+	switch {
+	case name == "":
+	case err == nil:
+		m.workEnded(name, "")
+	case errors.Is(err, ErrStopped):
+		m.away.last = ""
+	default:
+		m.workEnded(name, err.Error())
+	}
 
 	// Take its "working..." message off the footer, or that its row is still running,
 	// whoever handles the result, and show the next task's. A handler that has
 	// something to say replaces it.
-	itsRow := t.row != rowID{} && m.flashRow == t.row && !m.busy(t.row)
+	itsRow := m.flashRow != rowID{} && !m.busy(m.flashRow)
 	itsOwn := t.pending != "" && m.flash == t.pending && !m.flashBad
 	if itsRow || itsOwn {
-		m.flash, m.flashBad = "", false
+		m.setFlash("", false, 0)
 		m.showPending()
 	}
 
@@ -376,7 +416,7 @@ func (m *model[S]) showPending() {
 // busy reports whether a task holds row: one it started is yet to end.
 func (m *model[S]) busy(row rowID) bool {
 	for t := range m.underWay() {
-		if t.row == row {
+		if t.row.holds(row) {
 			return true
 		}
 	}
@@ -386,7 +426,7 @@ func (m *model[S]) busy(row rowID) bool {
 // progress is how far the task that holds row says it is.
 func (m *model[S]) progress(row rowID) (pct float64, known bool) {
 	for t := range m.underWay() {
-		if t.row == row {
+		if t.row.holds(row) {
 			if pct, known = t.Output.Percent(); known {
 				return pct, true
 			}
@@ -410,8 +450,10 @@ func (m *model[S]) actFor(row rowID) (done func()) {
 // which a Result hook finds still running, keeps its row busy.
 func (m *model[S]) release() {
 	for t := range m.underWay() {
-		if t.row == m.actor && t.token > m.actorAt {
-			t.row = rowID{}
+		for r := &t.row; r != nil && t.token > m.actorAt; r = r.by {
+			if *r == m.actor {
+				*r = rowID{}
+			}
 		}
 	}
 	m.actor = rowID{}
@@ -435,7 +477,7 @@ func (w *workers) add(n int) {
 	}
 }
 
-// wait returns when no function is running, or after limit.
+// wait returns when no function is running, or after limit unless that is 0.
 func (w *workers) wait(limit time.Duration) {
 	w.mu.Lock()
 	if w.n == 0 {
@@ -445,9 +487,13 @@ func (w *workers) wait(limit time.Duration) {
 	none := make(chan struct{})
 	w.none = none
 	w.mu.Unlock()
+	var late <-chan time.Time
+	if limit > 0 {
+		late = time.After(limit)
+	}
 	select {
 	case <-none:
-	case <-time.After(limit):
+	case <-late:
 	}
 }
 

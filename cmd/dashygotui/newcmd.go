@@ -20,9 +20,9 @@ import (
 )
 
 // kinds are what `new` can write, each with a template: the kinds of feature file; job
-// and setting, which are rows like an option; and map and steps, which are pieces of the
-// map. The elements of a subpage share the template of their plain kind.
-func kinds() []string { return append(guard.MapKinds(), "job", "setting", "map", "steps") }
+// and setting, which are rows like an option; table, which is a view; and map and steps, which
+// are pieces of the map. The elements of a subpage share the template of their plain kind.
+func kinds() []string { return append(guard.MapKinds(), "job", "setting", "table", "map", "steps") }
 
 // appKind is the one kind of `new` that is not a file: a whole dashboard.
 const appKind = "app"
@@ -91,6 +91,7 @@ func newCmd(args []string, stdout, stderr io.Writer) int {
 	}
 
 	f := feature{kind: kind, name: name, addons: packageName(addons),
+		inWindow:  slices.Contains([]string{"job", "setting", "table"}, kind) && subpageOf(addons, name) != "",
 		dashboard: dashboardImport(importPath, packageName(filepath.Dir(addons)))}
 	src, err := f.source()
 	if err != nil {
@@ -104,6 +105,9 @@ func newCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "wrote %s\n", target)
 	fmt.Fprintf(stdout, "Place it in %s, %s\n", filepath.Join(addons, guard.MapFile), f.placement())
+	if kind == "subpage" {
+		fmt.Fprintf(stdout, "What is inside is named after it: %s new setting %s_<name>, or job, table, subopt, subwidget, subview\n", command, name)
+	}
 	if _, err := os.Stat(filepath.Join(addons, guard.MapFile)); err != nil {
 		fmt.Fprintf(stdout, "(there is no %s yet: it is the map, with func Map() dashboard.Map; see dashygotui rules design)\n", guard.MapFile)
 	}
@@ -148,17 +152,24 @@ type feature struct {
 	kind, name string // storage_limit, as in the file's name
 	dashboard  string // how the file imports the dashboard package
 	addons     string // the name of the package the file joins; "" is addons
+	inWindow   bool   // a job, a setting or a table whose name says that it is inside a subpage's window
 }
 
 // file is the file's name. A job and a setting are rows like any other, so their file is
-// an option's, and a list of steps is a piece of the map.
+// an option's; a table is a view, and a list of steps is a piece of the map. Named after a
+// subpage, as <subpage>_<name>, the first three are elements of its window.
 func (f feature) file() string {
 	kind := f.kind
 	switch kind {
 	case "job", "setting":
 		kind = "opt"
+	case "table":
+		kind = "view"
 	case "steps":
 		kind = "map"
+	}
+	if f.inWindow {
+		kind = "sub" + kind
 	}
 	return f.name + "_" + kind + ".go"
 }
@@ -208,6 +219,9 @@ func (f feature) source() (string, error) {
 // placement says where the feature goes in the map, and how.
 func (f feature) placement() string {
 	v := f.value()
+	if f.inWindow {
+		return "in a panel inside its subpage's window: " + v
+	}
 	switch f.kind {
 	case "subpage":
 		return "in the Items of a panel, as a window: dashboard.Page{Row: " + v + ", Panels: ...}"
@@ -219,7 +233,7 @@ func (f feature) placement() string {
 		return "on its tab: Badge: " + lowerCamel(f.name) + "TabBadge, Session: " + lowerCamel(f.name) + "TabSession"
 	case "widget":
 		return "as a panel of a page: {Widget: " + v + "}"
-	case "view":
+	case "view", "table":
 		return "in the Items of a panel: " + v + " (or in Map.Views, opened by its ID)"
 	case "shortcut":
 		return "in Map.Shortcuts: " + v

@@ -42,6 +42,7 @@ func TestStatusBadge(t *testing.T) {
 		{"nothing to say but the tone", statusT{Tone: dashygotui.ToneGood}, "[✓]", "[+]"},
 		{"a tone with no mark and nothing to say", statusT{Tone: dashygotui.ToneInfo}, "", ""},
 		{"an error of several lines", statusT{Tone: dashygotui.ToneDanger, Text: "exit 1:\n\tno such file"}, "[✗ exit 1: no such file]", "[x exit 1: no such file]"},
+		{"what a command wrote", statusT{Tone: dashygotui.ToneDanger, Text: "\x1b[31mexit\x1b[0m 1\x07\x1bPq#0\x1b\\\u202e"}, "[✗ exit 1]", "[x exit 1]"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -169,6 +170,49 @@ func TestAStatusBeforeTheFirstPoll(t *testing.T) {
 // A long status on a narrow panel: the row keeps its mark, its label is not cut to make
 // room for more than a few words, and what is cut ends in the ellipsis, which never stands
 // alone.
+func TestALongBadgeOnANarrowPanel(t *testing.T) {
+	t.Parallel()
+	const name = "Who Can Connect" // 15 cells
+	says := func(s string) func(*ctx) string { return func(c *ctx) string { return c.Badge(s) } }
+	mark := func(c *ctx) string {
+		return c.StatusBadge(statusT{Tone: dashygotui.ToneGood, Text: "Everybody at home"})
+	}
+	for _, tt := range []struct {
+		cols     int // of the terminal: the row has 10 less after its number
+		row      option
+		uni, tty string
+	}{
+		{60, option{Badge: says("Everybody at home")}, name + " [Everybody at home]", name + " [Everybody at home]"},
+		{45, option{Badge: says("Everybody at home")}, name + " [Everybody at home]", name + " [Everybody at home]"}, // it just fits
+		{44, option{Badge: says("Everybody at home")}, name + " [Everybody at ho…]", name + " [Everybody at ho~]"},
+		{40, option{Badge: says("Everybody at home")}, name + " [Everybody a…]", name + " [Everybody a~]"},
+		{40, option{Badge: mark}, name + " [✓ Everybody…]", name + " [+ Everybody~]"},
+		{40, option{Note: "Everybody at home"}, name + " [Everybody a…]", name + " [Everybody a~]"},
+		{40, option{Badge: says("On")}, name + " [On]", name + " [On]"},
+		// The name goes on giving way when it is long itself, but keeps more than half.
+		{40, option{Label: "Who Can Connect From Afar", Badge: says("Everybody at home")}, "Who Can Connect … [Everybody…]", "Who Can Connect ~ [Everybody~]"},
+		{40, option{Label: "Who Can Connect From Far Away", Badge: says("On")}, "Who Can Connect From Far… [On]", "Who Can Connect From Far~ [On]"},
+		// What is not in brackets is cut as any text.
+		{40, option{Badge: func(*ctx) string { return "everybody at home" }}, name + " everybody at …", name + " everybody at ~"},
+	} {
+		for glyphs, want := range map[dashygotui.GlyphMode]string{dashygotui.GlyphsUnicode: tt.uni, dashygotui.GlyphsTTY: tt.tty} {
+			row := tt.row
+			row.Run = noop
+			if row.Label == "" {
+				row.Label = name
+			}
+			c := onePage(panelT{Title: "Rows", Items: []addonT{row}})
+			c.Glyphs = glyphs
+			d := dashtest.New(t, c, tt.cols, 12)
+			if line := rowWith(t, d, "[1]"); !strings.Contains(line, "[1] "+want+" ") {
+				t.Errorf("%d wide: the row is %q, want %q", tt.cols, line, want)
+			}
+			d.Press("?") // which has room for all of it
+			d.RequireContains(tt.row.Note, "[1]")
+		}
+	}
+}
+
 func TestALongStatusOnANarrowPanel(t *testing.T) {
 	t.Parallel()
 	const label, long = "Listen Address", "192.0.2.17 port 8080, not applied"

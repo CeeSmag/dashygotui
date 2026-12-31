@@ -304,8 +304,8 @@ func TestKeyLines(t *testing.T) {
 		mod := func() *modal.Notice[state] {
 			return &modal.Notice[state]{Title: "T", Lines: strings.Split(strings.Repeat("line\n", 60), "\n")}
 		}
-		open(t, mod()).RequireContains("┘ ↑↓ scroll • ", " more • [↵] return └")
-		openWith(t, vim, mod()).RequireContains("┘ w/s scroll • ", " more • [Ctrl+O] return └")
+		open(t, mod()).RequireContains("┘ ↑↓ scroll • [↵] return └")
+		openWith(t, vim, mod()).RequireContains("┘ w/s scroll • [Ctrl+O] return └")
 	})
 	t.Run("TTY mode draws the arrows from its own glyphs", func(t *testing.T) {
 		for popup, want := range map[string]string{

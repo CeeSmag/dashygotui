@@ -270,20 +270,16 @@ func TestDualWaveInTTYMode(t *testing.T) {
 
 func TestHeatStrip(t *testing.T) {
 	th := themes()["unicode"]
-	cold, hot := chart.HeatStrip(th, []float64{1}, 10, 1), chart.HeatStrip(th, []float64{10}, 10, 1)
-	if plain(cold) != "█" || plain(hot) != "█" {
-		t.Errorf("cells are solid blocks: %q %q", plain(cold), plain(hot))
+	if one, two := chart.HeatStrip(th, []float64{6}, 10, 1), chart.HeatStrip(th, []float64{7}, 10, 1); plain(one) != plain(two) || one == two {
+		t.Errorf("%q and %q must differ in colour alone: it shows more than the symbols do", one, two)
 	}
-	if cold == hot {
-		t.Error("cold and hot cells must differ in colour")
+	strip := plain(chart.HeatStrip(th, []float64{math.NaN(), 0, 0.01, 2.5, 2.6, 5, 5.1, 7.5, 7.6, 10, 99}, 10, 11))
+	if strip != "□□░░▒▒▓▓███" {
+		t.Errorf("strip = %q, want empty-meter cells for the gaps, and a weight that rises with the value", strip)
 	}
-	gap := chart.HeatStrip(th, []float64{math.NaN(), 0}, 10, 2)
-	if plain(gap) != "■■" {
-		t.Errorf("gaps draw as empty-meter cells, got %q", plain(gap))
-	}
-	tty := plain(chart.HeatStrip(themes()["ascii"], []float64{1, 4, 8, 10}, 10, 4))
-	if tty != ".=#%" {
-		t.Errorf("TTY strip = %q, want weight rising with the value", tty)
+	tty := plain(chart.HeatStrip(themes()["ascii"], []float64{0, 0.01, 1, 4, 8, 10}, 10, 6))
+	if tty != ".::=#%" {
+		t.Errorf("TTY strip = %q, want a gap, and a weight that rises with the value", tty)
 	}
 	for _, r := range tty {
 		if r > 0x7e {

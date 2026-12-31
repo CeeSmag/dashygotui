@@ -21,7 +21,8 @@ import (
 // Config describes a dashboard. Map is required; the rest have sensible
 // defaults.
 type Config[S any] struct {
-	// Title names the application in the header and the terminal window title.
+	// Title names the application in the header and the terminal window title. While work
+	// takes longer than a moment, that begins with how it goes: "13% Back Up Now - My App".
 	Title string
 
 	// Map is what the dashboard contains and where: its pages, their panels and
@@ -91,13 +92,17 @@ type Config[S any] struct {
 	// exit?" confirmation. Open that with [Context.PushModal]: the user may be typing
 	// something, which [Context.OpenModal] would throw away. Pressed again, the key opens
 	// it afresh, not twice. Return the command to run. It is not called while the
-	// terminal is too small to draw the dashboard: the key then quits. Optional.
+	// terminal is too small to draw the dashboard: the key then quits. A [Context.Quit]
+	// in it asks first while something is under way, as the key does without it. While that
+	// question is on screen the key is an answer to it, and this is not called. Optional.
 	OnForceQuit func(*Context[S]) tea.Cmd
 	// OnUnboundKey is called when a key on a page or in a view is not bound to
-	// anything (not a shortcut, hotkey, navigation key, digit jump, quit, or
-	// rate change). Return a non-empty string to show it as a footer hint, or
-	// "" to stay silent. Digits that match no option still show the built-in
-	// "No option" flash and do not call this. Optional.
+	// anything (not a shortcut, hotkey, navigation key, digit jump, quit, rate
+	// change, the help or the search). Return a non-empty string to show it as a footer
+	// hint, or "" to stay silent. Without it the hint says that the key does nothing here,
+	// and which ones are for help and to find something. Neither takes the place of an error
+	// in the footer. Digits that match no option still show the built-in "No option" flash
+	// and do not call this. Optional.
 	OnUnboundKey func(*Context[S], string) string
 
 	// Keys overrides the default key bindings. Unset bindings keep their
@@ -175,8 +180,8 @@ func New[S any](cfg Config[S]) (*Dashboard[S], error) {
 		errs = append(errs, err)
 	}
 	for _, s := range reg.shortcuts {
-		if keys.reserved(s.Key, s.Scope == ScopePages) {
-			errs = append(errs, fmt.Errorf("shortcut %q is reserved for navigation or a digit", s.Key))
+		if does := keys.reserved(s.Key, s.Scope == ScopePages); does != "" {
+			errs = append(errs, &AddonError{Site: mp.reg.shortcutKey[s.Key], Msg: fmt.Sprintf("shortcut %q is reserved: it %s", s.Key, does)})
 		}
 	}
 	hotkeys := make(map[string]Option[S])
@@ -184,8 +189,8 @@ func New[S any](cfg Config[S]) (*Dashboard[S], error) {
 		if o.hot.Key == "" {
 			continue
 		}
-		if keys.reserved(o.hot.Key, true) {
-			errs = append(errs, fmt.Errorf("option %q hotkey %q is reserved for navigation or a digit", o.Label, o.hot.Key))
+		if does := keys.reserved(o.hot.Key, true); does != "" {
+			errs = append(errs, &AddonError{Site: mp.reg.hotkeys[o.hot.Key], Msg: fmt.Sprintf("option %q hotkey %q is reserved: it %s", o.Label, o.hot.Key, does)})
 			continue
 		}
 		hotkeys[o.hot.Key] = o

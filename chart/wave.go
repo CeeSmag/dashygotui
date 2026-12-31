@@ -240,10 +240,13 @@ func paintCell(render func(...string) string, glyph rune) string {
 	return render(string(glyph))
 }
 
-// HeatStrip draws vals as one row w cells wide in which only colour (and, in TTY
-// mode, ramp weight) carries the value: a compact way to show many series
-// stacked, such as per-core load. Gaps draw as the theme's empty-meter glyph.
-// It returns "" when w is not positive.
+// heat are the cells of a [HeatStrip], by weight.
+const heat = "░▒▓█"
+
+// HeatStrip draws vals as one row w cells wide in which the colour of a cell
+// and, more coarsely, its weight carry the value: a compact way to show many
+// series stacked, such as per-core load. Gaps draw as the theme's empty-meter
+// glyph. It returns "" when w is not positive.
 func HeatStrip(th *theme.Theme, vals []float64, scale float64, w int) string {
 	if w <= 0 {
 		return ""
@@ -255,9 +258,9 @@ func HeatStrip(th *theme.Theme, vals []float64, scale float64, w int) string {
 		case !ok:
 			sb.WriteString(th.Track.Render(th.G.MeterEmpty))
 		case th.ASCII:
-			sb.WriteString(th.Gradient(f).Render(th.G.Ramp[rampLevel(f)]))
+			sb.WriteString(th.Gradient(f).Render(th.G.Ramp[max(rampLevel(f), 1)])) // the lowest looks like a gap
 		default:
-			sb.WriteString(th.Gradient(f).Render("█"))
+			sb.WriteString(th.Gradient(f).Render(string([]rune(heat)[rampLevel(f)/2])))
 		}
 	}
 	return sb.String()

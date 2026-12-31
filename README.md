@@ -22,7 +22,7 @@ go run .
 ```
 
 That is a running dashboard: live numbers, two actions, a saved setting and a window.
-Quit it with `q`. It is about 200 lines in ten files, and they are the ones to learn
+Quit it with `q`. It is about 250 lines in ten files, and they are the ones to learn
 from:
 
 | File | What to change there |
@@ -35,6 +35,10 @@ from:
 (In a folder that has Go code already there is no `main.go`; the command prints how to
 open the dashboard from yours.)
 
+To start from a copy of the library on your disk, without a network or before a release, run
+`go mod init myapp`, `go mod edit -replace=github.com/CeeSmag/dashygotui=../dashygotui` and
+`go get -tool github.com/CeeSmag/dashygotui/cmd/dashygotui`, and then `go tool dashygotui new app`.
+
 Add a feature. The command writes its file and prints the line to add to the map:
 
 | Command | What it adds |
@@ -44,6 +48,7 @@ Add a feature. The command writes its file and prints the line to add to the map
 | `go tool dashygotui new setting notify` | a row that is a saved setting |
 | `go tool dashygotui new widget network` | a panel that shows something |
 | `go tool dashygotui new view history` | a full screen, opened from a row |
+| `go tool dashygotui new table users` | a list of things in columns, opened from a row |
 | `go tool dashygotui new subpage tools` | a window with panels of its own |
 | `go tool dashygotui new steps setup` | things to be done in order, and a window that leads through them |
 
@@ -66,6 +71,7 @@ A feature is a value in a file of its own. This is one of the starter's two acti
 // dashboard/addons/free_memory_opt.go
 var freeMemoryOpt = dashboard.Option{
 	Label: "Free Memory",
+	Help:  "Gives memory that is not needed any more back to the computer. Nothing is lost.",
 	Run: func(c *dashboard.Ctx) tea.Cmd {
 		return c.RunTask("free_memory", "Freeing memory...", func(context.Context) (string, error) {
 			debug.FreeOSMemory()
@@ -82,7 +88,7 @@ And this is its map, the only file that places anything:
 func Map() dashboard.Map {
 	return dashboard.Map{
 		Pages: []dashboard.Page{
-			{Title: "Overview", Panels: []dashboard.Panel{
+			{Title: "Overview", Help: "How this program is doing, and a few things to try.", Panels: []dashboard.Panel{
 				{Widget: processWidget},
 				{Title: "Actions", Items: []dashboard.Addon{
 					helloOpt,
@@ -110,10 +116,13 @@ map directly, with no file.
 
 ## What you get
 
-- **Pages, panels and widgets** laid out automatically (1 to N panels, graceful
-  stacking on narrow terminals, never overflowing at any size).
+- **Pages, panels and widgets** laid out automatically: 1 to N panels, stacked on
+  narrow terminals, and scrolled with PgUp and PgDn when they need more room than there is.
 - **Numbered options**, numbered by their place in the map: type a number
   anywhere to jump to that option, even on another page.
+- **Tables**: a list of things in columns that fit any width. The user finds in it, opens a
+  thing for all of it and for what can be done with it, and never loses their place while the
+  list changes.
 - **Windows**: a plain option opens a page of panels of its own, which the map
   fills.
 - **Modals**: edit, confirm, type-the-word, notice, choice list, slider
@@ -130,6 +139,15 @@ map directly, with no file.
   there. The same list serves later as a check-up.
 - **Keys**: option hotkeys, global shortcuts (including `ctrl+` combinations that
   work over pop-ups), and an overridable force-quit.
+- **Help** that writes itself: `?` says where the user is, what the highlighted row is for,
+  what Enter does with it, and every key that works there. A row's `Help` also stands below
+  the rows, where there is room. `/` finds any row, page or window by a few letters of its
+  name, and goes there. `!` shows again what the footer has said, and an error that came while
+  nobody was there stays marked until somebody has seen it.
+- **Leaving safely**: while something runs, `q` asks first whether to wait for its end or to
+  stop it. A `Job` can say that nothing may stop it halfway.
+- **Links**: a web address in a pop-up can be clicked on, and a `modal.Notice` or the last
+  screen of a guided setup shows it as a QR code for a phone, where there is room.
 - **Logs**: capture the standard logger and `slog`, and browse them newest first,
   scrollable, with category tabs you switch with a key you choose
   ([`logs`](logs/)).

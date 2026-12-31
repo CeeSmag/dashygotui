@@ -13,6 +13,7 @@ import (
 // Two panels above one.
 func viewsPage() dashboard.Page {
 	return dashboard.Page{ID: "views", Title: "Views & Hooks", ShortTitle: "View", TinyTitle: "V", Layout: dashygotui.LayoutTwoTopOneBottom,
+		Help: "Full screens to open, ways to get to another page, and what goes on in the background.",
 		Panels: []dashboard.Panel{
 			{Title: "Full-screen Views", Subtitle: "Esc, b or Backspace returns", Number: 50, Items: []dashboard.Addon{
 				// [50] a subpage: diagnostics_subpage.go opens it, diagnostics_map.go fills it.
@@ -32,6 +33,7 @@ func viewsPage() dashboard.Page {
 					},
 				}}, // [55]
 				practicePage(), // [56] practice_subpage.go opens it, practice_map.go fills it
+				backupsView,    // [57]
 			}},
 			{Title: "Navigation", Subtitle: "Context.GotoPage", Number: 60, Items: []dashboard.Addon{
 				gotoChartsOption, gotoThemeOption, gotoMonitorOption, // [60] to [62]

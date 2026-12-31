@@ -163,7 +163,7 @@ func TestTheWayToTheWindow(t *testing.T) {
 	d.Press("esc", "2", "enter", "1", "enter") // the window is a row of another window
 	m.during["Tools"] = func() { d.Press("esc") }
 	d.Press("enter")
-	requireFooter(t, d, "✗ Tools did not work. See Home > [2] Practice > [1] Lead Me.")
+	requireFooter(t, d, "✗ Tools did not work: no luck. See Home > [2] Practice > [1] Lead Me.")
 	d.Press("esc")
 	requireFooter(t, d, "See Home > [2] Practice > [1] Lead Me.")
 }

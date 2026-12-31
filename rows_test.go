@@ -1,7 +1,9 @@
 package dashygotui_test
 
 import (
+	"context"
 	"errors"
+	"regexp"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/CeeSmag/dashygotui"
 	"github.com/CeeSmag/dashygotui/dashtest"
+	"github.com/CeeSmag/dashygotui/logs"
 	"github.com/CeeSmag/dashygotui/modal"
 	"github.com/CeeSmag/dashygotui/stdaddons"
 )
@@ -424,6 +427,87 @@ func TestRunRowFromAThenAndAHook(t *testing.T) {
 	})
 }
 
+// A row that runs another one is busy with it: both show the spinner, how far it is, and that it is
+// still running when they are pressed again. So does a chain of them, and what the work starts in
+// its turn. When the other one is run by itself, or after the end of the row's own work, only that
+// is busy.
+func TestARowThatRunsAnotherIsBusyWithIt(t *testing.T) {
+	t.Parallel()
+	sure := func(*ctx) dashygotui.Modal[state] { return &modal.Confirm[state]{Title: "Sure?"} }
+	for name, tt := range map[string]struct {
+		start option // row 1
+		menu  func(c *ctx) tea.Cmd
+		keys  []string // to run it from row 2, or 3, or itself
+		busy  string   // the rows that are
+		after string   // those that are while what comes next is done
+	}{
+		"from the other":   {option{}, nil, []string{"2", "enter"}, "12", "12"},
+		"over two":         {option{}, nil, []string{"3", "enter"}, "123", "123"},
+		"by itself":        {option{}, nil, []string{"1", "enter"}, "1", "1"},
+		"after a question": {option{Ask: sure}, nil, []string{"2", "enter", "enter"}, "12", "12"},
+		"which opens more": {option{}, func(c *ctx) tea.Cmd {
+			cmd := c.RunRow("start")
+			c.PushModal(&modal.Notice[state]{Title: "Notes"})
+			return cmd
+		}, []string{"2", "enter", "esc"}, "1", "1"},
+		"at the end of work": {option{}, func(c *ctx) tea.Cmd {
+			return c.RunTask("before", "", ok, func(c *ctx, _ result) tea.Cmd { return c.RunRow("start") })
+		}, []string{"2", "enter"}, "1", "1"}, // its own is over
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var d *dashtest.Driver
+			looks := func(when, want string) {
+				t.Helper()
+				d.Tick()
+				busy := ""
+				for _, m := range regexp.MustCompile(`[^ ]\[(\d)\] `).FindAllStringSubmatch(d.Screen(), -1) {
+					busy += m[1]
+				}
+				if percents := strings.Count(d.Screen(), "[50%]"); busy != want || percents != len(want) {
+					t.Errorf("%s: rows %q are busy, and %d say how far it is, want %q\n%s", when, busy, percents, want, d.Screen())
+				}
+			}
+			ran := 0
+			half := func(when, want string) func(context.Context) (string, error) {
+				return func(run context.Context) (string, error) {
+					ran++
+					logs.TaskOutput(run).Progress(1, 2)
+					looks(when, want)
+					for _, row := range want {
+						d.Press(string(row), "enter")
+						d.RequireContains(" is still running.")
+					}
+					return "", nil
+				}
+			}
+			var pops []string // what a pop-up is in the way of is closed first
+			if strings.HasSuffix(name, "more") {
+				pops, tt.keys = []string{"esc"}, tt.keys[:2]
+			}
+			tt.start.ID, tt.start.Label = "start", "Start"
+			tt.start.Run = func(c *ctx) tea.Cmd {
+				first := half("at first", tt.busy)
+				return c.RunTask("first", "", func(run context.Context) (string, error) { d.Press(pops...); return first(run) },
+					func(c *ctx, _ result) tea.Cmd { return c.RunTask("then", "", half("then", tt.after)) })
+			}
+			menu := tt.menu
+			if menu == nil {
+				menu = runs("", "start").Run
+			}
+			d = dashtest.New(t, onePage(panelT{Title: "Rows", Items: []addonT{tt.start,
+				option{ID: "menu", Label: "Menu", Run: menu}, option{Label: "Menu of Menus", Run: runs("", "menu").Run}}}), 80, 24)
+			d.Press(tt.keys...)
+			if ran != 2 {
+				t.Errorf("%d works were done, want 2, each once", ran)
+			}
+			if d.Tick(); strings.Contains(d.Screen(), "[50%]") || strings.Contains(d.Screen(), "still running") {
+				t.Errorf("when all is over:\n%s", d.Screen())
+			}
+		})
+	}
+}
+
 // Two rows in two files that run each other must not run for ever.
 func TestRowsThatRunEachOther(t *testing.T) {
 	t.Parallel()
@@ -507,4 +591,169 @@ func (viewRow) Addons() []addonT {
 	v := textView("notes", "Notes")
 	v.Row.ID = "the notes"
 	return []addonT{v}
+}
+
+// The key that has brought the user to a window, a view or another page does nothing there for a
+// moment: pressed twice, or held down, it would open a row that they have not seen. This holds for
+// every way there.
+func TestTheKeyThatOpenedAScreenOpensNothingInIt(t *testing.T) {
+	const ms = time.Millisecond
+	window := func(id, label string, items ...addonT) pageT {
+		return pageT{ID: id, Row: option{Label: label}, Panels: []panelT{{Title: "In It", Items: items}}}
+	}
+	for name, way := range map[string]struct {
+		keys []string // the last one gets there
+		at   string   // the row that is highlighted there
+	}{
+		"a row":                    {[]string{"enter"}, "[1] Stop"},
+		"a row, by Space":          {[]string{"space"}, "[1] Stop"},
+		"a hotkey":                 {[]string{"w"}, "[1] Stop"},
+		"a shortcut":               {[]string{"g"}, "[1] Stop"},
+		"a pop-up that is closed":  {[]string{"2", "enter", "y"}, "[1] Stop"},
+		"a row that goes to a tab": {[]string{"3", "enter"}, "[10] Far"},
+		"a view that goes back":    {[]string{"4", "enter", "x"}, "[4] Card"},
+		"a window in a window":     {[]string{"w", "2", "enter"}, "[1] Deep"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var ran []string
+			last := way.keys[len(way.keys)-1]
+			// In each of these screens the key that led there would open the highlighted row.
+			does := func(label string) addonT {
+				return option{Label: label, Do: func(*ctx) { ran = append(ran, label) }}
+			}
+			card := textView("card", "Card")
+			card.OnEnter = func(*ctx) tea.Cmd { ran = append(ran, "card"); return nil }
+			card.Keys = func(c *ctx, msg tea.KeyPressMsg) (tea.Cmd, bool) {
+				if msg.String() != "x" {
+					return nil, false
+				}
+				c.Back()
+				return nil, true
+			}
+			c := cfg{Map: mapT{Pages: []pageT{
+				{Title: "Main", Panels: []panelT{{Title: "Rows", Items: []addonT{
+					hotkeyT{Key: "w", Item: window("window", "Window", does("Stop"), window("deep", "Deeper", does("Deep")))},
+					option{Label: "Asks", Modal: func(*ctx) dashygotui.Modal[state] {
+						return confirmPop("Go there?", func(c *ctx) tea.Cmd { return c.RunRow("window") })
+					}},
+					option{Label: "Go Far", Do: func(c *ctx) { c.GotoPage("far") }},
+					card,
+				}}}},
+				{ID: "far", Title: "Far", Panels: []panelT{{Title: "Rows", Number: 10, Items: []addonT{does("Far")}}}},
+			}, Shortcuts: []shortcutT{{Key: "g", Opens: "window"}}}}
+			if last == "x" || last == "y" { // w and g belong to the map
+				c.Keys.Select = bind("enter", "space", last)
+			}
+			start := func(again string, after ...time.Duration) *dashtest.Driver {
+				d := dashtest.New(t, c, 100, 30)
+				for _, k := range way.keys {
+					d.Advance(3 * time.Second)
+					d.Press(k)
+				}
+				d.RequireContains("❯ " + way.at)
+				ran = nil
+				for _, wait := range after {
+					d.Advance(wait)
+					d.Press(again)
+				}
+				return d
+			}
+			for how, after := range map[string][]time.Duration{
+				"twice": {200 * ms}, "a little later": {690 * ms}, "held down": {600 * ms, 50 * ms, 50 * ms, 50 * ms},
+			} {
+				d := start(last, after...)
+				if len(ran) > 0 {
+					t.Errorf("%s: ran %q", how, ran)
+				}
+				d.RequireContains("❯ "+way.at, "One moment: this has only just appeared.")
+			}
+			if last != "w" && last != "g" {
+				if start(last, 710*ms); len(ran) != 1 {
+					t.Errorf("after a pause: ran %q", ran)
+				}
+			}
+			other := map[bool]string{true: "space", false: "enter"}[last == "enter"]
+			if start(other, 50*ms); len(ran) != 1 {
+				t.Errorf("another key: ran %q", ran)
+			}
+		})
+	}
+}
+
+// What leads out, or on to the next page, is never held back: the same key twice is two steps.
+func TestKeysThatLeadOutAreNotHeldBack(t *testing.T) {
+	for _, out := range []string{"esc", "q", "b"} {
+		d := dashtest.New(t, cfg{Map: rowsMap()}, 120, 30)
+		for _, k := range []string{"3", "enter", "3", "enter"} {
+			d.Press(k)
+			d.Advance(time.Second)
+		}
+		d.RequireContains(" │ DNS │ ")
+		d.Press(out)
+		d.Advance(50 * time.Millisecond)
+		d.Press(out)
+		d.RequireContains("[● Main]", "❯ [3] Network")
+	}
+	d := dashtest.New(t, cfg{Map: rowsMap()}, 120, 30)
+	d.Advance(time.Second)
+	d.Press("tab")
+	d.Advance(50 * time.Millisecond)
+	d.Press("tab")
+	d.RequireContains("[● Main]")
+	d.Press("1") // the tab with [10] is shown, and the next digit counts
+	d.Advance(50 * time.Millisecond)
+	d.Press("0")
+	d.RequireContains("❯ [10] Update")
+
+	// Nor when a view takes the key itself.
+	m := mapT{Pages: []pageT{{Title: "Main", Panels: []panelT{{Title: "Rows", Items: []addonT{option{Label: "One", Opens: "one"}}}}}}}
+	for id, next := range map[string]string{"one": "two", "two": ""} {
+		v := textView(id, strings.ToUpper(id))
+		v.Keys = func(c *ctx, msg tea.KeyPressMsg) (tea.Cmd, bool) {
+			switch msg.String() {
+			case "esc":
+				c.Back()
+			case "n":
+				_ = c.OpenView(next)
+			default:
+				return nil, false
+			}
+			return nil, true
+		}
+		m.Views = append(m.Views, v)
+	}
+	d = dashtest.New(t, cfg{Map: m}, 120, 30)
+	d.Press("enter", "n")
+	d.RequireContains("the body of TWO")
+	for range 2 {
+		d.Advance(50 * time.Millisecond)
+		d.Press("esc")
+	}
+	d.RequireContains("❯ [1] One")
+}
+
+// A page that comes on screen by itself, one after the other say, takes the key that was pressed
+// last at once: that has not brought it.
+func TestAPageThatComesByItselfTakesEveryKey(t *testing.T) {
+	ran, turn := 0, false
+	page := func(id string, number int) pageT {
+		return pageT{ID: id, Title: id, Panels: []panelT{{Title: "Rows", Number: number, Items: []addonT{option{Label: "Count", Do: func(*ctx) { ran++ }}}}}}
+	}
+	d := dashtest.New(t, cfg{Map: mapT{Pages: []pageT{page("a", 10), page("b", 20)},
+		Hooks: []dashygotui.Hook[state]{{Tick: func(c *ctx, _ time.Time) tea.Cmd {
+			if turn {
+				c.GotoPage("b")
+			}
+			turn = false
+			return nil
+		}}}}}, 100, 30)
+	d.Press("enter")
+	turn = true
+	d.Advance(time.Second)
+	d.RequireContains("❯ [20] Count")
+	d.Advance(100 * time.Millisecond)
+	d.Press("enter")
+	if ran != 2 {
+		t.Errorf("Enter has worked %d times of 2", ran)
+	}
 }

@@ -9,4 +9,10 @@ type Where struct {
 	// Way is Context.RowRef for a text that stays while the user moves on: the whole way to
 	// the row, from the tab.
 	Way func(id string) string
+	// PopUps is how many pop-ups are open, as Context.ModalDepth is, but without the question
+	// whether to leave.
+	PopUps func() int
+	// Again has the pop-up on screen, or else the view, take the key that is being pressed for the
+	// one that opened it: pressed twice, or held down, it does nothing for a moment.
+	Again func()
 }

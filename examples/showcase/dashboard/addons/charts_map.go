@@ -9,6 +9,7 @@ import (
 // any rule; FallbackBelow is for the simple "narrower or shorter".
 func chartsPage() dashboard.Page {
 	return dashboard.Page{ID: "charts", Title: "Charts", ShortTitle: "Chrt", TinyTitle: "C", Layout: dashygotui.LayoutRows,
+		Help:     "Every way to draw numbers over time, side by side.",
 		Fallback: chartsSummary, FallbackWhen: chartsTooSmall,
 		Panels: []dashboard.Panel{
 			{Widget: chartAreaWidget},

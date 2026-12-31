@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -106,40 +107,44 @@ func (r *rawModel) screen() string { return dashtest.Plain(r.m.View().Content) }
 
 func TestPollPastItsDeadlineIsAFailureNotAFreeze(t *testing.T) {
 	t.Parallel()
-	release := make(chan struct{})
-	t.Cleanup(func() { close(release) })
-	var calls atomic.Int32 // the abandoned call and the next one run at the same time
-	c := baseConfig(collect.New[state]())
-	c.PollTimeout = 20 * time.Millisecond
-	c.Poll = func(context.Context) (state, error) {
-		if calls.Add(1) == 1 {
-			<-release // ignores its ctx: the dashboard must give up on it anyway
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		t.Cleanup(func() { close(release) })
+		var calls atomic.Int32 // the abandoned call and the next one run at the same time
+		c := baseConfig(collect.New[state]())
+		c.PollTimeout = 20 * time.Millisecond
+		c.Poll = func(context.Context) (state, error) {
+			if calls.Add(1) == 1 {
+				<-release // ignores its ctx: the dashboard must give up on it anyway
+			}
+			return state{Count: 7}, nil
 		}
-		return state{Count: 7}, nil
-	}
-	d := dashtest.New(t, c, 120, 30) // without a deadline this never returns
-	d.RequireContains("STALE", "poll failed: poll took longer than 20ms")
+		d := dashtest.New(t, c, 120, 30) // without a deadline this never returns
+		d.RequireContains("STALE", "poll failed: poll took longer than 20ms")
 
-	d.Tick() // the next poll is scheduled as usual and succeeds
-	d.RequireContains("LIVE 1s")
-	d.RequireAbsent("STALE")
+		d.Tick() // the next poll is scheduled as usual and succeeds
+		d.RequireContains("LIVE 1s")
+		d.RequireAbsent("STALE")
+	})
 }
 
 func TestPollTimeoutReachesThePollContext(t *testing.T) {
 	t.Parallel()
-	c := baseConfig(collect.New[state]())
-	c.PollTimeout = 20 * time.Millisecond
-	ended := make(chan error, 1)
-	c.Poll = func(ctx context.Context) (state, error) {
-		<-ctx.Done()
-		ended <- ctx.Err()
-		return state{}, ctx.Err()
-	}
-	d := dashtest.New(t, c, 120, 30)
-	if got := <-ended; !errors.Is(got, context.DeadlineExceeded) {
-		t.Fatalf("poll ctx ended with %v, want a deadline", got)
-	}
-	d.RequireContains("STALE")
+	synctest.Test(t, func(t *testing.T) {
+		c := baseConfig(collect.New[state]())
+		c.PollTimeout = 20 * time.Millisecond
+		ended := make(chan error, 1)
+		c.Poll = func(ctx context.Context) (state, error) {
+			<-ctx.Done()
+			ended <- ctx.Err()
+			return state{}, ctx.Err()
+		}
+		d := dashtest.New(t, c, 120, 30)
+		if got := <-ended; !errors.Is(got, context.DeadlineExceeded) {
+			t.Fatalf("poll ctx ended with %v, want a deadline", got)
+		}
+		d.RequireContains("STALE")
+	})
 }
 
 func TestPollErrorIsShownUntilAPollSucceeds(t *testing.T) {

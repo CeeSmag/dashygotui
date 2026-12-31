@@ -5,6 +5,8 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/CeeSmag/dashygotui/store"
 
@@ -27,7 +29,10 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	info, err := dashboard.Run(context.Background(), settings, addons.Map())
+	// Closing the terminal then ends the dashboard as leaving it does: work is told to stop.
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGHUP)
+	defer stop()
+	info, err := dashboard.Run(ctx, settings, addons.Map())
 	if err != nil {
 		return err
 	}

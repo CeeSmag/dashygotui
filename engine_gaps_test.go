@@ -228,8 +228,8 @@ func TestViewPanelFramesAScrollingBody(t *testing.T) {
 		t.Errorf("the body should start with a panel border, got %q", first)
 	}
 	last := sizes[len(sizes)-1]
-	if last.Cols != 80-4-1 || last.Rows != 20 { // border and padding, and a column for the scroll bar
-		t.Errorf("Body was given %+v, want the panel's inner size less the bar", last)
+	if last.Cols != 80-4 || last.Rows != 20 { // border and padding; the scroll bar is in the border
+		t.Errorf("Body was given %+v, want the panel's inner size", last)
 	}
 	d.Press("pgdown")
 	d.RequireContains("rows 20-39 of 100")

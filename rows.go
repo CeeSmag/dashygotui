@@ -101,7 +101,8 @@ func (d *Dashboard[S]) tab(id string) int {
 
 // RunRow runs another row as if the user had opened it, wherever it is: id is as in
 // [Context.RowRef]. The row asks its own Ask first, so do not ask before it. It is the row
-// that shows the spinner, and while its task runs it is not run again. With the ID of a tab,
+// that shows the spinner, and while its task runs it is not run again. A row whose Run calls
+// this is busy with it, and shows the same. With the ID of a tab,
 // or of a view that no row opens, it goes there. An id that nothing has is an error in the
 // footer.
 //
@@ -125,7 +126,11 @@ func (c *Context[S]) RunRow(id string) tea.Cmd {
 	// still the one this callback belongs to.
 	defer func(cb *callback[S]) { m.callback = cb }(m.callback)
 	m.callback = nil
-	return m.runRowAt(p.opt, rowID{view: p.view, number: p.opt.number})
+	row := rowID{view: p.view, number: p.opt.number}
+	if by := m.actor; by != (rowID{}) && m.after == nil { // a row whose own work has ended is free
+		row.by = &by
+	}
+	return m.runRowAt(p.opt, row)
 }
 
 // goTo shows the view or the tab called id, which no row opens.

@@ -373,7 +373,7 @@ func TestAfterARestart(t *testing.T) {
 	m := newMachine()
 	items := []addon{m.job("Tools"), m.job("Server"), m.job("Boot")}
 	d := m.start(t, items...)
-	m.during["Server"] = func() { d.Press("ctrl+q") }
+	m.during["Server"] = func() { d.Press("ctrl+q", "x") }
 	d.Press("enter")
 	ticks(d, 1)
 	if !d.Quit() {
@@ -508,7 +508,7 @@ func TestTheCursorStaysWhereTheUserPutIt(t *testing.T) {
 	m.during["Tools"] = func() { d.Press("end") }
 	d.Press("enter")
 	d.RequireContains("❯ [x] ✗ Server", "✗ Tools   failed")
-	requireFooter(t, d, "✗ Tools did not work.")
+	requireFooter(t, d, "✗ Tools did not work: no luck.")
 }
 
 func TestTheUserIsSomewhereElse(t *testing.T) {
@@ -527,7 +527,7 @@ func TestTheUserIsSomewhereElse(t *testing.T) {
 	m.requireDid(t, "Tools", "Server") // the work goes on
 	requireFooter(t, d, "✓ Server was done.")
 	ticks(d, 1)
-	requireFooter(t, d, "✗ Boot did not work. See Home > [1] Lead Me.")
+	requireFooter(t, d, "✗ Boot did not work: no luck. See Home > [1] Lead Me.")
 	d.RequireContains("A Note", "My no") // and the editor is as it was
 	d.Type("te")
 	d.RequireContains("My note")
@@ -729,5 +729,53 @@ func TestAListThatMakesNoSense(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("error = %v, want %q in it", err, want)
 		}
+	}
+}
+
+// The window says at its step why that has failed. Whoever is not there is told by the footer,
+// once for a step, and with the reason.
+func TestAStepThatFailsWhileNobodyLooks(t *testing.T) {
+	const day = 24 * time.Hour
+	m := newMachine()
+	d := m.start(t, m.job("Tools"), m.job("Server"))
+	d.Press("space", "home", "space") // of which nobody needs to read again
+	m.fails["Tools"] = "no luck"
+	m.during["Tools"] = func() { d.Advance(8 * time.Hour) }
+	d.Press("enter")
+	d.Advance(3 * day)
+	d.RequireContains("✗ no luck")
+	d.RequireAbsent("1 error")
+	d.Press("!")
+	d.RequireContains("1 went wrong", "Jan 01 20:00 ✗ Tools: no luck")
+	d.RequireAbsent("Move to it first", "Doing Tools")
+
+	d.Press("esc")
+	m.during["Tools"] = func() { d.Press("esc"); d.Advance(8 * time.Hour) }
+	d.Press("home", "enter")
+	d.Advance(3 * day)
+	requireFooter(t, d, "[!] 1 error")
+	d.Press("!")
+	d.RequireContains("1 went wrong", "❯ Jan 05 04:00 ✗ Tools did not work: no luck. See Home > [1] Lead Me. (2 times since Jan 01")
+	d.Press("esc")
+	d.RequireAbsent("1 error")
+
+	delete(m.fails, "Tools")
+	m.lame["Tools"] = true // it goes well and changes nothing, which is seen later
+	d.Press("1", "enter", "home", "enter", "esc")
+	ticks(d, 10)
+	d.Advance(day)
+	requireFooter(t, d, "[!] 1 error")
+	d.Press("!")
+	d.RequireContains("✗ Tools did not work: it ran without an error, but it still says: Not set.")
+}
+
+// What a status brings along is only text in the list.
+func TestAStatusIsOnlyText(t *testing.T) {
+	m := newMachine()
+	m.is["Tools"] = dashygotui.Status{Tone: dashygotui.ToneInfo, Text: "\x1b[8mversion\n\u202e2"}
+	d := m.start(t, m.job("Tools"), m.job("Server"))
+	d.RequireContains("version 2")
+	if raw := d.Raw(); strings.Contains(raw, "\x1b[8m") || strings.Contains(raw, "\u202e") {
+		t.Errorf("a command is on the screen:\n%q", raw)
 	}
 }

@@ -339,7 +339,7 @@ func TestNotice(t *testing.T) {
 	})
 	t.Run("long text scrolls", func(t *testing.T) {
 		d := open(t, &modal.Notice[state]{Title: "Log", Lines: long})
-		d.RequireContains("line number 00", "scroll", "more")
+		d.RequireContains("line number 00", "scroll", "rows 1-36 of 60")
 		d.RequireAbsent("line number 59")
 		d.Press("end")
 		d.RequireContains("line number 59")

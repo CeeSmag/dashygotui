@@ -10,7 +10,7 @@ import "github.com/CeeSmag/dashygotui/examples/showcase/dashboard"
 // Map is what the showcase's dashboard contains and where.
 func Map() dashboard.Map {
 	return dashboard.Map{
-		Shortcuts: []dashboard.Shortcut{refreshShortcut, stopShortcut, clearlogsShortcut, helpShortcut},
+		Shortcuts: []dashboard.Shortcut{refreshShortcut, stopShortcut, clearlogsShortcut},
 		Hooks:     []dashboard.Hook{alertHook, streamTick},
 		Pages:     []dashboard.Page{monitorPage(), chartsPage(), actionsPage(), popupsPage(), viewsPage(), themePage()},
 	}

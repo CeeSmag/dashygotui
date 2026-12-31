@@ -1,0 +1,34 @@
+package addons
+
+import (
+	"strconv"
+
+	"github.com/CeeSmag/dashygotui"
+
+	"example.com/yourapp/dashboard"
+)
+
+// A list of things in columns, a full screen opened from a row. Enter opens a thing: a pop-up
+// with all of it, and with what Keys says can be done with it. "/" finds in the list, and the
+// cursor stays on its thing while others come and go.
+//
+// The same Table is a panel of a page as well: dashboard.Widget{Title: ..., Table: ...}.
+var myFeatureTable = dashboard.View{
+	ID: "my_feature", Title: "My Feature",
+	Table: dashygotui.Table[dashboard.State, myFeatureThing]{
+		// Return what the state has already: s.Files, say. This runs after every key press.
+		Rows: func(dashboard.State) []myFeatureThing { return []myFeatureThing{{"One", 1}, {"Two", 2}} },
+		Key:  func(t myFeatureThing) string { return t.Name },
+		// The most important first: where there is no room the last are left out.
+		Columns: []dashygotui.Column[myFeatureThing]{
+			{Title: "Name", Text: func(t myFeatureThing) string { return t.Name }},
+			{Title: "Size", Right: true, Text: func(t myFeatureThing) string { return strconv.Itoa(t.Size) }},
+		},
+		Empty: "There is nothing here yet.",
+	},
+}
+
+type myFeatureThing struct {
+	Name string
+	Size int
+}
