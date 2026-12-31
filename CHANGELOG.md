@@ -5,7 +5,7 @@ All notable changes to this project are recorded here. The format follows
 [Semantic Versioning](https://semver.org/). Until 1.0, a minor version may change
 the API; each such change is listed under **Changed** or **Removed**.
 
-## [Unreleased]
+## [0.7.1] - 2026-12-31
 
 What CloudVault, the first application to move to 0.7.0, was missing. Applications on 0.7.0 compile and
 behave as before, but for the two faults under **Fixed** and what is under **Changed**.
