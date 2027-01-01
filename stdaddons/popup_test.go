@@ -753,7 +753,7 @@ func TestWhatNobodyMayReadOfAJob(t *testing.T) {
 	look := func(want ...string) {
 		t.Helper()
 		a.RequireContains(want...)
-		a.RequireAbsent(secret, turn)
+		a.RequireAbsent(secret, turn, "4rf7ujm8", "5tgb6yhn") // the last two are lines of a key
 	}
 	a = slowJob(t, shopJob{Pending: "Telling " + secret + turn + " to {row:job}..."}, func(a *jobApp, _ context.Context, out *logs.Output) error {
 		a.Advance(time.Second)
@@ -766,13 +766,22 @@ func TestWhatNobodyMayReadOfAJob(t *testing.T) {
 		a.Press("o")
 		look("Greet ***", "password=***")
 		a.Press("esc")
+		fmt.Fprint(out, "the key:\nBEGIN KEY\n  4rf7ujm8\n}\n5tgb6yhn\nEND KEY\nwas read {\n") // all of it
+		a.Tick()
+		look("was read {")
+		a.Press("o")
+		look("the key:", "was read {")
+		a.Press("esc")
+		fmt.Fprintln(out, "key=5tgb6yhn") // and one line by itself
+		a.Tick()
+		look("key=***")
 		return errFull
 	})
 	a.Press("ctrl+p", "esc") // an editor that hides it
 	a.Press("enter")
-	look("✗ Wait for ***", "password=***")
+	look("✗ Wait for ***", "key=***")
 	a.Press("y")
-	if strings.Contains(a.copied, secret) || !strings.Contains(a.copied, "password=***") {
+	if strings.Contains(a.copied, secret) || strings.Contains(a.copied, "5tgb6yhn") || !strings.Contains(a.copied, "password=***") {
 		t.Errorf("copied %q", a.copied)
 	}
 }

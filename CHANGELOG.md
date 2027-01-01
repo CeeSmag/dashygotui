@@ -55,7 +55,8 @@ What an application sees that changes nothing:
 - An error that a pop-up had shown to somebody who had opened it before the work failed still
   counted as one that nobody had seen.
 - **A secret that the dashboard knows** reads `***` in what a task has written as well, where the library
-  shows or copies that: in the pop-up of a job and in the window of a list of steps.
+  shows or copies that: in the pop-up of a job and in the window of a list of steps. Of one with several
+  lines, such as a key, so does each line of four characters or more.
 - What a task writes has no marks any more that turn the direction of writing around, with which a line
   can be made to read as another.
 

@@ -130,6 +130,9 @@ func (d *Dashboard[S]) tab(id string) int {
 // or of a view that no row opens, it goes there. An id that nothing has is an error in the
 // footer.
 //
+// The pop-up of a slow stdaddons.Job opens where RunRow was called. An action that also leads to
+// another page or view goes there first, or none opens.
+//
 // It can be called from anywhere a command can be returned. From a pop-up that is still
 // open, a question or pop-up of the row comes over it, and a view, window or tab takes its
 // place. In a then function or a [Hook], where the user may be busy with something else, it

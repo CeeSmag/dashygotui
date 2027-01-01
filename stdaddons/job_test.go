@@ -77,7 +77,7 @@ func (a *jobApp) config(jobs ...dashygotui.Addon[shop]) dashygotui.Config[shop] 
 				{Key: "ctrl+b", Scope: dashygotui.ScopeEverywhere, Run: func(c *shopCtx) tea.Cmd { return c.RunRow("job") }},
 				{Key: "e", Modal: func(*shopCtx) dashygotui.Modal[shop] { return &modal.Edit[shop]{Title: "The Editor"} }},
 				{Key: "ctrl+p", Modal: func(*shopCtx) dashygotui.Modal[shop] {
-					return &modal.Edit[shop]{Title: "The Secret", Secret: true, Initial: "hunter22"}
+					return &modal.Edit[shop]{Title: "The Secret", Secret: true, Initial: "hunter22", Current: "BEGIN KEY\n  4rf7ujm8\n}\n5tgb6yhn\nEND KEY"}
 				}},
 			},
 			Hooks: []dashygotui.Hook[shop]{{

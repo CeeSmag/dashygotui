@@ -351,8 +351,10 @@ What the row shows:
 - **A `Secret`** never. The badge says `[set]`, the editor starts empty, and where the
   application names the value in a message or an error, `***` stands there: from `Save`, from
   `OnChange`, from a task or the poll, before and after it is changed. Of one with fewer than four
-  characters the whole word reads `***`, since it may be a part of any word. What a task writes to
-  its output is shown as it comes, so do not write one there.
+  characters the whole word reads `***`, since it may be a part of any word. Of one with several lines,
+  such as a key, each line of four characters or more reads `***` by itself too. The same goes for what
+  a task writes to its output, where the library shows or copies that. A script, and a view of your own
+  that draws the `Output`, have it as it was written, so better do not write one there.
 
 Hidden is not encrypted. A `Secret` with a `Key` is written to the settings file as it was
 typed; the file can be read by its owner only (mode 0600), and by whatever backs it up. Give a
