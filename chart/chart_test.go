@@ -62,6 +62,58 @@ func TestAMeterIsReadWithoutColour(t *testing.T) {
 	}
 }
 
+func TestProgress(t *testing.T) {
+	const step = 100 * time.Millisecond
+	uni, tty := theme.New(theme.Default(), false), theme.New(theme.Console(), true)
+	tests := []struct {
+		name  string
+		th    *theme.Theme
+		pct   float64
+		known bool
+		at    time.Duration
+		w     int
+		want  string
+	}{
+		{name: "none yet", th: uni, known: true, w: 8, want: "[□□□□□□□□]"},
+		{name: "half", th: uni, pct: 50, known: true, at: 99 * step, w: 8, want: "[■■■■□□□□]"},
+		{name: "all", th: tty, pct: 100, known: true, w: 8, want: "[########]"},
+		{name: "more than all", th: tty, pct: 1e9, known: true, w: 2, want: "[##]"},
+		{name: "no number", th: tty, pct: math.NaN(), known: true, w: 2, want: "[..]"},
+		{name: "nobody knows", th: uni, pct: 50, w: 8, want: "[■■□□□□□□]"},
+		{name: "a moment later", th: uni, at: step - 1, w: 8, want: "[■■□□□□□□]"},
+		{name: "a cell further", th: uni, at: step, w: 8, want: "[□■■□□□□□]"},
+		{name: "at the other end", th: tty, at: 6 * step, w: 8, want: "[......##]"},
+		{name: "on its way back", th: tty, at: 7 * step, w: 8, want: "[.....##.]"},
+		{name: "back again", th: tty, at: 12 * step, w: 8, want: "[##......]"},
+		{name: "days later", th: tty, at: 48*time.Hour + step, w: 8, want: "[.##.....]"},
+		{name: "before it began", th: tty, at: -step, w: 8, want: "[.##.....]"},
+		{name: "two cells", th: tty, at: step, w: 2, want: "[.#]"},
+		{name: "one cell", th: tty, at: step, w: 1, want: "[#]"},
+		{name: "no cell", th: uni, at: step, want: "[]"},
+		{name: "less than none", th: uni, pct: 50, known: true, w: -3, want: "[]"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := plain(chart.Progress(tt.th, tt.pct, tt.known, tt.at, tt.w)); got != tt.want {
+				t.Errorf("Progress() = %s, want %s", got, tt.want)
+			}
+		})
+	}
+}
+
+// A meter that turns red as it fills says that something is running out. Work that is nearly done
+// does not.
+func TestProgressHasOneColour(t *testing.T) {
+	th := theme.New(theme.Default(), false)
+	full, cell := chart.Progress(th, 100, true, 0, 20), th.Cyan.Render(th.G.MeterFill)
+	if n := strings.Count(full, cell); n != 20 {
+		t.Errorf("%d of 20 cells have the colour of the theme: %q", n, full)
+	}
+	if moving := chart.Progress(th, 0, false, 0, 20); strings.Count(moving, cell) != 5 {
+		t.Errorf("the piece that moves looks different: %q", moving)
+	}
+}
+
 func TestMeterWidthHelper(t *testing.T) {
 	tests := []struct{ inner, want int }{{0, 4}, {20, 4}, {32, 4}, {40, 12}, {88, 60}, {500, 60}}
 	for _, tt := range tests {

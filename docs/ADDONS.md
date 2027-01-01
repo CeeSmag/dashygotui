@@ -590,8 +590,9 @@ background, so it can take its time to find out whether the password is needed.
 **What a task writes** to `logs.TaskOutput(ctx)` can be seen while it runs and
 afterwards. That is an `io.Writer`, for a command's output; it keeps the newest 5000 lines
 and drops colours and every other escape sequence. Its `Progress(done, total)` says how
-far the work is, which the task's row shows as `[63%]`. `c.Task(tag)` returns when the task
-began and ended, why it failed, and its `Output`; ask again on every frame.
+far the work is, which the task's row shows as `[63%]`, and its `Step(name, next...)` which part of
+it is under way and what comes after that. `c.Task(tag)` returns when the task began and ended, why
+it failed, and its `Output`; ask again on every frame.
 
 **Stopping.** `c.StopTask(tag)` cancels the `ctx` of `fn`, as quitting does. The task ends
 when `fn` returns, not before, so pass `ctx` on to everything that waits. Its error is then

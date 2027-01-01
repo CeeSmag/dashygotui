@@ -84,6 +84,7 @@ chart: func NewDualStream(topLabel, bottomLabel string, o StreamOpts) *DualStrea
 chart: func NewSeries(keep time.Duration) *Series
 chart: func NewStream(o StreamOpts) *Stream
 chart: func NewWaveScaler(o ScalerOpts) *WaveScaler
+chart: func Progress(th *theme.Theme, pct float64, known bool, at time.Duration, w int) string
 chart: func Resample(samples []Sample, end time.Time, window, hold time.Duration, n int) []float64
 chart: func SampleHistory(hist []float64, count int) []float64
 chart: func Slider(th *theme.Theme, val, minVal, maxVal, maxWidth int) string
@@ -506,6 +507,8 @@ logs: func (l Level) String() string
 logs: func (o *Output) Lines() []string
 logs: func (o *Output) Percent() (pct float64, known bool)
 logs: func (o *Output) Progress(done, total int64)
+logs: func (o *Output) Step(name string, next ...string)
+logs: func (o *Output) Steps() (names []string, at int)
 logs: func (o *Output) Write(p []byte) (int, error)
 logs: func (s *Scoped) Add(level Level, text string)
 logs: func (s *Scoped) Divert(l *log.Logger) (restore func())

@@ -5,6 +5,17 @@ All notable changes to this project are recorded here. The format follows
 [Semantic Versioning](https://semver.org/). Until 1.0, a minor version may change
 the API; each such change is listed under **Changed** or **Removed**.
 
+## [0.8.0] - Unreleased
+
+### Added
+
+- **`logs.Output.Step`** names the step that the work is at, and those to come:
+  `logs.TaskOutput(ctx).Step("Download", "Check", "Restart")`. Each name is also a line of the output.
+  **`Steps`** returns them.
+- **`chart.Progress`**: a bar that fills while it is known how far the work is, and in which a piece
+  moves to and fro otherwise. It has one colour; a `chart.Meter` turns red as it fills, which is for
+  what can run out.
+
 ## [0.7.1] - 2026-12-31
 
 What CloudVault, the first application to move to 0.7.0, was missing. Applications on 0.7.0 compile and

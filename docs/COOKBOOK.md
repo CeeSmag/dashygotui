@@ -441,8 +441,10 @@ widget of your own asks for the task by its tag on every frame, while it runs an
 afterwards:
 
 ```go
-t := c.Task("backup")     // t.Running(), t.Began, t.Ended, t.Err
-lines := t.Output.Lines() // the newest last
+t := c.Task("backup")          // t.Running(), t.Began, t.Ended, t.Err
+lines := t.Output.Lines()      // the newest last
+pct, known := t.Output.Percent()
+bar := chart.Progress(c.Theme(), pct, known, c.Now().Sub(t.Began), 30)
 ```
 
 `c.StopTask("backup")` stops it. The task of a `Job` goes by `"job."` and the job's `ID`:

@@ -9,6 +9,8 @@ import (
 	"sync"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/CeeSmag/dashygotui/text"
 )
 
 // What an [Output] keeps at most: enough for a long installation, and a program that
@@ -17,6 +19,7 @@ const (
 	outputLines = 5000
 	outputBytes = 1 << 20
 	outputLine  = 4096
+	outputSteps = 1000
 )
 
 // Output keeps what a command or a long task writes, so a dashboard can show it while
@@ -29,7 +32,7 @@ const (
 // progress meters expect. A tab is four spaces, and what is not UTF-8 becomes U+FFFD.
 //
 // It keeps the newest 5000 lines, or fewer when they are more than a megabyte
-// together, and the first 4096 bytes of each.
+// together, and the first 4096 bytes of each. Of the steps it keeps the newest 1000.
 //
 // The zero value is ready to use, and it is safe for concurrent use.
 type Output struct {
@@ -39,6 +42,8 @@ type Output struct {
 	line        []byte   // the line being written, as it came
 	rewind      bool     // a carriage return came: the next character starts the line over
 	done, total int64
+	steps       []string  // those that have begun, and then those to come
+	begun       int       // how many have
 	tee         io.Writer // also gets everything as it came, see WithOutput; nil for none
 }
 
@@ -48,6 +53,12 @@ var _ io.Writer = (*Output)(nil)
 func (o *Output) Write(p []byte) (int, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	o.write(p)
+	return len(p), nil
+}
+
+// write is Write for who holds the lock.
+func (o *Output) write(p []byte) {
 	for _, b := range p {
 		switch {
 		case b == '\n':
@@ -63,7 +74,6 @@ func (o *Output) Write(p []byte) (int, error) {
 	if o.tee != nil {
 		_, _ = o.tee.Write(p) // a failure to show the output must not stop the work that writes it
 	}
-	return len(p), nil
 }
 
 // endLine files the line being written and lets go of the oldest that are too many.
@@ -95,8 +105,8 @@ func (o *Output) Lines() []string {
 	return lines
 }
 
-// Progress says how far the work is: done of total, in any unit. A total of 0 means
-// nobody knows, as before the first call.
+// Progress says how far the work is, or the step of it that is under way: done of total, in
+// any unit. A total of 0 means nobody knows, as before the first call.
 func (o *Output) Progress(done, total int64) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -111,6 +121,67 @@ func (o *Output) Percent() (pct float64, known bool) {
 		return 0, false
 	}
 	return min(max(100*float64(o.done)/float64(o.total), 0), 100), true
+}
+
+// Step says that the work goes on with the step of that name, and which steps come after it, as
+// far as that is known. The pop-up of a job shows them, each with its mark.
+//
+//	out := logs.TaskOutput(ctx)
+//	out.Step("Download version 2", "Check it", "Restart the server") // once, at the start
+//	out.Step("Check it")                                             // later, one at a time
+//
+// The step before it is done then, and what [Output.Progress] said of that is forgotten. A step to
+// come that is passed over is dropped, and a name that was not announced is put in at this point.
+// With next, those are the steps to come, whatever was announced before. The name is also written,
+// as a line of its own. To name the step that is under way once more begins nothing.
+func (o *Output) Step(name string, next ...string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if name = stepName(name); name == "" {
+		return
+	}
+	coming := slices.Clone(o.steps[o.begun:])
+	at := slices.Index(coming, name)
+	again := at < 0 && o.begun > 0 && o.steps[o.begun-1] == name
+	if coming = coming[at+1:]; len(next) > 0 {
+		coming = coming[:0]
+		for _, n := range next[:min(len(next), outputSteps-1)] {
+			if n = stepName(n); n != "" {
+				coming = append(coming, n)
+			}
+		}
+	}
+	if again {
+		o.begun-- // it takes its own place
+	}
+	o.steps = append(append(o.steps[:o.begun], name), coming...)
+	o.begun++
+	if over := len(o.steps) - outputSteps; over > 0 { // the oldest go, which are done
+		clear(o.steps[:over])
+		o.steps, o.begun = o.steps[over:], o.begun-over
+	}
+	if again {
+		return
+	}
+	o.done, o.total = 0, 0
+	if len(o.line) > 0 {
+		name = "\n" + name
+	}
+	o.write([]byte(name + "\n"))
+}
+
+// stepName is the name of a step as it may be drawn, on one line.
+func stepName(name string) string {
+	line := []byte(text.OneLine(name))
+	return clean(whole(line[:min(len(line), outputLine)]))
+}
+
+// Steps returns the steps that [Output.Step] has named, in order, and which of them is under way,
+// or was when the work ended; at is -1 when the work has named none.
+func (o *Output) Steps() (names []string, at int) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return slices.Clone(o.steps), o.begun - 1
 }
 
 // escape matches an escape sequence, or as much of one as there is before it breaks

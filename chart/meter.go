@@ -1,6 +1,6 @@
 // Package chart provides the small data-display primitives of a dashboard:
-// meters, sliders, choice rows, Braille graphs, time series and the adaptive
-// scaling that keeps a live graph readable.
+// meters, progress bars, sliders, choice rows, Braille graphs, time series and
+// the adaptive scaling that keeps a live graph readable.
 //
 // Functions that colour their output take a [theme.Theme]. Nothing here keeps
 // package-level state.
@@ -10,6 +10,9 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
+
+	"charm.land/lipgloss/v2"
 
 	"github.com/CeeSmag/dashygotui/text"
 	"github.com/CeeSmag/dashygotui/theme"
@@ -20,19 +23,46 @@ import (
 // Filled cells take their colour from their own position along the bar, which
 // is what makes a meter redden as it fills.
 func Meter(th *theme.Theme, pct float64, w int) string {
-	if w <= 0 {
-		return "[]"
+	return bar(th, 0, filled(pct, w), w, func(i int) lipgloss.Style { return th.Gradient(float64(i) / float64(w)) })
+}
+
+// Progress draws a bracketed bar for work that is under way, w cells wide inside the brackets, so
+// the result is w+2 cells. It is full up to pct, a percentage from 0 to 100, while that is known.
+// Otherwise a piece of it moves to and fro with at, the time the work has taken: a cell every tenth
+// of a second. It has one colour, unlike a [Meter]: work that is nearly done is no reason to worry.
+func Progress(th *theme.Theme, pct float64, known bool, at time.Duration, w int) string {
+	from, to := 0, filled(pct, w)
+	if !known {
+		piece := min(max(w/4, 1), w)
+		if way := w - piece; way > 0 {
+			from = int(at/(100*time.Millisecond)) % (2 * way)
+			if from = max(from, -from); from > way {
+				from = 2*way - from // on its way back
+			}
+		}
+		to = from + piece
 	}
+	return bar(th, from, to, w, func(int) lipgloss.Style { return th.Cyan })
+}
+
+// filled is how many of w cells pct percent are. NaN counts as 0.
+func filled(pct float64, w int) int {
 	if math.IsNaN(pct) {
 		pct = 0
 	}
-	frac := math.Max(0, math.Min(1, pct/100))
-	filled := int(frac*float64(w) + 0.5)
+	return int(math.Max(0, math.Min(1, pct/100))*float64(w) + 0.5)
+}
+
+// bar draws w cells in brackets, those from from up to to full and in the colour of their place.
+func bar(th *theme.Theme, from, to, w int, colour func(i int) lipgloss.Style) string {
+	if w <= 0 {
+		return "[]"
+	}
 	var sb strings.Builder
 	sb.WriteString(th.Border.Render("["))
 	for i := range w {
-		if i < filled {
-			sb.WriteString(th.Gradient(float64(i) / float64(w)).Render(th.G.MeterFill))
+		if from <= i && i < to {
+			sb.WriteString(colour(i).Render(th.G.MeterFill))
 			continue
 		}
 		sb.WriteString(th.Track.Render(th.G.MeterEmpty))

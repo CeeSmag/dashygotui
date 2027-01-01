@@ -30,7 +30,7 @@ is deleted is a compile error at its line in the map.
 | `text` | ANSI- and wide-character-aware width, truncation, padding, wrapping |
 | `theme` | `Palette`, the symbol sets (`Glyphs`) and the immutable `Theme` built from them |
 | `panel` | bordered panels, labelled rows (`Fields`), stacking, joining, overlay, header and footer fitting |
-| `chart` | meter, slider, waveforms (sparkline, bars, line trace, mirrored wave, heat strip, Braille), time series, adaptive wave scaler |
+| `chart` | meter, progress bar, slider, waveforms (sparkline, bars, line trace, mirrored wave, heat strip, Braille), time series, adaptive wave scaler |
 | `logs` | a bounded log `Buffer` (std `log` and `slog`) and a scrollable, newest-first `Viewer` |
 | `modal` | edit, confirm, typed, notice, choice, slider pop-ups |
 | `stdaddons` | opt-in addons: theme picker, spacing sliders, refresh rate, display mode, background, log view, the one-line settings `Toggle`, `Number`, `Pick`, `Text`, and `Job`, a row for work that takes a while |
