@@ -95,8 +95,8 @@ func (t *task) wants(err error) *RunFirst {
 // runFirst gives the command of first the terminal. The task goes on meanwhile: its row
 // is busy and its message stays up.
 func (m *model[S]) runFirst(t *task, first *RunFirst) tea.Cmd {
-	t.asked = true
-	if t.Stopping { // told to since it asked: do not ask the user for a password now
+	t.asked, t.settled = true, true // nothing opens while the command has the terminal
+	if t.Stopping {                 // told to since it asked: do not ask the user for a password now
 		return t.start(t.fn) // ends at once
 	}
 	return m.d.cfg.Exec(execCommand{first.Cmd}, func(err error) tea.Msg {
@@ -113,7 +113,7 @@ func (m *model[S]) afterFirst(msg firstDoneMsg) tea.Cmd {
 	case work == nil:
 		work = msg.task.fn
 	}
-	msg.task.Began = m.now() // not when the user was asked
+	msg.task.Began, msg.task.settled = m.now(), false // not when the user was asked
 	return msg.task.start(work)
 }
 

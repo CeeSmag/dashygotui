@@ -473,7 +473,7 @@ func TestAllItsOutput(t *testing.T) {
 	m.during["Tools"] = func() {
 		requireFooter(t, d, "[o] Output")
 		d.Press("o")
-		d.RequireContains("Working. You can close this", "output of Tools")
+		d.RequireContains("You can hide this", "output of Tools")
 		d.Press("x")
 		ticks(d, 1)
 	}

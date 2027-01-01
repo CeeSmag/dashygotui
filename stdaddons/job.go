@@ -16,20 +16,25 @@ import (
 
 // Job is a row that does something that takes a while: take a backup, install a
 // package, start a service. Opening the row starts the work, which runs in the
-// background; the row shows how far it is. Opening it again meanwhile shows what the
-// work writes, in a pop-up where x stops it, r does it again and y copies what it wrote.
+// background. When it takes longer than half a second a pop-up opens by itself and shows
+// its steps, how far it is and the end of what it writes: o shows all of that, and x stops
+// the work. The user can hide the pop-up. The row then shows how far the work is, and
+// opening it again brings the pop-up back, which stays until the user has seen how it ended.
 //
 //	var backupOpt = stdaddons.Job[dashboard.State]{
 //		Label: "Back Up Now",
 //		Work:  func(ctx context.Context, s dashboard.State) (string, error) { return s.Disk.BackUp(ctx) },
 //	}
 //
-// When the work fails, the pop-up opens by itself and says why. While another one is
-// open, the user is left alone: the footer and the row say that it failed, and opening
-// the row says why before it is tried again. A work that the user has stopped, or not
-// given the rights for, has not failed.
+// The pop-up does not open by itself over another one, for a user who is at the keys, or on
+// another page or window than the row's: the row and the footer say how the work goes, and
+// how it ended. Of work that is over sooner only the footer speaks, but when it fails the
+// pop-up always opens and says why, unless another one is open. The row then says that it
+// failed, and opening it says why before it is tried again. A work that the user has
+// stopped, or not given the rights for, has not failed.
 //
-// What the work writes to [logs.TaskOutput] is what the user sees. For work of a
+// What the work writes to [logs.TaskOutput], the steps it names there with
+// [logs.Output.Step] and how far it says it is, is what the user sees. For work of a
 // second or two that says nothing, an option's Run with
 // [dashygotui.Context.RunTask] is enough. How the work ended is not offered to the
 // Result hooks.
@@ -61,7 +66,8 @@ type Job[S any] struct {
 	// rights, or another reason why not. After that command comes Work, so a Then is not
 	// used, and Work cannot ask for a command of its own. Optional.
 	Rights func(ctx context.Context, s S) error
-	// Pending is the footer message meanwhile. It defaults to "Working: " and the Label.
+	// Pending is the footer message meanwhile, and what the pop-up says of work that names no
+	// steps. It defaults to "Working: " and the Label.
 	Pending string
 	// Work does the job, as the function of a [dashygotui.Context.RunTask] does. It
 	// must return when ctx is cancelled, because the user can stop it. It returns the
@@ -84,9 +90,12 @@ type Job[S any] struct {
 	MustFinish bool
 }
 
-// spec is the job for package job. A steps.List makes the same of it.
+// spec is the job for package job. A steps.List makes the same of it, but for the Row: the list has
+// a window of its own. Without an ID that is the tag, so that two jobs with one tag are a startup
+// error.
 func (j Job[S]) spec() job.Spec[S] {
-	return job.Spec[S]{Tag: job.Tag(j.ID, j.Label), Label: j.Label, Pending: cmp.Or(j.Pending, "Working: "+j.Label+"..."),
+	tag := job.Tag(j.ID, j.Label)
+	return job.Spec[S]{Tag: tag, Row: cmp.Or(j.ID, tag), Label: j.Label, Pending: cmp.Or(j.Pending, "Working: "+j.Label+"..."),
 		Changes: j.Changes, Ask: j.Ask, Rights: j.Rights, Work: j.Work, MustFinish: j.MustFinish, OnSuccess: j.OnSuccess}
 }
 
@@ -102,7 +111,7 @@ func (j Job[S]) Addons() []dashygotui.Addon[S] {
 	}
 	r := jobRow[S]{Job: j, spec: j.spec()}
 	return []dashygotui.Addon[S]{dashygotui.Option[S]{
-		ID:    r.id(),
+		ID:    r.spec.Row,
 		Label: j.Label, Help: j.Help, Status: j.Status,
 		Badge: r.badge, Ask: r.first, Run: r.run,
 	}}
@@ -113,10 +122,6 @@ type jobRow[S any] struct {
 	Job[S]
 	spec job.Spec[S]
 }
-
-// id is the row's ID. Without one of its own it is the tag, so that two jobs with one tag are a
-// startup error.
-func (j jobRow[S]) id() string { return cmp.Or(j.ID, j.spec.Tag) }
 
 // underWay reports whether the work is, or was until a moment ago: the row does not go
 // back to what Status said before it.
@@ -147,7 +152,7 @@ func (j jobRow[S]) does(c *dashygotui.Context[S]) string {
 
 // badge is how the job stands.
 func (j jobRow[S]) badge(c *dashygotui.Context[S]) string {
-	if row := dashygotui.Local[work.Row](c, j.id()); row.Does == nil {
+	if row := dashygotui.Local[work.Row](c, j.spec.Row); row.Does == nil {
 		row.Does = func() string { return j.does(c) }
 	}
 	t, st := c.Task(j.spec.Tag), j.status(c)
@@ -157,6 +162,9 @@ func (j jobRow[S]) badge(c *dashygotui.Context[S]) string {
 		st = dashygotui.Status{Tone: dashygotui.ToneWarn, Text: "stopping"}
 	case t.Running(), j.underWay(c) && c.Err() == nil: // while the polls fail there is nothing to wait for
 		st = dashygotui.Status{Tone: dashygotui.ToneInfo, Text: job.Gauge(c, t)}
+		if _, known := t.Output.Percent(); !known && t.Running() {
+			st.Text = strings.TrimSpace(work.Step(t.Output) + " " + st.Text)
+		}
 	case t.Err != nil && !stopped && !job.Refused(t.Err) && st.Tone != dashygotui.ToneGood:
 		st = dashygotui.Status{Tone: dashygotui.ToneDanger, Text: "failed"}
 	case j.Status != nil || t.Ended.IsZero() || job.Refused(t.Err): // what Status says, or nothing

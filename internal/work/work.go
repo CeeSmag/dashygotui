@@ -1,5 +1,6 @@
 // Package work is what the library's own addons tell the engine about the work they do, so
-// that it can name it to a user who wants to leave or looks somewhere else.
+// that it can name it to a user who wants to leave or looks somewhere else, and show it to one who
+// waits. How work that is under way is drawn, wherever that is, is here as well.
 package work
 
 import (
@@ -20,7 +21,8 @@ type Known struct {
 // Job is a task that the user knows by the name of its row.
 type Job struct {
 	Label      string
-	MustFinish bool // stopping it halfway leaves something broken
+	MustFinish bool   // stopping it halfway leaves something broken
+	Row        string // the ID of its row, which the engine opens again when it takes longer than Slow
 }
 
 // AddJob says what the tasks with that tag are, before one is started.
@@ -50,6 +52,10 @@ type Run struct {
 	Task  string    // the tag of the job that is being done
 	Needs string    // the step that waits for the user, if one does; nothing is under way then
 }
+
+// Slow is how long something may take before the user is shown unasked that it goes on. What is
+// over by then would only flicker.
+const Slow = 500 * time.Millisecond
 
 // AddRun says how to ask how a list stands. It is asked on the update loop.
 func (k *Known) AddRun(stands func() Run) { k.runs = append(k.runs, stands) }

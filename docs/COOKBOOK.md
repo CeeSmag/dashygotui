@@ -316,10 +316,35 @@ var backupOpt = stdaddons.Job[State]{Label: "Back Up Now",
 	Work: func(ctx context.Context, s State) (string, error) { return s.BackUp(ctx) }}
 ```
 
-The row shows `[63% 0:42]`. Opened again it shows what `BackUp` writes to
-`logs.TaskOutput(ctx)`, and x stops it there. When it fails, that opens by itself with the
-reason. Add a `Status` for a thing that is done or not, and `Changes` for what the user must
+When it takes longer than half a second a pop-up opens by itself: how far `BackUp` is, the last
+lines of what it writes to `logs.TaskOutput(ctx)`, all of them after o, and x to stop it. It stays
+until the user has seen how it ended. They can hide it: the row shows `[63% 0:42]`, and opens it
+again. Add a `Status` for a thing that is done or not, and `Changes` for what the user must
 know and accept first, or an `Ask` for a question of your own, such as a word to type out.
+
+## Show the steps of the work
+
+Say at the start what will be done, and then which of it you are at:
+
+```go
+func (s State) Update(ctx context.Context) (string, error) {
+	out := logs.TaskOutput(ctx)
+	out.Step("Download the new version", "Check it", "Restart the server") // all of them, once
+	if err := s.download(ctx, out.Progress); err != nil { // calls Progress(done, total): the bar fills
+		return "", err
+	}
+	out.Step("Check it") // nobody knows how long that takes: a piece of the bar moves to and fro
+	if err := s.check(ctx); err != nil {
+		return "", err
+	}
+	out.Step("Restart the server")
+	return "The new version is running.", s.restart(ctx)
+}
+```
+
+The pop-up of a `Job` marks what is done, what is under way and where it failed, and its row names
+the step: `[Restart the server 0:42]`. A step that is not needed is passed over by naming a later one, and one that
+was not announced is put in where it comes.
 
 ## Leave after an update
 
@@ -436,7 +461,7 @@ func (s State) BackUp(ctx context.Context) (string, error) {
 }
 ```
 
-The row shows `[63%]` by itself, and a `Job` shows the lines too. Another pop-up, view or
+The row shows `[63%]` by itself, and a `Job` shows the lines too, and a bar. Another pop-up, view or
 widget of your own asks for the task by its tag on every frame, while it runs and
 afterwards:
 
@@ -446,6 +471,8 @@ lines := t.Output.Lines()      // the newest last
 pct, known := t.Output.Percent()
 bar := chart.Progress(c.Theme(), pct, known, c.Now().Sub(t.Began), 30)
 ```
+
+A `chart.Meter` is for what can run out, such as a disk: it turns red as it fills.
 
 `c.StopTask("backup")` stops it. The task of a `Job` goes by `"job."` and the job's `ID`:
 `c.Task("job.backup")` for one with `ID: "backup"`. In a script the same function writes to the terminal:

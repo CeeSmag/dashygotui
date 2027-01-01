@@ -151,13 +151,17 @@ func TestAJobFromStartToEnd(t *testing.T) {
 		a.requirePopUp("Count", false) // opening the row starts it and no more
 		a.requireFooter("Working: Count...")
 		a.Advance(75 * time.Second)
+		a.requirePopUp("Count", true) // it takes longer, so its pop-up opens by itself
+		a.RequireContains("⠋ Working: Count...", "1:15", "You can hide this: the work goes on.", "[Esc] Hide", "[o] Details", "[x] Stop")
+		a.Press("esc")
+		a.requirePopUp("Count", false)
 		a.requireRow("Count", "[1:15]")
 		fmt.Fprintln(logs.TaskOutput(ctx), "one apple")
 		logs.TaskOutput(ctx).Progress(1, 4)
 		a.requireRow("Count", "[25% 1:15]")
 		a.Press("enter") // opened again it shows the work
 		a.requirePopUp("Count", true)
-		a.RequireContains("one apple", "25% 1:15", "[x] Stop", "[Esc] Close")
+		a.RequireContains("one apple", "] 25%", "┐ 1:15 ┌", "[x] Stop", "[Esc] Hide")
 		a.Press("esc")
 		a.requirePopUp("Count", false)
 		a.requireRow("Count", "[25% 1:15]") // it goes on
@@ -263,6 +267,7 @@ func TestAJobWaitsForTheStateToFollow(t *testing.T) {
 			}
 			a.open = true
 			a.Advance(3 * time.Second)
+			a.Press("esc") // its pop-up has opened by itself
 			a.polled = look
 			return "It is open.", nil
 		}})
@@ -676,9 +681,11 @@ func TestAJobThatFails(t *testing.T) {
 			}
 			a.requirePopUp("Copy", true)
 			a.Press("r")
-			a.RequireContains("✓ Copied.", "[r] Again")
+			a.RequireContains("✓ Copied.", "[Enter] OK")
 			a.RequireAbsent("It failed")
-			a.Press("esc")
+			a.Press("o")
+			a.RequireContains("✓ Copied.", "[r] Again")
+			a.Press("esc", "esc")
 			if want := map[bool]string{true: "[✓ done]", false: "[✓ Open]"}[status == nil]; a.row("Copy") != want {
 				t.Errorf("the row says %q, want %q", a.row("Copy"), want)
 			}
@@ -790,8 +797,8 @@ func TestAJobAfterWhichNoPollAnswers(t *testing.T) {
 	}
 	a.requireRow("Restart", "[✗ Closed]")
 	a.Press("enter") // it was done, so it is not done again unasked
-	a.RequireContains("✓ Done.", "[r] Again")
-	a.Press("esc")
+	a.RequireContains("✓ Done.", "[Enter] OK")
+	a.Press("enter")
 	down, a.open = nil, true
 	a.Notify()
 	a.requireRow("Restart", "[✓ Open]")
@@ -823,7 +830,7 @@ func TestAJobOverWhatTheUserTypes(t *testing.T) {
 			a.RequireContains("The Editor", "half a word")
 			fmt.Fprintln(logs.TaskOutput(ctx), "one photo")
 			a.Press("ctrl+b")
-			a.RequireContains("one photo", "[Esc] Back")
+			a.RequireContains("one photo", "[Esc] Hide")
 			a.Press("ctrl+b", "ctrl+b") // it is up already
 			a.Press("esc")
 			a.RequireAbsent("one photo")
@@ -906,12 +913,12 @@ func TestWhatAJobWritesIsReadWhole(t *testing.T) {
 		t.Parallel()
 		var a *jobApp
 		a = newJobApp(t, shopJob{Label: "Copy", Work: func(context.Context, shop) (string, error) {
-			a.Press("enter")
-			a.RequireContains("Working. You can close this: the work goes on.")
+			a.Press("enter", "o")
+			a.RequireContains("You can hide this: the work goes on.")
 			return "", nil
 		}})
 		a.Press("enter")
-		a.RequireAbsent("Working.")
+		a.RequireAbsent("the work goes on")
 	})
 	t.Run("a line wider than the pop-up", func(t *testing.T) {
 		t.Parallel()
@@ -920,7 +927,7 @@ func TestWhatAJobWritesIsReadWhole(t *testing.T) {
 			fmt.Fprintln(logs.TaskOutput(ctx), line)
 			return "", errFull
 		}})
-		a.Press("enter")
+		a.Press("enter", "o")
 		if got := regexp.MustCompile(`[^0-9a-z]`).ReplaceAllString(a.Screen(), ""); !strings.Contains(got, line) {
 			t.Errorf("it is cut short:\n%s", a.Screen())
 		}
@@ -929,7 +936,7 @@ func TestWhatAJobWritesIsReadWhole(t *testing.T) {
 		t.Parallel()
 		var a *jobApp
 		a = newJobApp(t, shopJob{Label: "Copy", Work: func(ctx context.Context, _ shop) (string, error) {
-			a.Press("enter")
+			a.Press("enter", "o")
 			for i := range 20000 {
 				fmt.Fprintf(logs.TaskOutput(ctx), "photo %d\n", i)
 			}
@@ -975,7 +982,7 @@ func boxRows(d *dashtest.Driver) int {
 	return slices.IndexFunc(d.Lines(), last.MatchString) - max(from, 0) - 1
 }
 
-// While it runs, the pop-up keeps rows for what is still to come. When it is over there is none.
+// While it runs, the details keep rows for what is still to come. When it is over there is none.
 func TestAJobsPopUpIsAsHighAsWhatItSays(t *testing.T) {
 	t.Parallel()
 	var a *jobApp
@@ -1000,7 +1007,7 @@ func TestAJobsPopUpIsAsHighAsWhatItSays(t *testing.T) {
 	if got := boxRows(a.Driver); got != 1 {
 		t.Errorf("a reason of one line has %d rows:\n%s", got, a.Screen())
 	}
-	a.Press("r")
+	a.Press("o", "r")
 	a.RequireContains("photo 1 ", "photo 9 ", "✓ Copied.")
 	if got := boxRows(a.Driver); got != 11 {
 		t.Errorf("9 lines, an empty one and the message have %d rows:\n%s", got, a.Screen())
@@ -1008,7 +1015,7 @@ func TestAJobsPopUpIsAsHighAsWhatItSays(t *testing.T) {
 }
 
 // However long the reason is, and wherever the user has scrolled to, the border says that it
-// failed.
+// failed: that of the pop-up, and after o that of the details.
 func TestTheBorderSaysThatAJobFailed(t *testing.T) {
 	t.Parallel()
 	for name, err := range map[string]error{"failed": errors.New(strings.Repeat("the disk is full, ", 20) + "END"), "well": nil} {
@@ -1020,9 +1027,11 @@ func TestTheBorderSaysThatAJobFailed(t *testing.T) {
 		}})
 		a.Resize(40, 10)
 		a.Press("enter")
-		a.RequireContains("END")
-		for _, key := range []string{"end", "home"} {
+		for _, key := range []string{"end", "home", "o", "home", "end"} {
 			a.Press(key)
+			if key == "end" || key == "o" {
+				a.RequireContains("END")
+			}
 			if top := a.Lines()[1]; strings.Contains(top, "✗ failed 0:00") != (err != nil) || !strings.Contains(top, "0:00") {
 				t.Errorf("%s, after %s the border says %q", name, key, top)
 			}
@@ -1043,7 +1052,7 @@ func TestAnAddressInAJobsPopUp(t *testing.T) {
 		}})
 		cfg.Glyphs = glyphs
 		a.Driver = dashtest.New(t, cfg, 100, 30)
-		a.Press("enter")
+		a.Press("enter", "o")
 		a.RequireContains("see " + one)
 		raw, n := a.Raw(), map[dashygotui.GlyphMode]int{dashygotui.GlyphsUnicode: 1}[glyphs]
 		if got := strings.Count(raw, ";"+one+"\a"); got != 2*n {
@@ -1103,7 +1112,7 @@ func TestCopyingWhatAJobWrote(t *testing.T) {
 	a.requireFooter("Copied, if your terminal allows it.")
 	a.Press("esc", "2", "enter")
 	a.copied = "before"
-	a.Press("y")
+	a.Press("o", "y")
 	if a.requireFooter("There is nothing to copy."); a.copied != "before" {
 		t.Errorf("copied %q, but there was nothing", a.copied)
 	}

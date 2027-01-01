@@ -398,7 +398,7 @@ func (l *state[S]) meter(c *dashygotui.Context[S], t dashygotui.Task, w int) str
 	case t.Stopping:
 		return th.Amber.Render("Stopping... This can take a moment.")
 	case known:
-		return chart.Meter(th, pct, min(max(w-14, 4), 40)) + " " + th.Cyan.Render(gauge)
+		return chart.Progress(th, pct, true, 0, min(max(w-14, 4), 40)) + " " + th.Cyan.Render(gauge)
 	}
 	return th.Cyan.Render(th.Spinner(c.Ticks()) + " " + gauge)
 }

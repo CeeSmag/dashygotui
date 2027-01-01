@@ -1,0 +1,425 @@
+package stdaddons_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/CeeSmag/dashygotui"
+	"github.com/CeeSmag/dashygotui/dashtest"
+	"github.com/CeeSmag/dashygotui/logs"
+	"github.com/CeeSmag/dashygotui/text"
+)
+
+const (
+	half  = 500 * time.Millisecond
+	tenth = 100 * time.Millisecond
+)
+
+// slowJob is a dashboard with one job, whose ID is "job" and whose work is during.
+func slowJob(t *testing.T, j shopJob, during func(a *jobApp, ctx context.Context, out *logs.Output) error) *jobApp {
+	t.Helper()
+	var a *jobApp
+	j.ID, j.Label = "job", "Update"
+	j.Work = func(ctx context.Context, _ shop) (string, error) {
+		return "All is new.", during(a, ctx, logs.TaskOutput(ctx))
+	}
+	a = newJobApp(t, j)
+	return a
+}
+
+// --- When it opens ---
+
+// A job that takes half a second shows itself, unless the user is somewhere else or at the keys by
+// then. That is settled once: nothing opens later under their hands.
+func TestWhenAJobShowsItself(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		in   func(shopJob) dashygotui.Addon[shop]
+		keys []string        // start it
+		then func(a *jobApp) // in the half second after that
+		open bool
+	}{
+		{name: "nothing happens", keys: []string{"enter"}, open: true},
+		{name: "RunRow on the same page", keys: []string{"ctrl+b"}, open: true},
+		{name: "a hotkey", in: func(j shopJob) dashygotui.Addon[shop] { return dashygotui.Hotkey[shop]{Key: "h", Item: j} }, keys: []string{"h"}, open: true},
+		{name: "in a window", in: inWindow, keys: []string{"enter", "enter"}, open: true},
+		{name: "in a window that is not open", in: inWindow, keys: []string{"ctrl+b"}},
+		{name: "over what the user types", keys: []string{"e", "ctrl+b"}},
+		{name: "a pop-up has opened", keys: []string{"enter"}, then: func(a *jobApp) { a.Press("e"); a.Advance(time.Minute) }},
+		{name: "the user moves", keys: []string{"enter"}, then: func(a *jobApp) { a.Press("down") }},
+		{name: "the user has hidden it", keys: []string{"enter"}, then: func(a *jobApp) { a.Press("enter"); a.requirePopUp("Update", true); a.Press("esc") }},
+		{name: "the user wants to leave", keys: []string{"enter"}, then: func(a *jobApp) { a.Press("q") }},
+		{name: "the user has moved long ago", keys: []string{"enter"}, then: func(a *jobApp) { a.Press("down"); a.Advance(time.Second) }, open: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var a *jobApp
+			j := once(t, shopJob{ID: "job", Label: "Update", Work: func(context.Context, shop) (string, error) {
+				if tt.then != nil {
+					tt.then(a)
+				} else {
+					a.Advance(half - 1)
+					a.requirePopUp("Update", false) // it may be over in a moment
+				}
+				a.Advance(half)
+				a.requirePopUp("Update", tt.open)
+				for a.Press("esc"); a.Contains("╭─┐ The Editor"); {
+					a.Press("esc")
+				}
+				a.Advance(time.Minute)
+				a.requirePopUp("Update", false) // hidden, or never there
+				return "", nil
+			}})
+			var item dashygotui.Addon[shop] = j
+			if tt.in != nil {
+				item = tt.in(j)
+			}
+			a = newJobApp(t, item)
+			a.Press(tt.keys...)
+			a.requirePopUp("Update", false) // that it went well is in the footer
+			a.requireFooter("✓ Update: done.")
+		})
+	}
+}
+
+// The compact view of a page has no rows, but it is the page of the job.
+func TestAJobShowsItselfOverTheCompactView(t *testing.T) {
+	t.Parallel()
+	a := &jobApp{t: t, polled: func() {}}
+	cfg := a.config(dashygotui.Hotkey[shop]{Key: "h", Item: shopJob{Label: "Update", Work: func(context.Context, shop) (string, error) {
+		a.RequireContains("so little room")
+		a.Advance(half)
+		a.requirePopUp("Update", true)
+		return "", nil
+	}}})
+	cfg.Map.Pages[0].FallbackWhen = func(dashygotui.Size) bool { return true }
+	cfg.Map.Pages[0].Fallback = func(*shopCtx, dashygotui.Size) []string { return []string{"so little room"} }
+	a.Driver = dashtest.New(t, cfg, 60, 20)
+	a.Press("h")
+}
+
+// While a command has the terminal nothing opens, and the time it took does not count.
+func TestAJobShowsItselfAfterThePassword(t *testing.T) {
+	t.Parallel()
+	a := slowJob(t, shopJob{Rights: func(context.Context, shop) error { return &dashygotui.RunFirst{Cmd: password()} }},
+		func(a *jobApp, _ context.Context, _ *logs.Output) error {
+			a.Advance(half - tenth)
+			a.requirePopUp("Update", false)
+			a.Advance(tenth)
+			a.requirePopUp("Update", true)
+			a.RequireContains("┐ 0:00 ┌")
+			return nil
+		})
+	a.Press("enter")
+	a.Advance(time.Minute)
+	a.requirePopUp("Update", false)
+	a.FinishExec(nil)
+	a.RequireContains("✓ All is new.", "[Enter] OK")
+}
+
+// One pop-up at a time: a second job says in its row how it goes.
+func TestASecondSlowJob(t *testing.T) {
+	t.Parallel()
+	var a *jobApp
+	a = newJobApp(t, shopJob{Label: "One", Work: func(context.Context, shop) (string, error) {
+		a.Press("2", "enter")
+		return "", nil
+	}}, shopJob{Label: "Two", Work: func(context.Context, shop) (string, error) {
+		a.Advance(time.Second)
+		a.requirePopUp("One", true)
+		a.requirePopUp("Two", false)
+		a.requireRow("Two", "[0:01]")
+		return "", nil
+	}})
+	a.Press("enter")
+}
+
+// No key is an answer to a pop-up that has only just opened by itself, but Esc.
+func TestAKeyForThePageDoesNotStopAJob(t *testing.T) {
+	t.Parallel()
+	a := slowJob(t, shopJob{}, func(a *jobApp, ctx context.Context, _ *logs.Output) error {
+		a.Advance(half)
+		a.Press("x")
+		a.requireFooter("One moment: this has only just appeared.")
+		if ctx.Err() != nil {
+			t.Error("x has stopped it")
+		}
+		a.Advance(time.Second)
+		a.Press("x")
+		a.RequireContains("Stopping. This can take a moment.")
+		a.RequireAbsent("[x]")
+		return ctx.Err()
+	})
+	a.Press("enter")
+	a.RequireContains("It was stopped before it was done.")
+}
+
+// --- What it says ---
+
+// requireBox fails unless the rows of the pop-up are want: the top border, the text and the keys.
+func (a *jobApp) requireBox(want ...string) {
+	a.t.Helper()
+	var got []string
+	edge := regexp.MustCompile(`^│ +([╭│╰].*[╮│╯■]) +[│■]$`)
+	for _, l := range a.Lines() {
+		if m := edge.FindStringSubmatch(l); m != nil {
+			got = append(got, strings.TrimRight(strings.Trim(m[1], "│╭╮╰╯─┐┘┌└ "), " "))
+		}
+	}
+	if !slices.Equal(got, want) {
+		a.t.Errorf("the pop-up says\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestTheStepsOfAJob(t *testing.T) {
+	t.Parallel()
+	bar := func(from, to int) string {
+		return "[" + strings.Repeat("□", from) + strings.Repeat("■", to-from) + strings.Repeat("□", 41-to) + "]"
+	}
+	const goesOn, keys = "You can hide this: the work goes on.", "[Esc] Hide [o] Details [x] Stop"
+	work := func(end func(a *jobApp, ctx context.Context) error) *jobApp {
+		a := slowJob(t, shopJob{}, func(a *jobApp, ctx context.Context, out *logs.Output) error {
+			out.Step("Download it", "Check it", "Start it", "Look at it")
+			fmt.Fprintln(out, "from the shop")
+			out.Progress(1, 4)
+			a.Advance(time.Second)
+			a.requireRow("Update", "[25% 0:01]")
+			a.requireBox("Update ┌───┐ step 1 of 4  0:01",
+				"⠋ Download it", "· Check it", "· Start it", "· Look at it", "from the shop", "", "", "", bar(0, 10)+" 25%", "", goesOn, keys)
+			out.Step("Start it") // there was nothing to check
+			a.Advance(200 * time.Millisecond)
+			a.requireRow("Update", "[Start it 0:01]")
+			a.requireBox("Update ┌───┐ step 2 of 3  0:01",
+				"✓ Download it", "⠹ Start it", "· Look at it", "", "", "", "", "", bar(12, 22), "", goesOn, keys)
+			for i := range 4 {
+				fmt.Fprintf(out, "part %d\n\n", i+1)
+			}
+			a.Tick()
+			a.requireBox("Update ┌───┐ step 2 of 3  0:01",
+				"✓ Download it", "⠹ Start it", "· Look at it", "part 2", "part 3", "part 4", "", "", bar(12, 22), "", goesOn, keys)
+			return end(a, ctx)
+		})
+		a.Press("enter")
+		return a
+	}
+	work(func(*jobApp, context.Context) error { return nil }).
+		requireBox("Update ┌───┐ 0:01", "✓ Download it", "✓ Start it", "", "✓ All is new.", "[Enter] OK [o] Details")
+	work(func(*jobApp, context.Context) error { return errFull }).
+		requireBox("Update ┌───┐ ✗ failed 0:01", "✓ Download it", "✗ Start it", "· Look at it", "part 2", "part 3", "part 4", "",
+			"✗ It failed: the disk is full", "[r] Try again [o] Details [y] Copy [Esc] Close")
+	work(func(a *jobApp, ctx context.Context) error { a.Press("x"); return ctx.Err() }).
+		requireBox("Update ┌───┐ 0:01", "✓ Download it", "- Start it", "· Look at it", "part 2", "part 3", "part 4", "",
+			"It was stopped before it was done.", "[r] Again [o] Details [y] Copy [Esc] Close")
+}
+
+// The box grows only when it must, and then not for each step.
+func TestTheHeightOfAJobsPopUp(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct {
+		named func(out *logs.Output, i int) // names step i of 9
+		tops  int                           // how many places its top border may have
+	}{
+		"no steps": {func(*logs.Output, int) {}, 1},
+		"announced": {func(out *logs.Output, i int) {
+			out.Step(nth(i), map[bool][]string{true: {nth(1), nth(2), nth(3), nth(4), nth(5), nth(6), nth(7), nth(8)}}[i == 0]...)
+		}, 1},
+		"not announced": {func(out *logs.Output, i int) { out.Step(nth(i)) }, 4},
+	} {
+		var tops []int
+		a := slowJob(t, shopJob{}, func(a *jobApp, _ context.Context, out *logs.Output) error {
+			for i := range 9 {
+				tt.named(out, i)
+				for line := range 5 {
+					a.Advance(time.Second)
+					top := slices.IndexFunc(a.Lines(), func(l string) bool { return strings.Contains(l, "╭─┐ Update ") })
+					if len(tops) == 0 || tops[len(tops)-1] != top {
+						tops = append(tops, top)
+					}
+					fmt.Fprintln(out, "line", line)
+				}
+			}
+			return nil
+		})
+		a.Resize(100, 40)
+		a.Press("enter")
+		if len(tops) > tt.tops || tops[0] < 0 {
+			t.Errorf("%s: the box began in the rows %v, want %d of them at most", name, tops, tt.tops)
+		}
+	}
+}
+
+func nth(i int) string { return fmt.Sprint("Step ", i+1) }
+
+// In a small window the step under way stays, and the bar, and the keys.
+func TestTheStepsOfAJobInASmallWindow(t *testing.T) {
+	t.Parallel()
+	a := slowJob(t, shopJob{}, func(a *jobApp, _ context.Context, out *logs.Output) error {
+		out.Step("Step 0", "Step 1", "Step 2", "Step 3", "Step 4", "Step 5", "Step 6", "Step 7", "Step 8")
+		for i := 1; i < 9; i++ {
+			out.Step(fmt.Sprint("Step ", i))
+			a.Advance(time.Second)
+			a.RequireContains(fmt.Sprint(" Step ", i, " "), fmt.Sprint("step ", i+1, " of 9"), "□]", "the work goes on.", "[Esc] Hide [o] [x] Stop")
+		}
+		return errors.New("it did not start, and nobody knows why: look at what it has written, and ask somebody who can help")
+	})
+	a.Resize(40, 10)
+	a.Press("enter")
+	a.RequireContains("✗ failed", "✗ It failed: it did not", "can help") // where the user reads on
+	a.Press("home")
+	a.RequireContains("✓ Step 0")
+	a.Press("end")
+	a.RequireContains("can help", "[r] Try again")
+}
+
+// --- Its keys ---
+
+// The result stays until the user has seen it: an Enter from before it came up does not count.
+func TestTheResultOfAJobStays(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct {
+		end    error
+		after  time.Duration
+		key    string
+		closes bool
+	}{
+		"Enter at once":              {nil, tenth, "enter", false},
+		"Enter a moment later":       {nil, 699 * time.Millisecond, "enter", false},
+		"Enter":                      {nil, 700 * time.Millisecond, "enter", true},
+		"Space at once":              {nil, tenth, "space", false},
+		"Esc at once":                {nil, tenth, "esc", true},
+		"Enter at once on a failure": {errFull, tenth, "enter", false},
+		"Enter on a failure":         {errFull, time.Hour, "enter", true},
+		"any other key":              {nil, time.Hour, "x", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			a := slowJob(t, shopJob{}, func(a *jobApp, _ context.Context, _ *logs.Output) error { a.Advance(time.Minute); return tt.end })
+			a.Press("enter")
+			a.requirePopUp("Update", true)
+			a.Advance(tt.after)
+			a.Press(tt.key)
+			a.requirePopUp("Update", !tt.closes)
+		})
+	}
+}
+
+// The details have all that the work wrote, with the names of the steps. o and Esc lead back.
+func TestTheDetailsOfAJob(t *testing.T) {
+	t.Parallel()
+	runs := 0
+	a := slowJob(t, shopJob{Pending: "Working on {row:job}..."}, func(a *jobApp, _ context.Context, out *logs.Output) error {
+		runs++
+		a.Advance(time.Second)
+		a.RequireContains("⠋ Working on [1] Update...")
+		out.Step("Load", "Start")
+		for i := range 9 {
+			fmt.Fprintln(out, "part", i+1)
+		}
+		for _, back := range []string{"o", "esc"} {
+			a.Press("o")
+			a.RequireContains("┐ step 1 of 2  0:01 ┌", "Load", "part 1 ", "part 9 ", "[x] Stop", "[Esc] Back")
+			a.Press(back)
+			a.RequireContains("⠋ Load", "part 9 ", "[Esc] Hide")
+			a.RequireAbsent("part 1 ")
+		}
+		a.Press("o")
+		return errFull
+	})
+	a.Press("enter")
+	a.RequireContains("part 1 ", "It failed: the disk is full", "[r] Try again", "[y] Copy")
+	a.Press("enter") // is nothing to accept
+	a.RequireContains("part 1 ")
+	a.Press("esc")
+	a.RequireContains("✗ Load", "[Esc] Close")
+	a.Press("esc")
+	a.Press("enter") // it has been read, in the details
+	if runs != 2 {
+		t.Errorf("run %d times, want 2", runs)
+	}
+}
+
+// --- The row ---
+
+func TestTheRowNamesTheStep(t *testing.T) {
+	t.Parallel()
+	a := slowJob(t, shopJob{Status: opened}, func(a *jobApp, _ context.Context, out *logs.Output) error {
+		a.Advance(42 * time.Second)
+		a.Press("esc")
+		a.requireRow("Update", "[0:42]")
+		out.Step("Restart your cloud")
+		a.requireRow("Update", "[Restart your cloud 0:42]")
+		out.Progress(63, 100)
+		a.requireRow("Update", "[63% 0:42]")
+		out.Progress(0, 0)
+		a.Resize(40, 20)
+		if row := a.row("Update"); !strings.HasPrefix(row, "[Restart") || !strings.HasSuffix(row, "…]") {
+			t.Errorf("with little room the row says %q, want it cut short", row)
+		}
+		return nil
+	})
+	a.Press("enter")
+}
+
+// --- Every size ---
+
+func TestTheStepsOfAJobAtEverySize(t *testing.T) {
+	t.Parallel()
+	for _, glyphs := range []dashygotui.GlyphMode{dashygotui.GlyphsUnicode, dashygotui.GlyphsTTY} {
+		a := &jobApp{t: t, polled: func() {}}
+		check := func(state string) {
+			t.Helper()
+			for _, cols := range []int{0, 1, 5, 30, 40, 41, 47, 60, 80, 300} {
+				for _, rows := range []int{0, 1, 4, 9, 10, 11, 12, 16, 24, 80} {
+					a.Resize(cols, rows)
+					lines := a.Lines()
+					if want := min(cols, 1) * rows; len(lines) != want {
+						t.Fatalf("%s at %dx%d: %d lines, want %d", state, cols, rows, len(lines), want)
+					}
+					for _, l := range lines {
+						if text.Width(l) != cols {
+							t.Fatalf("%s at %dx%d: a line of %d cells: %q", state, cols, rows, text.Width(l), l)
+						}
+						for _, r := range l {
+							if glyphs == dashygotui.GlyphsTTY && cols >= 40 && r > '~' && !strings.ContainsRune("─│┌┐└┘├┤┬┴┼░▒▓█", r) {
+								t.Fatalf("%s at %dx%d: %q is not for the console: %q", state, cols, rows, r, l)
+							}
+						}
+					}
+				}
+			}
+			a.Resize(60, 14)
+		}
+		for name, end := range map[string]error{"well": nil, "failed": errors.New(strings.Repeat("the disk is full, ", 30)), "stopped": dashygotui.ErrStopped} {
+			cfg := a.config(shopJob{Label: "Copy the photos of last summer to the other disk", Work: func(ctx context.Context, _ shop) (string, error) {
+				out := logs.TaskOutput(ctx)
+				a.Advance(time.Hour)
+				check("without steps")
+				for i := range 40 {
+					if out.Step(strings.Repeat("a long name ", 9), "Another", nth(i)); i%8 == 0 {
+						check("running")
+					}
+				}
+				fmt.Fprintln(out, strings.Repeat("a long line ", 30))
+				if glyphs == dashygotui.GlyphsUnicode {
+					fmt.Fprintln(out, strings.Repeat("長い行", 30))
+				}
+				out.Progress(1, 3)
+				check("written")
+				return strings.Repeat("All is well. ", 30), end
+			}})
+			cfg.Glyphs = glyphs
+			a.Driver = dashtest.New(t, cfg, 60, 14)
+			a.Press("enter")
+			a.RequireContains("[o] Details")
+			check(name)
+		}
+	}
+}

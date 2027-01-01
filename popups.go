@@ -96,7 +96,8 @@ type popup[S any] struct {
 	by     opener
 	sudden bool   // it came while the user was at the keys, who have not paused since
 	self   bool   // it came by itself, and not at a key press: see hasty
-	update uint64 // the Update that opened it
+	moves  string // the tag of the task that it shows with something that moves, see [model.follow]
+	update uint64 // the Update that opened it, or that it turned to something else in
 
 	// The key pressed last before it opened, until that is pressed again and means it, see
 	// early. When it opened, and when that key last came.

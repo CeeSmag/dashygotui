@@ -225,8 +225,8 @@ func TestLogViewKeepsItsKeys(t *testing.T) {
 	d.RequireContains("[web]")
 }
 
-// The pop-up of a job begins with eight rows and does not climb with every line. When the job
-// is over it says how, also on a small terminal, and where the text had filled all rows. How high
+// The details of a job begin with eight rows and do not climb with every line. When the job
+// is over they say how, also on a small terminal, and where the text had filled all rows. How high
 // it is then: see TestAJobsPopUpIsAsHighAsWhatItSays.
 func TestAJobsPopUpSaysHowItEnded(t *testing.T) {
 	for _, size := range [][2]int{{40, 10}, {60, 12}, {80, 24}, {100, 40}} {
@@ -251,15 +251,15 @@ func TestAJobsPopUpSaysHowItEnded(t *testing.T) {
 						}
 					}
 					cfg := pickerConfig("xterm", stdaddons.Job[state]{Label: "Back Up", Work: func(ctx context.Context, _ state) (string, error) {
-						d.Press("enter") // the row again, which opens the pop-up
+						d.Press("enter", "o") // the row again, which opens the pop-up, and the details
 						top()
-						d.RequireContains("Working. You can close this", "[x] Stop")
+						d.RequireContains("You can hide this", "[x] Stop")
 						for i := range written {
 							fmt.Fprintf(logs.TaskOutput(ctx), "copying %d\n", i+1)
 							d.Tick()
 							top()
 						}
-						d.RequireContains("work goes on")
+						d.RequireContains("the work goes")
 						return end.said, end.err
 					}})
 					d = dashtest.New(t, cfg, size[0], size[1])
@@ -270,6 +270,9 @@ func TestAJobsPopUpSaysHowItEnded(t *testing.T) {
 					if len(tops) > most || written == 0 && len(tops) != 1 {
 						t.Errorf("the box began in the rows %v: it moved more often than %d times", tops, most-1)
 					}
+					fits(t, d, size[0])
+					d.Press("esc") // the pop-up beneath says it too
+					d.RequireContains(end.want[0], "[o]")
 					fits(t, d, size[0])
 				})
 			}

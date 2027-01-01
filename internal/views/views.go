@@ -17,4 +17,10 @@ type Where struct {
 	// Again has the pop-up on screen, or else the view, take the key that is being pressed for the
 	// one that opened it: pressed twice, or held down, it does nothing for a moment.
 	Again func()
+	// Anew says that the pop-up on screen has just turned to something else, such as how work has
+	// ended. Unless a key has done that, it counts as one that has opened by itself now.
+	Anew func()
+	// Moves says that the pop-up on screen shows how the task with that tag goes, with something
+	// that moves. It is drawn ten times a second then, once that is under way for work.Slow.
+	Moves func(tag string)
 }

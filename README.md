@@ -132,8 +132,9 @@ map directly, with no file.
   a compact **fallback** for pages on small terminals, background **tasks**, tick
   hooks, ready-made live graphs (`chart.Stream`, `chart.DualStream`), and
   `Dashboard.Notify()` for pushing updates in from outside the UI.
-- **Work that takes a while** (`stdaddons.Job`): progress, live output, stop, try
-  again, administrator rights, and what to do next (`then`).
+- **Work that takes a while** (`stdaddons.Job`): a pop-up opens by itself after half a second
+  and shows the steps of the work, a bar, what it writes and how it ended. The user can hide
+  it, stop the work and try again. With administrator rights, and what to do next (`then`).
 - **Guided setup** ([`steps`](steps/)): things to be done in order, in a window that
   says what will happen, does it, stops at a failure with the reason and goes on from
   there. The same list serves later as a check-up.

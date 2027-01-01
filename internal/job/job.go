@@ -11,6 +11,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -30,6 +31,7 @@ import (
 // Spec is a job, whoever starts it.
 type Spec[S any] struct {
 	Tag, Label, Pending string
+	Row                 string                                           // the ID of its row, when that is to show it after a moment
 	Changes             func(S) []string                                 // see Question; the pop-up asks it before it does the work again
 	Ask                 func(*dashygotui.Context[S]) dashygotui.Modal[S] // the question in place of that
 	Rights              func(context.Context, S) error
@@ -78,7 +80,7 @@ func (j Spec[S]) Start(c *dashygotui.Context[S], next ...then[S]) tea.Cmd {
 	if c.Task(j.Tag).Running() {
 		return nil
 	}
-	dashygotui.Local[work.Known](c, "").AddJob(j.Tag, work.Job{Label: j.Label, MustFinish: j.MustFinish})
+	dashygotui.Local[work.Known](c, "").AddJob(j.Tag, work.Job{Label: j.Label, MustFinish: j.MustFinish, Row: j.Row})
 	s, mem := c.State(), j.memory(c)
 	*mem = memory{}
 	do := func(ctx context.Context) (string, error) { return j.Work(ctx, s) }
@@ -126,9 +128,9 @@ func (j Spec[S]) Failed(c *dashygotui.Context[S], r dashygotui.TaskResult) tea.C
 	default:
 		c.FlashError(j.Label + " failed: " + text.OneLine(r.Err.Error()))
 		if dashygotui.Local[views.Where](c, "").PopUps() == 0 {
-			j.Follow(c)
+			c.PushModal(j.Popup())
 		} else {
-			j.memory(c).unread = true
+			j.SetUnread(c, true)
 		}
 	}
 	return nil
@@ -155,35 +157,85 @@ func (j Spec[S]) Outdated(c *dashygotui.Context[S]) bool {
 	return n.Last > 0 && n.Seen < j.memory(c).poll // without a Poll, the state is never old
 }
 
-// Follow opens the pop-up over what is open.
-func (j Spec[S]) Follow(c *dashygotui.Context[S]) { c.PushModal(j.Popup()) }
-
-// Popup shows the work: what it writes, how far it is and how it ended. Closing it leaves
-// the work alone. Its keys stop the work, do it again and copy what it has written.
-func (j Spec[S]) Popup() dashygotui.Modal[S] {
+// Follow opens the details over what is open: all that the work writes, and how it ended. Its keys
+// stop the work, do it again and copy what it has written.
+func (j Spec[S]) Follow(c *dashygotui.Context[S]) {
 	var output wrapped
 	var ended outcome
-	content := func(c *dashygotui.Context[S], inner int) (title, badge string, lines []string) {
-		return j.content(c, inner, &output, &ended)
-	}
-	return popup[S]{tag: j.Tag, Notice: &modal.Notice[S]{
-		Width: 90, Tail: true, Content: content, Keys: j.keys,
-		OnClose: func(c *dashygotui.Context[S]) tea.Cmd { j.memory(c).unread = false; return nil },
-	}}
+	c.PushModal(details[S]{tag: j.Tag, Notice: &modal.Notice[S]{
+		Width: 90, Tail: true,
+		Content: func(c *dashygotui.Context[S], inner int) (title, badge string, lines []string) {
+			t, th := c.Task(j.Tag), c.Theme()
+			if lines = output.at(th, t.Output.Lines(), inner); len(lines) > 0 {
+				lines = append(lines, "")
+			}
+			style, words := j.stands(c, t)
+			return j.Label, j.badge(c, t, Gauge(c, t), inner), append(lines, ended.in(th, style, words, inner)...)
+		},
+		Keys: func(c *dashygotui.Context[S]) []dashygotui.Shortcut[S] {
+			return append(j.keys(c), dashygotui.Shortcut[S]{Key: "o", Do: j.close}) // as it was opened
+		},
+		OnClose: func(c *dashygotui.Context[S]) tea.Cmd { j.SetUnread(c, false); return nil },
+	}})
 }
 
-// popup is a notice that keeps rows for what is still to come only while the work goes on. When
+// close closes the pop-up on screen, whose user has seen how the work stands.
+func (j Spec[S]) close(c *dashygotui.Context[S]) {
+	c.PopModal()
+	j.SetUnread(c, false)
+}
+
+// details is a notice that keeps rows for what is still to come only while the work goes on. When
 // it is over, the notice is as high as its text.
-type popup[S any] struct {
+type details[S any] struct {
 	*modal.Notice[S]
 	tag string
 }
 
 // Render implements [dashygotui.Modal].
-func (p popup[S]) Render(c *dashygotui.Context[S], size dashygotui.Size) []string {
-	n := *p.Notice
-	n.Tail = c.Task(p.tag).Running() // the place it is scrolled to has been seen to already
+func (d details[S]) Render(c *dashygotui.Context[S], size dashygotui.Size) []string {
+	n := *d.Notice
+	n.Tail = c.Task(d.tag).Running() // the place it is scrolled to has been seen to already
 	return n.Render(c, size)
+}
+
+// stands is how the work stands or has ended, in words.
+func (j Spec[S]) stands(c *dashygotui.Context[S], t dashygotui.Task) (lipgloss.Style, string) {
+	const goesOn = "You can hide this: the work goes on."
+	switch th := c.Theme(); {
+	case t.Stopping:
+		return th.Amber, "Stopping. This can take a moment."
+	case t.Running() && j.MustFinish:
+		return th.Muted, "This must not be stopped halfway. " + goesOn
+	case t.Running():
+		return th.Muted, goesOn
+	case t.Err == nil:
+		return th.Green, th.G.Check + " " + cmp.Or(j.memory(c).said, "Done.")
+	case errors.Is(t.Err, dashygotui.ErrStopped):
+		return th.Amber, "It was stopped before it was done."
+	case Refused(t.Err):
+		return th.Amber, t.Err.Error()
+	default:
+		return th.Red, th.G.Cross + " It failed: " + t.Err.Error()
+	}
+}
+
+// badge is what the top border of a pop-up with inner cells says of t: which step is under way, or
+// that it failed, for the reason may be longer than the screen. gauge comes after it.
+func (j Spec[S]) badge(c *dashygotui.Context[S], t dashygotui.Task, gauge string, inner int) string {
+	th := c.Theme()
+	names, at := t.Output.Steps()
+	switch {
+	case t.Running() && at >= 0:
+		badge := fmt.Sprintf("step %d of %d  %s", at+1, len(names), gauge)
+		if text.Width(j.Label+badge) > inner-11 { // what the border leaves for both
+			badge = fmt.Sprintf("%d/%d  %s", at+1, len(names), gauge)
+		}
+		return badge
+	case !t.Running() && t.Err != nil && !errors.Is(t.Err, dashygotui.ErrStopped) && !Refused(t.Err):
+		return th.Red.Render(th.G.Cross+" failed") + " " + gauge
+	}
+	return gauge
 }
 
 // outcome is how the work stands or has ended, as it was last drawn: an error may be as long as an
@@ -195,41 +247,17 @@ type outcome struct {
 	lines []string
 }
 
-func (j Spec[S]) content(c *dashygotui.Context[S], inner int, output *wrapped, ended *outcome) (title, badge string, lines []string) {
-	t, th := c.Task(j.Tag), c.Theme()
-	lines, badge = output.at(th, t.Output.Lines(), inner), Gauge(c, t)
-	say := func(style lipgloss.Style, words string) {
-		if len(lines) > 0 {
-			lines = append(lines, "")
-		}
-		if ended.words != words || ended.th != th || ended.inner != inner {
-			*ended = outcome{words: words, th: th, inner: inner}
-			for _, l := range plain(words) {
-				for _, part := range link.Wrap(th, l, inner) {
-					ended.lines = append(ended.lines, style.Render(part))
-				}
+// in is words in lines of inner cells.
+func (o *outcome) in(th *theme.Theme, style lipgloss.Style, words string, inner int) []string {
+	if o.words != words || o.th != th || o.inner != inner {
+		*o = outcome{words: words, th: th, inner: inner}
+		for _, l := range plain(words) {
+			for _, part := range link.Wrap(th, l, inner) {
+				o.lines = append(o.lines, style.Render(part))
 			}
 		}
-		lines = append(lines, ended.lines...)
 	}
-	switch {
-	case t.Stopping:
-		say(th.Amber, "Stopping. This can take a moment.")
-	case t.Running() && j.MustFinish:
-		say(th.Muted, "Working. This must not be stopped halfway. You can close this: the work goes on.")
-	case t.Running():
-		say(th.Muted, "Working. You can close this: the work goes on.")
-	case t.Err == nil:
-		say(th.Green, th.G.Check+" "+cmp.Or(j.memory(c).said, "Done."))
-	case errors.Is(t.Err, dashygotui.ErrStopped):
-		say(th.Amber, "It was stopped before it was done.")
-	case Refused(t.Err):
-		say(th.Amber, t.Err.Error())
-	default:
-		badge = th.Red.Render(th.G.Cross+" failed") + " " + badge // the reason may be longer than the screen
-		say(th.Red, th.G.Cross+" It failed: "+t.Err.Error())
-	}
-	return j.Label, badge, lines
+	return o.lines
 }
 
 // plain is s as lines that can be drawn: an error may quote what a command wrote.
@@ -252,7 +280,9 @@ func (j Spec[S]) keys(c *dashygotui.Context[S]) []dashygotui.Shortcut[S] {
 		again = "Try again"
 	}
 	return []dashygotui.Shortcut[S]{
-		{Key: "r", Label: again, Ask: j.Question, Run: func(c *dashygotui.Context[S]) tea.Cmd { return j.Start(c, j.Failed) }},
+		{Key: "r", Label: again, Run: func(c *dashygotui.Context[S]) tea.Cmd {
+			return c.Ask(j.Question(c), func(c *dashygotui.Context[S]) tea.Cmd { return j.Start(c, j.Failed) })
+		}},
 		{Key: "y", Label: "Copy", Run: func(c *dashygotui.Context[S]) tea.Cmd { return Copy(c, t) }},
 	}
 }
@@ -271,18 +301,22 @@ func Copy[S any](c *dashygotui.Context[S], t dashygotui.Task) tea.Cmd {
 	return tea.SetClipboard(strings.Join(lines, "\n"))
 }
 
+// took is how long t has taken by now, or took.
+func took[S any](c *dashygotui.Context[S], t dashygotui.Task) time.Duration {
+	if t.Running() {
+		return c.Now().Sub(t.Began)
+	}
+	return t.Ended.Sub(t.Began)
+}
+
 // Gauge is how far t is and the time it has taken, in a few characters: "63% 0:42",
 // "0:42" or "1:07:30".
 func Gauge[S any](c *dashygotui.Context[S], t dashygotui.Task) string {
-	end := t.Ended
-	if t.Running() {
-		end = c.Now()
-	}
-	took := work.Took(end.Sub(t.Began))
+	gauge := work.Took(took(c, t))
 	if pct, known := t.Output.Percent(); known && t.Running() {
-		return fmt.Sprintf("%.0f%% ", pct) + took
+		return fmt.Sprintf("%.0f%% ", pct) + gauge
 	}
-	return took
+	return gauge
 }
 
 // Tag is the task tag of the job with that ID or, when it has none, that label: wherever

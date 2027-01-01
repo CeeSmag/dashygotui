@@ -73,8 +73,14 @@ func newOffice(t *testing.T, change func(*dashygotui.Config[state]), during ...f
 // open opens a row.
 func (o *office) open(row string) { o.Press(row, "enter") }
 
-// after lets work go on for that long before the user presses keys.
-func (o *office) after(d time.Duration, keys ...string) { o.Advance(d); o.Press(keys...) }
+// after lets work go on for that long before the user presses keys. Where the pop-up of a job has
+// opened by itself, they hide it first, to do something else.
+func (o *office) after(d time.Duration, keys ...string) {
+	if o.Advance(d); o.Contains("[Esc] Hide") {
+		o.Press("esc")
+	}
+	o.Press(keys...)
+}
 
 func (o *office) requireQuit(want bool) {
 	o.t.Helper()
@@ -86,6 +92,30 @@ func (o *office) requireQuit(want bool) {
 func (o *office) title() string { return o.Model().View().WindowTitle }
 
 const long = 5 * time.Second
+
+// The pop-up of a job does not keep the user from leaving: q hides it, as it closes any other, and
+// Ctrl+C asks over it. It is no reason to stay when the work is done.
+func TestLeavingOverThePopUpOfAJob(t *testing.T) {
+	t.Parallel()
+	var o *office
+	o = newOffice(t, nil, func(context.Context) error {
+		o.Advance(long)
+		o.RequireContains("You can hide this", "[Esc] Hide")
+		o.Press("q")
+		o.RequireAbsent("You can hide this", "Still Running")
+		o.Press("1", "enter")
+		o.Advance(time.Second)
+		o.RequireContains("You can hide this")
+		o.Press("ctrl+c")
+		o.RequireContains("Still Running", "Back Up", "Enter Leave when it is done")
+		o.Advance(time.Second)
+		o.Press("enter")
+		o.requireQuit(false)
+		return nil
+	})
+	o.open("1")
+	o.requireQuit(true)
+}
 
 func TestWhoLeavesIsAskedAboutWorkTheyKnowOf(t *testing.T) {
 	t.Parallel()

@@ -193,6 +193,16 @@ func newModel[S any](run context.Context, d *Dashboard[S]) *model[S] {
 			}
 			m.arrive("")
 		},
+		Anew: func() {
+			if top := m.topPopup(); top != nil {
+				top.self, top.opened, top.update = !m.pressing, m.now(), m.frame.Load()
+			}
+		},
+		Moves: func(tag string) {
+			if top := m.topPopup(); top != nil {
+				top.moves = tag
+			}
+		},
 	}
 	m.known = Local[work.Known](m.ctx, "")
 	m.known.Ended = m.workEnded
@@ -395,6 +405,7 @@ func (m *model[S]) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	m.holdFocus()
 	if !m.quitting {
 		m.later(m.attend())
+		m.later(m.showSlow())
 	}
 	m.holdPopup()
 	m.holdTail()

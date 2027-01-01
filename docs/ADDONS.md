@@ -629,21 +629,37 @@ the user should see to `logs.TaskOutput(ctx)`, and returns when `ctx` is cancell
 
 | The row shows | when |
 | --- | --- |
-| `[63% 0:42]` or `[0:42]` | the work is under way, and until the state has been polled after it |
+| `[63% 0:42]`, `[Check it 0:42]` with the step that is under way, or `[0:42]` | the work is under way, and until the state has been polled after it |
 | `[! stopping]` | the user has stopped it and it has not returned yet |
 | `[✗ failed]` | it failed, and `Status` does not say that all is well meanwhile |
 | its `Status` | otherwise; without one `[✓ done]` or `[- stopped]`, once it has run |
 
 | Opening the row | when |
 | --- | --- |
-| shows the work in a pop-up: x stops it, r does it again, y copies what it wrote | it is under way, or failed and nobody has seen why |
+| shows the work in its pop-up | it is under way, or failed and nobody has seen why |
 | runs `WhenDone`, or says that there is nothing to do | `Status` says `ToneGood` |
 | asks about the `Changes`, gets the `Rights` and starts the work | otherwise |
 
 - **It is done when `Status` says so**, not when `Work` returned. Without a `Status` it is
   never done, and opening the row does the work each time.
-- **The pop-up can be closed**; the work goes on. When the work fails, the pop-up opens by
-  itself. While the user is in another one it does not: the footer and the row say it.
+- **The pop-up opens by itself** when the work takes longer than half a second. It has the steps
+  that the work names with [`Step`](COOKBOOK.md#show-the-steps-of-the-work), or the `Pending`
+  message, a bar that fills while it is known how far the work is and moves to and fro otherwise,
+  and the last lines of what the work writes. The time for a password does not count. It does not
+  open over another pop-up, nor for a user who is at the keys or on another page: the row and the
+  footer say it then. Nor does it for work that a list of steps does, which has a window of its own.
+- **It stays until the user has seen how the work ended**, and Enter closes it, but not one that
+  was pressed before the end came up. Work that is over sooner has no pop-up: the footer says how it
+  went. A failure always opens it, unless the user is in another one.
+
+  | Key | While the work goes on | When it is over |
+  | --- | --- | --- |
+  | Esc | hides it: the work goes on, and Enter on the row brings it back | closes it |
+  | o | shows all that the work wrote, where y copies it; o or Esc leads back | the same |
+  | x | stops the work | |
+  | Enter | | closes it |
+  | r, y | | after a failure or a stop: does it again, copies what it wrote and why it failed |
+
 - **`Changes`** is asked wherever the job is started from: a hotkey, `c.RunRow` and the r of
   the pop-up too. It is asked each time, with the state of that moment.
 - **`Ask`** is a question of your own in place of the one that `Changes` makes: a `modal.Typed` with a
@@ -656,8 +672,8 @@ the user should see to `logs.TaskOutput(ctx)`, and returns when `ctx` is cancell
   it was started from: to [leave after an update](COOKBOOK.md#leave-after-an-update), say. It
   comes after everything else that the end of the work does.
 - **`MustFinish: true`** is for work that leaves something broken when it is stopped halfway.
-  x is offered nowhere, `ctx` is never cancelled, and who wants to leave can only wait; see
-  [below](#leaving-while-something-runs).
+  x is offered nowhere, the pop-up says why, `ctx` is never cancelled, and who wants to leave can
+  only wait; see [below](#leaving-while-something-runs).
 - **Two jobs with one `Label`** need an `ID` each; without it that is a startup error.
 - **To show or stop a job elsewhere**, give it an `ID`. Its task goes by `"job."` and that:
   `c.Task("job.backup")` and `c.StopTask("job.backup")` for `ID: "backup"`.
@@ -1465,7 +1481,7 @@ one step each:
 | Enter | does everything that is left, once what that is was on screen to its end; until then it goes on a page | does or opens that one |
 | Space | says how to leave a step out | leaves it out, or includes it |
 | x | stops what is under way, or ends the list after a job with `MustFinish` | the same |
-| o | | shows all that the job wrote, in its pop-up: y copies it there |
+| o | | shows all that the job wrote, in a pop-up: y copies it there |
 | y | copies what to do next, when all is done: the address in it, if there is one | |
 | PgUp, PgDn | scroll the text beside or below the list | the same |
 | Esc, b, q | leave; the work goes on | the same |
@@ -1589,8 +1605,25 @@ d.Press("a")
 d.RequireContains("stopped before it was done")
 ```
 
+The pop-up of a `Job` opens when the clock says that the work has taken half a second. So the work
+of a test that does not call `Advance` has none, and one that does sees it, and presses Esc first to
+do something else. As it opens by itself, it takes no key but Esc until a second after the last one:
+
+```go
+fake.Update = func(ctx context.Context) (string, error) {
+	logs.TaskOutput(ctx).Step("Load it", "Start it")
+	d.Advance(time.Second)
+	d.RequireContains("step 1 of 2", "Load it", "You can hide this")
+	return "All is new.", nil
+}
+d.Press("u")
+d.RequireContains("All is new.", "[Enter] OK")
+d.Press("enter")
+```
+
 A test that quits while a task runs is asked, as a user is, when the task has taken two
-seconds: after `d.Advance(2 * time.Second)`, `d.Press("q", "x")` stops it and leaves. Before
+seconds: after `d.Advance(2 * time.Second)`, `d.Press("q", "x")` stops it and leaves, and for a
+`Job` `d.Press("esc", "q", "x")`, because its pop-up is open. Before
 that, `d.Press("q")` leaves by itself when the task is over.
 
 A test that changes the application's data itself calls `d.Tick()` before it reads the

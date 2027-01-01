@@ -7,8 +7,15 @@ the API; each such change is listed under **Changed** or **Removed**.
 
 ## [0.8.0] - Unreleased
 
+Slow work shows that it goes on. Applications on 0.7.1 compile as before, and what their users see
+changes without a line of code; what that is, is under **Changed**.
+
 ### Added
 
+- **The pop-up of a job opens by itself** when its work takes longer than half a second. It shows the
+  steps of the work, each with its mark, a bar, and the last lines of what the work writes. Esc hides
+  it and the work goes on, o shows all that was written, x stops the work. It stays until the user has
+  seen how the work ended, and no Enter from before the end closes it.
 - **`logs.Output.Step`** names the step that the work is at, and those to come:
   `logs.TaskOutput(ctx).Step("Download", "Check", "Restart")`. Each name is also a line of the output.
   **`Steps`** returns them.
@@ -20,9 +27,25 @@ the API; each such change is listed under **Changed** or **Removed**.
 
 What an application sees that changes nothing:
 
+- Every `stdaddons.Job` that takes longer than half a second opens its pop-up, unless another one is
+  open, or the user is at the keys or on another page. Without steps it has the `Pending` message. An
+  application that said how far its work is with `Progress` has a bar that fills.
+- The pop-up of a job is a new one, and Enter closes it once the work is over. What the old one had, all
+  that the work wrote, is behind o, where r does the work again after a success as well.
+- The row of a job whose share is not known names the step: `[Restart the server 0:42]`.
 - **A pop-up that opens by itself**, and not at a key press, takes no Enter for the first 0.7 seconds:
   a page's `Session` or the end of a task opened it, say, and the user has not read it yet. Until now
   that held only for the key that was pressed last. Esc closes it at once.
+- The window of a list of steps opens no pop-up. Its bar has one colour.
+- A test that lets time go by inside the work of a job finds the pop-up open: `d.Press("esc")` hides
+  it. One that looked for "You can close this" or `[r] Again` in the pop-up of a job finds "You can
+  hide this", and `[r] Again` after o.
+
+### Fixed
+
+- An error that a pop-up had shown to somebody who had opened it before the work failed still
+  counted as one that nobody had seen.
+
 ## [0.7.1] - 2026-12-31
 
 What CloudVault, the first application to move to 0.7.0, was missing. Applications on 0.7.0 compile and

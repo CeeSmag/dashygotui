@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -157,6 +158,53 @@ func requireFooter(t *testing.T, d *dashtest.Driver, want ...string) {
 		if !strings.Contains(footer(d), w) {
 			t.Fatalf("the footer is %q, want %q in it:\n%s", footer(d), w, d.Screen())
 		}
+	}
+}
+
+// The window of a list shows how its jobs go. Their own pop-ups open by themselves only for a job that
+// was started from its row, and not for a list, whose window the user has left.
+func TestTheJobsOfAListOpenNoPopUp(t *testing.T) {
+	m := newMachine()
+	d := m.start(t, m.job("Tools"), m.job("Server"))
+	m.during["Tools"] = func() {
+		ticks(d, 3)
+		d.RequireAbsent("[Esc] Hide")
+		d.Press("esc") // to the page with their rows
+	}
+	m.during["Server"] = func() {
+		ticks(d, 3)
+		d.RequireContains("Steps to Do", "[0:03]")
+		d.RequireAbsent("[Esc] Hide")
+		d.Press("3", "enter")
+		d.RequireContains("⠋ Doing Server...", "[Esc] Hide")
+		d.Press("esc")
+	}
+	d.Press("enter")
+	ticks(d, 3)
+	m.requireDid(t, "Tools", "Server")
+
+	m.is["Server"] = todo
+	ticks(d, 2)
+	m.during["Server"] = func() { ticks(d, 1); d.RequireContains("⠋ Doing Server...", "[Esc] Hide") }
+	d.Press("3", "enter")
+	m.requireDid(t, "Tools", "Server", "Server")
+}
+
+// The bar of a step fills in one colour: work that is nearly done is no reason to worry.
+func TestTheBarOfAStep(t *testing.T) {
+	m := newMachine()
+	m.granted, m.is["Password"] = true, good
+	d := m.start(t, m.home()...)
+	full, seen := regexp.MustCompile(`\x1b\[[0-9;]*m■`), map[string]int{}
+	m.during["Tools"] = func() {
+		d.RequireContains("[" + strings.Repeat("■", 26) + strings.Repeat("□", 14) + "] 66%")
+		for _, cell := range full.FindAllString(d.Raw(), -1) {
+			seen[cell]++
+		}
+	}
+	d.Press("enter")
+	if len(seen) != 1 {
+		t.Errorf("the cells of the bar have the styles %v, want one", seen)
 	}
 }
 
