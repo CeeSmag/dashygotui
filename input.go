@@ -25,7 +25,6 @@ func (m *model[S]) onKey(msg tea.KeyPressMsg) tea.Cmd {
 	}
 	m.keyPressed(msg.String())
 	m.pressing = true
-	defer func() { m.pressing = false }()
 	if m.tooSmall() {
 		if key.Matches(msg, m.d.keys.Quit, m.d.keys.Force) {
 			if m.leaving != nil { // the notice says so, whatever pop-up is open
@@ -78,7 +77,7 @@ func (m *model[S]) tooSmall() bool {
 // bound to: it is the way out.
 func (m *model[S]) modalKey(msg tea.KeyPressMsg) tea.Cmd {
 	top, name := m.topPopup(), msg.String()
-	if top.early(name, m.now()) || top.sudden && name != "esc" {
+	if top.early(name, m.now()) || top.sudden && name != "esc" || m.hasty(top, msg) {
 		m.nudge("One moment: this has only just appeared.")
 		return nil
 	}
@@ -86,7 +85,11 @@ func (m *model[S]) modalKey(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	}
 	defer m.startCallback(top, false)()
-	return top.modal.HandleKey(m.ctx, msg)
+	cmd := top.modal.HandleKey(m.ctx, msg)
+	if top.self && m.accepts(top, msg) && !slices.Contains(m.popups, top) {
+		m.again() // whoever closes what came by itself does not mean what is behind it: the row that has done the work
+	}
+	return cmd
 }
 
 // scrollKey scrolls a scrollable modal and reports whether it used the key.

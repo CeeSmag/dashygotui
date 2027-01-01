@@ -20,8 +20,8 @@ func TestAJobThatMustFinish(t *testing.T) {
 	a = newJobApp(t, shopJob{ID: "job", Label: "Update", MustFinish: true, Work: func(ctx context.Context, _ shop) (string, error) {
 		runs++
 		a.Press("enter")
-		a.RequireContains("This must not be stopped halfway. You can close this: the work goes on.", "[Esc] Close")
-		a.RequireAbsent("[x]", "Stop it")
+		a.RequireContains("This task cannot be canceled. Running in the background.", "[Esc] Close")
+		a.RequireAbsent("[x]", "Cancel")
 		a.Press("x", "esc", "2", "enter")
 		if stopped || ctx.Err() != nil {
 			t.Errorf("StopTask = %v, the context says %v", stopped, ctx.Err())

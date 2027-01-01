@@ -5,6 +5,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 )
 
@@ -28,7 +29,8 @@ func (c *Context[S]) OpenModal(mod Modal[S]) { c.m.openPopup(mod) }
 // No pop-up is answered by a key that was not meant for it. The key that opened it does
 // nothing in it for the first 0.7 seconds, or for as long as it is held down, unless another
 // key has been pressed in it, or it is a letter and the pop-up has a text field (see
-// [PasteModal]). One that the
+// [PasteModal]). One that opens by itself, and not at a key press, takes no Enter that soon,
+// whatever was pressed before. And one that the
 // end of a task opens while the user is at the keys, from a then, a [Hook]'s Result or
 // another pop-up, takes no key but Esc until they have paused for a second.
 func (c *Context[S]) PushModal(mod Modal[S]) { c.m.pushPopup(mod) }
@@ -93,7 +95,9 @@ type popup[S any] struct {
 	scroll int
 	by     opener
 	sudden bool   // it came while the user was at the keys, who have not paused since
-	update uint64 // the Update that opened it
+	self   bool   // it came by itself, and not at a key press: see hasty
+	moves  string // the tag of the task that it shows with something that moves, see [model.follow]
+	update uint64 // the Update that opened it, or that it turned to something else in
 
 	// The key pressed last before it opened, until that is pressed again and means it, see
 	// early. When it opened, and when that key last came.
@@ -138,11 +142,9 @@ func (m *model[S]) topPopup() *popup[S] {
 // newPopup makes a pop-up that is about to open.
 func (m *model[S]) newPopup(mod Modal[S]) *popup[S] {
 	now := m.now()
-	p := &popup[S]{modal: mod, key: m.key, opened: now, keyAt: now, update: m.frame.Load()}
-	if m.after != nil {
-		if p.sudden = m.after.typing; p.key == "esc" {
-			p.key = "" // it closes whatever came by itself
-		}
+	p := &popup[S]{modal: mod, self: !m.pressing, key: m.key, opened: now, keyAt: now, update: m.frame.Load()}
+	if p.sudden = m.after != nil && m.after.typing; p.self && p.key == "esc" {
+		p.key = "" // it closes whatever came by itself
 	}
 	return p
 }
@@ -177,6 +179,46 @@ func (p *popup[S]) early(name string, now time.Time) bool {
 	}
 	p.key = ""
 	return false
+}
+
+// accepts reports whether msg is an Enter, or another key that says yes. In a text field only Enter does.
+func (m *model[S]) accepts(p *popup[S], msg tea.KeyPressMsg) bool {
+	_, typing := p.modal.(PasteModal[S])
+	return msg.String() == "enter" || !typing && key.Matches(msg, m.d.keys.Select)
+}
+
+// hasty reports whether msg accepts a pop-up that came by itself so lately that the user cannot have
+// read it. That key is early then for as long as it is held down. On a clock that stands still, as in a
+// test, none is.
+func (m *model[S]) hasty(p *popup[S], msg tea.KeyPressMsg) bool {
+	now := m.now()
+	ago := now.Sub(p.opened)
+	if !p.self || !m.accepts(p, msg) || ago <= 0 || ago >= twice {
+		return false
+	}
+	p.key, p.keyAt = msg.String(), now
+	return true
+}
+
+// again implements [views.Where].Again.
+func (m *model[S]) again() {
+	if top := m.topPopup(); top != nil {
+		top.key, top.opened, top.keyAt = m.key, m.now(), m.now()
+		return
+	}
+	m.arrive("")
+}
+
+// anew implements [views.Where].Anew.
+func (m *model[S]) anew() {
+	top, now := m.topPopup(), m.newPopup(nil)
+	if top == nil {
+		return
+	}
+	if !m.pressing && top.update != now.update { // one that has opened in this Update knows all that
+		top.key, top.opened, top.keyAt, top.sudden = now.key, now.opened, now.keyAt, false
+	}
+	top.self, top.update = true, now.update
 }
 
 // openPopup shows mod in place of every open pop-up.

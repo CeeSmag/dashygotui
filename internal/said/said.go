@@ -37,13 +37,30 @@ func (f *Footer) Refused(secret string) {
 // short reports whether a secret may well be a part of other words.
 func short(secret string) bool { return utf8.RuneCountInString(secret) < 4 }
 
+// withLines are secrets and, of one that has several lines, such as a key, each line that is not short:
+// what a command writes is read line by line, and not all of it may be on screen.
+func withLines(secrets []string) []string {
+	all := slices.Clone(secrets)
+	for _, s := range secrets {
+		if !strings.Contains(s, "\n") {
+			continue
+		}
+		for line := range strings.Lines(s) {
+			if line = strings.TrimSpace(line); !short(line) {
+				all = append(all, line)
+			}
+		}
+	}
+	return all
+}
+
 // Without is s with "***" for each secret, also where it is written as %q, JSON or an address
-// writes it. Of a short one the whole word goes that it is in, from space to space: what would be left
+// writes it, and for each line of one that has several. Of a short one the whole word goes that it is in, from space to space: what would be left
 // of "B***ckup" says what is missing.
 func Without(s string, secrets ...string) string {
 	const spaces = " \t\r\n"
-	gone := make([]bool, len(s))
-	for _, secret := range secrets {
+	var gone []bool // most texts have none of them
+	for _, secret := range withLines(secrets) {
 		quoted := strconv.Quote(secret)
 		inJSON, _ := json.Marshal(secret) // a string always goes
 		for _, form := range []string{secret, strings.Join(strings.Fields(secret), " "), quoted[1 : len(quoted)-1],
@@ -52,6 +69,9 @@ func Without(s string, secrets ...string) string {
 				i := strings.Index(s[at:], form)
 				if i < 0 {
 					break
+				}
+				if gone == nil {
+					gone = make([]bool, len(s))
 				}
 				at += i
 				from, to := max(at, done), at+len(form)
@@ -66,6 +86,9 @@ func Without(s string, secrets ...string) string {
 				done = to
 			}
 		}
+	}
+	if gone == nil {
+		return s
 	}
 	var b strings.Builder
 	for i := range gone {

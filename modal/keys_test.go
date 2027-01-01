@@ -254,14 +254,14 @@ func TestKeyLines(t *testing.T) {
 		{"default", dashygotui.KeyMap{}, "choice", "│ ↑↓ Move    Enter Select    Esc Cancel  "},
 		{"default", dashygotui.KeyMap{}, "confirm", "│ Enter Confirm    Esc Back  "},
 		{"default", dashygotui.KeyMap{}, "slider", "│ ←→ Adjust    Enter Keep    Esc Restore  "},
-		{"default", dashygotui.KeyMap{}, "notice", "╰─┘ press [↵], [b] or [q] to return └─"},
+		{"default", dashygotui.KeyMap{}, "notice", "╰─┘ [Enter] OK └─"},
 		{"default", dashygotui.KeyMap{}, "edit", "│ Enter Save    Ctrl+B/Esc Cancel  "},
 		{"default", dashygotui.KeyMap{}, "typed", "│ Esc Cancel  "},
 
 		{"rebound", vim, "choice", "│ w/s Move    Ctrl+O Select    Ctrl+X Cancel  "},
 		{"rebound", vim, "confirm", "│ Enter Confirm    Ctrl+X Back  "},
 		{"rebound", vim, "slider", "│ a/d Adjust    Enter Keep    Ctrl+X Restore  "},
-		{"rebound", vim, "notice", "╰─┘ press [Ctrl+O], [Ctrl+X] or [q] to return └─"},
+		{"rebound", vim, "notice", "╰─┘ [Ctrl+O] OK └─"},
 		{"rebound", vim, "edit", "│ Enter Save    Ctrl+B/Ctrl+X Cancel  "},
 		{"rebound", vim, "typed", "│ Ctrl+X Cancel  "},
 
@@ -273,9 +273,8 @@ func TestKeyLines(t *testing.T) {
 		{"typed keys are not Back", dashygotui.KeyMap{Back: bind("x", "backspace")}, "edit", "Ctrl+B/Esc Cancel  "},
 		{"typed keys are not Back", dashygotui.KeyMap{Back: bind("x", "backspace")}, "typed", "│ Esc Cancel  "},
 		{"ctrl+b once", dashygotui.KeyMap{Back: bind("ctrl+b")}, "edit", "Enter Save    Ctrl+B/Esc Cancel  "},
-		{"q once", dashygotui.KeyMap{Back: bind("q")}, "notice", "press [↵] or [q] to return"},
-		{"Esc only", dashygotui.KeyMap{Back: bind("esc")}, "notice", "press [↵], [Esc] or [q] to return"},
-		{"a scroll key does not close", dashygotui.KeyMap{Back: bind("home"), Down: bind("q")}, "notice", "press [↵] or [Esc] to return"},
+		{"a scroll key does not close", dashygotui.KeyMap{Select: bind("home", "ctrl+o")}, "notice", "╰─┘ [Ctrl+O] OK └─"},
+		{"Enter when no other key closes", dashygotui.KeyMap{Select: bind("home"), Down: bind("q")}, "notice", "╰─┘ [Enter] OK └─"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.popup+"/"+tt.name, func(t *testing.T) {
@@ -304,14 +303,14 @@ func TestKeyLines(t *testing.T) {
 		mod := func() *modal.Notice[state] {
 			return &modal.Notice[state]{Title: "T", Lines: strings.Split(strings.Repeat("line\n", 60), "\n")}
 		}
-		open(t, mod()).RequireContains("┘ ↑↓ scroll • [↵] return └")
-		openWith(t, vim, mod()).RequireContains("┘ w/s scroll • [Ctrl+O] return └")
+		open(t, mod()).RequireContains("┘ [Enter] OK [↑↓] Scroll └")
+		openWith(t, vim, mod()).RequireContains("┘ [Ctrl+O] OK [w/s] Scroll └")
 	})
 	t.Run("TTY mode draws the arrows from its own glyphs", func(t *testing.T) {
 		for popup, want := range map[string]string{
 			"choice": "Up/Dn Move    Enter Select    Esc Cancel",
 			"slider": "</> Adjust    Enter Keep    Esc Restore",
-			"notice": "press [Enter], [b] or [q] to return",
+			"notice": "└─┘ [Enter] OK └─",
 		} {
 			var log []string
 			cfg := harness(popups(&log)[popup])

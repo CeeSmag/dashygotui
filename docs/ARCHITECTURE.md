@@ -30,7 +30,7 @@ is deleted is a compile error at its line in the map.
 | `text` | ANSI- and wide-character-aware width, truncation, padding, wrapping |
 | `theme` | `Palette`, the symbol sets (`Glyphs`) and the immutable `Theme` built from them |
 | `panel` | bordered panels, labelled rows (`Fields`), stacking, joining, overlay, header and footer fitting |
-| `chart` | meter, slider, waveforms (sparkline, bars, line trace, mirrored wave, heat strip, Braille), time series, adaptive wave scaler |
+| `chart` | meter, progress bar, slider, waveforms (sparkline, bars, line trace, mirrored wave, heat strip, Braille), time series, adaptive wave scaler |
 | `logs` | a bounded log `Buffer` (std `log` and `slog`) and a scrollable, newest-first `Viewer` |
 | `modal` | edit, confirm, typed, notice, choice, slider pop-ups |
 | `stdaddons` | opt-in addons: theme picker, spacing sliders, refresh rate, display mode, background, log view, the one-line settings `Toggle`, `Number`, `Pick`, `Text`, and `Job`, a row for work that takes a while |
@@ -41,7 +41,7 @@ is deleted is a compile error at its line in the map.
 | `docs`, `templates`, `examples` | the design documents, the addon templates and the starter application, embedded for the command |
 | `internal/find` | looking for something in a list: the text that is typed, the things that have its words, and which come first |
 | `internal/harmless` | text from elsewhere without what would do something to the terminal: escape sequences, control characters, marks that turn its direction |
-| `internal/job` | how a job is started and shown, shared by `stdaddons.Job` and `steps.List` |
+| `internal/job` | how a job is started and shown, shared by `stdaddons.Job` and `steps.List`; its pop-up is in `popup.go` |
 | `internal/keylabel` | how a bound key is written in the footer and the pop-ups |
 | `internal/link` | web addresses in a text: which they are, and how they are wrapped and made something to click on |
 | `internal/pasted` | pasted text as one line, without what nobody can see, also typed into a search |
@@ -51,6 +51,7 @@ is deleted is a compile error at its line in the map.
 | `internal/said` | what the ready-made addons say about a key only, and how a secret is taken out of a text |
 | `internal/scroll` | what does not all fit: which rows are on screen, where the movement keys lead, the scroll bar and the position in the border |
 | `internal/views` | how a list of steps knows whether the page of a step is open, and names the way to its window |
+| `internal/work` | what work is under way and how it looks: what the ready-made addons tell the engine of it, and the line and the bar that the pop-up of a job and one that saves have in common |
 | `internal/toosmall` | what is shown on a terminal below the minimum size |
 | `internal/guard` | the source-level rules, shared by the library's guard tests and the command |
 | `layout` | page arrangement, spacing and edge insets; pure and non-generic (re-exported by the root as `Layout` and `Spacing`) |
@@ -120,7 +121,10 @@ Poll ──(tea.Cmd)──▶ stateMsg[S] ──▶ Update ──▶ model.state
   result first. When it has been closed since, the result goes its usual way and then to
   that pop-up as well, for an `OnSaved` must follow every save.
 - **A pop-up knows what the user was doing when it came.** It keeps the key pressed last, and
-  ignores it while it may be a second press or a held key. When the end of a task opens it,
+  ignores it while it may be a second press or a held key. When it came by itself, and not while a
+  key press was handled, it takes no Enter for 0.7 seconds (`hasty`); a pop-up that turns to how its
+  work has ended counts as one that came then (`Where.Anew`). The Enter that closes it then does nothing
+  behind it, as the key that opens a page does nothing there (`again`). When the end of a task opens it,
   and there has been a key since that task (or the first of its chain) began, less than a
   second ago, it ignores all but Esc until a key comes after a pause.
 - Time is injectable (`Config.Clock`, `Config.Timer`), which is what lets
@@ -170,7 +174,24 @@ RunTask ──▶ task ──(tea.Cmd: fn, off the loop)──▶ taskMsg ──
   If not there is another look, and after ten the message goes out all the same, for the
   time the task has taken. A newer frame makes the look give up. So a task that writes
   without end costs ten frames a second, a silent one costs one, and one that has ended
-  none. The spinner turns with the refresh tick, whatever a task writes.
+  none. The spinner of a row turns with the refresh tick, whatever a task writes.
+- **What moves in a pop-up is drawn at each look**, ten times a second, and only while it is on
+  screen: a pop-up says that it has something of the kind, and for which task (`Where.Shows` in
+  `internal/views`), and `follow` asks for the one on top. Where a piece of the bar is, and how the
+  spinner stands, goes by the time the task has taken on the dashboard's clock. So nothing has to be
+  counted, a frame more or less changes nothing, and a test sees exactly one picture.
+- **A job that takes longer than half a second shows itself** (`showSlow`): the engine runs its row
+  once more, which is what a user does who wants to see how it goes. The job has said which row that
+  is (`work.Job.Row`); a list of steps says none. A task remembers what was on screen when it, or the
+  first of its chain, began (`whereabouts`): the page or view, and the pop-up. Only a user who is there
+  still is waiting for it, and the row may be anywhere. It is settled once for each task, at the first
+  message after that half second, which a look sends in time, and one that a pop-up has shown already,
+  which the user may have hidden, is not shown again. The clock of a task that asks for a
+  command begins anew when that has given the terminal back, and so does this.
+- **The pop-up keeps its height while the work goes on.** It has room for the last lines of output
+  before there are any, and grows only for steps that nobody had announced, by some rows at once. In
+  a small window the steps around the one under way stay, and the bar. The details are a pop-up of
+  their own over it, so that Esc leads back and each has its own place in its text.
 
 ## Leaving
 
@@ -179,7 +200,7 @@ runs of a list, and tasks with a job, a row or a message. From that come the que
 of the waiting, and the title of the terminal.
 
 - **`internal/work` is how the library's own addons say what they do**, since a `Context` has no
-  words for it: a job its label and whether it must finish, a list how its run stands, what it
+  words for it: a job its label, its row and whether it must finish, a list how its run stands, what it
   needs and how it has ended. The row of a job also says there what Enter does with it now, for
   the help screen.
 - **The question is not one of the pop-ups.** An application that closes or replaces those at
@@ -214,8 +235,10 @@ that is for hints about a key and for the pending message of a task.
   before anything else, and settles which errors have been seen; its comment has the rules. The
   footer may be covered by a high pop-up, or by the notice that the terminal is too small.
 - **Secrets are taken out where words come in**: the result of a task (`endTask`), the error of a
-  poll, and every message (`wording`). What is behind that, such as the pop-up of a job, the
-  question whether to leave, a hook or the title of the terminal, cannot show one. An error keeps
+  poll, and every message (`wording`). What is behind that, such as the question whether to leave, a
+  hook or the title of the terminal, cannot show one. What a task writes comes in off the loop, the
+  names of its steps too, so those are seen to where the library draws or copies them (`job.Shown`);
+  an application that draws a `Task`'s `Output` itself has it as it was written. An error keeps
   its type (`errors.As`) and only its text changes. An editor hands its value over as soon as it
   is accepted, and what was there before; a `Secret` setting is asked for its present value each
   time, so that the first poll cannot name it either.
@@ -248,7 +271,7 @@ start ──▶ goOn ──▶ begin ──▶ working ──▶ proving ──�
   Enter on it, and not with a key they pressed before the list came to it. A run that waits
   for the user goes on once the step is done and they are not in the middle of it, in the
   window or not. The engine says through `internal/views` whether the step's page is open.
-- **The output belongs to the job's pop-up**, which scrolls and copies it. The window draws
+- **The output belongs to the details of the job**, which scroll and copy it. The window draws
   its last lines in the room below the text.
 - **Before the first poll nothing is known**, so nothing is claimed and nothing begins.
 

@@ -11,7 +11,7 @@ import (
 )
 
 // A row for work that takes a while. It shows how far the work is; opened again it shows
-// what the work writes, and x stops it.
+// how it goes and the last lines of what it writes, and x cancels it.
 //
 // Work that is done once and stays done, such as an install, has a Status, read from the
 // state: the job is done when that says ToneGood. Changes lists what the user must accept

@@ -1162,6 +1162,19 @@ func TestPracticeSetupLeadsThroughItsSteps(t *testing.T) {
 	d.RequireContains("Nothing is left to do", "4/4 ready", "The practice server home is ready")
 }
 
+// The pop-up of a job that has failed says at which of its steps.
+func TestTheStepsOfAPracticeJob(t *testing.T) {
+	d := newAppWith(t, dashboard.Options{Store: store.NewMemory(), Pace: time.Microsecond})
+	open(d, "56")
+	open(d, "3")
+	d.RequireContains("Install the Tools", "pretends to install 24 tools")
+	d.Press("enter")
+	d.RequireContains("✓ Ask the package server", "✗ Unpack the tools", "· Look whether they work",
+		"Unpacking invented-tool-12 ...", "✗ Failed: the invented package server did not answer", "[r] Try again")
+	d.Press("r", "enter")
+	d.RequireContains("✓ Look whether they work", "✓ The tools are installed.", "[Enter] OK")
+}
+
 // The update is a job that ends the showcase, with a message for main to print.
 func TestAnUpdateEndsTheShowcase(t *testing.T) {
 	d := newAppWith(t, dashboard.Options{Store: store.NewMemory(), Pace: time.Microsecond})

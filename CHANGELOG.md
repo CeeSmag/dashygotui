@@ -5,6 +5,66 @@ All notable changes to this project are recorded here. The format follows
 [Semantic Versioning](https://semver.org/). Until 1.0, a minor version may change
 the API; each such change is listed under **Changed** or **Removed**.
 
+## [0.8.0] - Unreleased
+
+Slow work shows that it goes on. Applications on 0.7.1 compile as before, and what their users see
+changes without a line of code; what that is, is under **Changed**.
+
+### Added
+
+- **The pop-up of a job opens by itself** when its work takes longer than half a second. It shows the
+  steps of the work, each with its mark, a bar, and the last lines of what the work writes. Esc closes
+  it and the work goes on in the background, o shows all that was written, x cancels the work. It stays
+  until the user has seen how the work ended, and no Enter from before the end closes it.
+- **`logs.Output.Step`** names the step that the work is at, and those to come:
+  `logs.TaskOutput(ctx).Step("Download", "Check", "Restart")`. Each name is also a line of the output.
+  **`Steps`** returns them.
+- **`chart.Progress`**: a bar that fills while it is known how far the work is, and in which a piece
+  moves to and fro otherwise. It has one colour; a `chart.Meter` turns red as it fills, which is for
+  what can run out.
+
+### Changed
+
+What an application sees that changes nothing:
+
+- Every `stdaddons.Job` that takes longer than half a second opens its pop-up where it was started: also
+  after a hotkey or a `RunRow` from another page, and over the pop-up of a thing in a `Table`. It does
+  not open when the user has gone somewhere else by then, is at the keys or has opened another one.
+  Without steps it has the `Pending` message. An application that said how far its work is with
+  `Progress` has a bar that fills.
+- The pop-up of a job is a new one, and Enter closes it once the work is over. What the old one had, all
+  that the work wrote, is behind o, where r does the work again after a success as well.
+- The row of a job whose share is not known names the step: `[Restart the server 0:42]`.
+- A `modal.Edit` or `modal.Choice` whose `Save` takes longer than half a second, and the settings of
+  `stdaddons` made of them, show the same bar, and the step if the `Save` has named one.
+- **A pop-up that opens by itself**, and not at a key press, takes no Enter for the first 0.7 seconds:
+  a page's `Session` or the end of a task opened it, say, and the user has not read it yet. Until now
+  that held only for the key that was pressed last. Esc closes it at once. The Enter that closes it does
+  nothing to the row behind it, pressed twice or held down.
+- An `OnSuccess` that leads to another page or view has the pop-up with the result on top of that, if the
+  user has not closed it. `c.CloseModal()` takes it away.
+- **A `modal.Notice` that only shows text** ends with `[Enter] OK`, as the pop-up of a job does, and with
+  `[↑↓] Scroll` when there is more, in place of "press [↵], [b] or [q] to return". The same keys close it.
+- The window of a list of steps opens no pop-up. Its bar has one colour.
+- **A job is canceled, not stopped**, in its pop-up (`[x] Cancel`, "Canceling...", "Canceled."), in its row
+  (`[! canceling]`, `[- canceled]`), in the footer ("Back Up: canceled") and in the question whether to
+  leave ("Cancel it and leave"), which also says "cannot be canceled" of one with `MustFinish`. The
+  pop-up says "Running in the background. You can close this window." and "Failed: ...". `ErrStopped`,
+  `StopTask` and their words stay as they are, and so does a list of steps.
+- A test that lets time go by inside the work of a job finds the pop-up open: `d.Press("esc")` closes
+  it. One that looks for the old words in the pop-up of a job finds those above, and `[r] Again` after o
+  when the work has succeeded.
+
+### Fixed
+
+- An error that a pop-up had shown to somebody who had opened it before the work failed still
+  counted as one that nobody had seen.
+- **A secret that the dashboard knows** reads `***` in what a task has written as well, where the library
+  shows or copies that: in the pop-up of a job and in the window of a list of steps. Of one with several
+  lines, such as a key, so does each line of four characters or more.
+- What a task writes has no marks any more that turn the direction of writing around, with which a line
+  can be made to read as another.
+
 ## [0.7.1] - 2026-12-31
 
 What CloudVault, the first application to move to 0.7.0, was missing. Applications on 0.7.0 compile and

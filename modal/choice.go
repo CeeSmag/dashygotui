@@ -378,7 +378,7 @@ func (c *Choice[S]) box(ctx *dashygotui.Context[S], size dashygotui.Size) *choic
 			head = append(append(head, lines...), "")
 		}
 	}
-	foot := append(c.rows(th, inner), "")
+	foot := append(rows(ctx, &c.saver, inner), "")
 	b.arrange(th, size.Rows-2, head, append(foot, c.keys(ctx, inner, false)...))
 	if b.long() {
 		b.arrange(th, size.Rows-2, head, append(foot, c.keys(ctx, inner, true)...))

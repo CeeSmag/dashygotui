@@ -329,7 +329,8 @@ func (l *state[S]) about(c *dashygotui.Context[S], cols, rows int) pane {
 		l.aboutAll(c, &p)
 	default:
 		l.aboutStep(c, &p, l.cursor-1)
-		p.output = l.task(c, l.cursor-1).Output.Lines()
+		wrote := l.task(c, l.cursor-1).Output.Lines()
+		p.output = job.Shown(c, wrote[max(len(wrote)-rows, 0):]...)
 	}
 	return p
 }
@@ -398,7 +399,7 @@ func (l *state[S]) meter(c *dashygotui.Context[S], t dashygotui.Task, w int) str
 	case t.Stopping:
 		return th.Amber.Render("Stopping... This can take a moment.")
 	case known:
-		return chart.Meter(th, pct, min(max(w-14, 4), 40)) + " " + th.Cyan.Render(gauge)
+		return chart.Progress(th, pct, true, 0, min(max(w-14, 4), 40)) + " " + th.Cyan.Render(gauge)
 	}
 	return th.Cyan.Render(th.Spinner(c.Ticks()) + " " + gauge)
 }
@@ -613,9 +614,7 @@ func (l *state[S]) hints(c *dashygotui.Context[S]) []dashygotui.Hint {
 			hs = append(hs, dashygotui.Hint{Key: key, Label: label, Tone: tone, Prio: prio})
 		}
 	}
-	pair := func(a, b key.Binding) string {
-		return keylabel.Pair(g, keylabel.First(keylabel.Keys(a), ""), keylabel.First(keylabel.Keys(b), ""))
-	}
+	pair := func(a, b key.Binding) string { return keylabel.PairOf(g, a, b) }
 	hint(pair(k.Up, k.Down), "Move", 0, 40)
 	if l.looking(c) {
 		return hs

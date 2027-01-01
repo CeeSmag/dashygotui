@@ -25,6 +25,9 @@
 //	d.Press("a")
 //	d.RequireContains("stopped before it was done")
 //
+// The pop-up of a stdaddons.Job opens when the work has taken half a second on the fake clock:
+// after d.Advance(time.Second) in such a function it is on screen.
+//
 // Such a function can press keys too. What the end of the task then opens takes none but Esc
 // until a second has passed, as [Driver.Advance] can make it: the user was at the keys, and
 // has not seen it.

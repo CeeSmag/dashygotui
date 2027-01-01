@@ -11,8 +11,8 @@ import (
 	"github.com/CeeSmag/dashygotui/stdaddons"
 )
 
-// Run Self-Test, a row of the Diagnostics subpage: a job. The row shows how far it is;
-// opened again it shows the checks as they pass, and x stops it.
+// Run Self-Test, a row of the Diagnostics subpage: a job. It takes a little longer than half a
+// second, so its pop-up opens by itself, with the checks as they pass, and x cancels it.
 
 var diagnosticsSelfTestOpt = stdaddons.Job[dashboard.State]{
 	Label: "Run Self-Test",

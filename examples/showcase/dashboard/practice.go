@@ -76,6 +76,11 @@ func (p *Practice) Set(name, value string, after time.Duration) {
 // then.
 func (p *Practice) Install(ctx context.Context) (string, error) {
 	const tools = 24
+	logs.TaskOutput(ctx).Step("Ask the package server", "Unpack the tools", "Look whether they work")
+	if err := p.lines(ctx, 8, false, "Question %d ..."); err != nil {
+		return "", err
+	}
+	logs.TaskOutput(ctx).Step("Unpack the tools")
 	for i := 1; i <= tools; i++ {
 		if err := p.write(ctx, i, tools, fmt.Sprintf("Unpacking invented-tool-%d ...", i)); err != nil {
 			return "", err
@@ -83,6 +88,10 @@ func (p *Practice) Install(ctx context.Context) (string, error) {
 		if i == tools/2 && p.firstTry() {
 			return "", errors.New("the invented package server did not answer: it does so the first time, try again")
 		}
+	}
+	logs.TaskOutput(ctx).Step("Look whether they work")
+	if err := p.lines(ctx, 8, false, "Trying invented-tool-%d ..."); err != nil {
+		return "", err
 	}
 	p.Set("tools", "Installed", 0)
 	return "The tools are installed.", nil
@@ -105,15 +114,40 @@ func (p *Practice) Report(ctx context.Context) (string, error) {
 	return "The report is on.", p.write(ctx, 1, 1, "Reports go out at 7:00")
 }
 
-// Update pretends to install a new version of the showcase.
+// Update pretends to install a new version of the showcase, in steps: how far it is can be said of
+// some of them and not of others.
 func (p *Practice) Update(ctx context.Context) (string, error) {
-	const files = 24
-	for i := 1; i <= files; i++ {
-		if err := p.write(ctx, i, files, fmt.Sprintf("Replacing invented-file-%d ...", i)); err != nil {
+	out := logs.TaskOutput(ctx)
+	out.Step("Download the new version", "Check it", "Replace the files", "See whether it starts")
+	for _, step := range []struct {
+		name, line string
+		known      bool
+	}{
+		{"Download the new version", "Part %d ...", true},
+		{"Check it", "Looking at part %d ...", false},
+		{"Replace the files", "Replacing invented-file-%d ...", true},
+		{"See whether it starts", "Waiting for an answer, try %d ...", false},
+	} {
+		out.Step(step.name)
+		if err := p.lines(ctx, 16, step.known, step.line); err != nil {
 			return "", err
 		}
 	}
 	return "The update is installed. Start the showcase again.", nil
+}
+
+// lines writes n lines, which have their number in them. How far it is, is known or not.
+func (p *Practice) lines(ctx context.Context, n int, known bool, line string) error {
+	total := 0
+	if known {
+		total = n
+	}
+	for i := 1; i <= n; i++ {
+		if err := p.write(ctx, i, total, fmt.Sprintf(line, i)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (p *Practice) firstTry() bool {
@@ -124,7 +158,7 @@ func (p *Practice) firstTry() bool {
 	return first
 }
 
-// write writes a line of output, says how far the work is and takes its time.
+// write writes a line of output, says how far the work is, if total is not 0, and takes its time.
 func (p *Practice) write(ctx context.Context, done, total int, line string) error {
 	out := logs.TaskOutput(ctx)
 	fmt.Fprintln(out, line)

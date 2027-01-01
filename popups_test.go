@@ -772,6 +772,133 @@ func TestTheKeyThatOpenedAPopUp(t *testing.T) {
 	})
 }
 
+// A pop-up that has opened by itself has not been read yet, whatever was pressed before it came. One
+// that the user has opened takes their next key, if it is another one.
+func TestAPopUpThatCameByItselfTakesNoHastyEnter(t *testing.T) {
+	t.Parallel()
+	const at, soon, later = 0, 699 * time.Millisecond, 700 * time.Millisecond
+	news := func(c *ctx) func() {
+		c.PushModal(&modal.Notice[state]{Title: "News", Lines: []string{"Version 2 is installed."}})
+		return nil
+	}
+	field := func(c *ctx) func() { c.PushModal(&modal.Edit[state]{Title: "News"}); return nil }
+	for name, tt := range map[string]struct {
+		opens  func(*ctx) func()
+		task   bool   // the end of a task opens it, and not the Session of the page
+		turn   string // the key that brings the user to that page, or none when the dashboard opens with it
+		after  time.Duration
+		key    string
+		closes bool
+	}{
+		"Enter at the start":             {news, false, "", soon, "enter", false},
+		"Enter when it can be read":      {news, false, "", later, "enter", true},
+		"Space at the start":             {news, false, "", soon, "space", false},
+		"Esc at the start":               {news, false, "", soon, "esc", true},
+		"q at the start":                 {news, false, "", soon, "q", true},
+		"a clock that stands still":      {news, false, "", at, "enter", true},
+		"the user has turned the page":   {news, false, "tab", soon, "enter", true},
+		"Enter after a task":             {news, true, "", soon, "enter", false},
+		"Enter some time after a task":   {news, true, "", later, "enter", true},
+		"Enter in a field":               {field, false, "", soon, "enter", false},
+		"Enter in a field, some time on": {field, false, "", later, "enter", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := collect.New[state]()
+			r.Add(dashygotui.Hotkey[state]{Key: "x", Item: option{Label: "Work", Run: func(c *ctx) tea.Cmd {
+				return c.RunTask("work", "", ok, func(c *ctx, _ result) tea.Cmd { tt.opens(c); return nil })
+			}}})
+			cfg := baseConfig(r)
+			switch {
+			case tt.task:
+			case tt.turn == "":
+				cfg.Map.Pages[0].Session = tt.opens
+			default:
+				cfg.Map.Pages[1].Session = tt.opens
+			}
+			d := dashtest.New(t, cfg, 120, 30)
+			if tt.task {
+				d.Press("x")
+			} else if tt.turn != "" {
+				d.Press(tt.turn)
+			}
+			d.RequireContains("┐ News ┌")
+			d.Advance(tt.after)
+			d.Press(tt.key)
+			if d.Contains("┐ News ┌") == tt.closes {
+				t.Fatalf("after %v %s has closed it = %v, want %v:\n%s", tt.after, tt.key, !tt.closes, tt.closes, d.Screen())
+			}
+			if !tt.closes {
+				d.RequireContains("One moment: this has only just appeared.")
+			}
+		})
+	}
+	t.Run("a space is typed", func(t *testing.T) {
+		t.Parallel()
+		cfg := baseConfig(collect.New[state]())
+		cfg.Map.Pages[0].Session = field
+		d := dashtest.New(t, cfg, 120, 30)
+		d.Advance(soon)
+		d.Press("a", "space", "b")
+		d.RequireContains("a b")
+	})
+}
+
+// The Enter that closes what came by itself does nothing behind it when it is pressed twice or held
+// down. Behind a pop-up that the user has opened it does what it always did.
+func TestTheEnterThatClosedWhatCameByItself(t *testing.T) {
+	t.Parallel()
+	const byItself, byKey = true, false
+	twice := func(d *dashtest.Driver) { d.Press("enter"); d.Advance(120 * time.Millisecond); d.Press("enter") }
+	held := func(d *dashtest.Driver) {
+		for range 60 {
+			d.Press("enter")
+			d.Advance(33 * time.Millisecond)
+		}
+	}
+	notice := func() dashygotui.Modal[state] { return &modal.Notice[state]{Title: "News", Lines: []string{"text"}} }
+	question := func() dashygotui.Modal[state] { return confirmPop("News", nil) }
+	for name, tt := range map[string]struct {
+		pop   func() dashygotui.Modal[state]
+		self  bool
+		press func(d *dashtest.Driver)
+		runs  int // how often the row behind it was run, the first time included
+	}{
+		"a notice, twice":           {notice, byItself, twice, 1},
+		"a notice, held":            {notice, byItself, held, 1},
+		"a question, twice":         {question, byItself, twice, 1},
+		"what a row opened, closed": {notice, byKey, twice, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runs := 0
+			d := popupsApp(t, func(c *ctx) tea.Cmd {
+				if runs++; runs > 1 {
+					return nil
+				}
+				if !tt.self {
+					c.PushModal(tt.pop())
+					return nil
+				}
+				return c.RunTask("work", "", ok, func(c *ctx, _ result) tea.Cmd { c.PushModal(tt.pop()); return nil })
+			})
+			d.Press("1", "enter")
+			d.RequireContains("┐ News ┌")
+			d.Advance(5 * time.Second)
+			tt.press(d)
+			d.RequireAbsent("┐ News ┌")
+			if runs != tt.runs {
+				t.Fatalf("the row behind it was run %d times, want %d", runs, tt.runs)
+			}
+			d.Advance(time.Second)
+			d.Press("enter")
+			if runs != tt.runs+1 {
+				t.Errorf("a new Enter on the row does nothing:\n%s", d.Screen())
+			}
+		})
+	}
+}
+
 // A terminal sends two Esc that arrive together, from a held key say, as Alt+Esc.
 func TestTwoEscAtOnceAreAnEsc(t *testing.T) {
 	t.Parallel()

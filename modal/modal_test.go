@@ -335,11 +335,11 @@ func TestNotice(t *testing.T) {
 	}
 	t.Run("static text with a badge", func(t *testing.T) {
 		d := open(t, &modal.Notice[state]{Title: "Report", Badge: "[OK]", Lines: []string{"All good.", "", "Nothing to do."}})
-		d.RequireContains("Report", "[OK]", "All good.", "Nothing to do.", "to return")
+		d.RequireContains("Report", "[OK]", "All good.", "Nothing to do.", "[Enter] OK")
 	})
 	t.Run("long text scrolls", func(t *testing.T) {
 		d := open(t, &modal.Notice[state]{Title: "Log", Lines: long})
-		d.RequireContains("line number 00", "scroll", "rows 1-36 of 60")
+		d.RequireContains("line number 00", "[Enter] OK [↑↓] Scroll", "rows 1-36 of 60")
 		d.RequireAbsent("line number 59")
 		d.Press("end")
 		d.RequireContains("line number 59")

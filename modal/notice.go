@@ -2,7 +2,6 @@ package modal
 
 import (
 	"cmp"
-	"math"
 	"slices"
 	"strings"
 
@@ -323,10 +322,8 @@ func (n *Notice[S]) act(ctx *dashygotui.Context[S], s dashygotui.Shortcut[S]) te
 	return nil
 }
 
-// hints is the bottom border of a live notice, for budget cells: its own keys,
-// scrolling when there is something to scroll, and Esc. The first one has all that, the next
-// not scrolling. Where the others do not all fit, the last has them without some of their
-// words: a key nobody can see might as well not be there.
+// hints is the bottom border, for budget cells. A live notice names its own keys and Esc. One that only
+// shows text names the key bound to Select, which closes it, as the pop-up of a job does.
 func (n *Notice[S]) hints(ctx *dashygotui.Context[S], scrolls bool, budget int) []string {
 	th, k := ctx.Theme(), ctx.Keys()
 	own, rs := n.keys(ctx)
@@ -337,60 +334,18 @@ func (n *Notice[S]) hints(ctx *dashygotui.Context[S], scrolls bool, budget int) 
 				Style: tones.Style(th, int(s.Tone)), Prio: cmp.Or(s.Prio, 30), Tinted: s.Tone != dashygotui.ToneDefault})
 		}
 	}
-	word := "Close"
-	if ctx.ModalDepth() > 1 {
-		word = "Back"
-	}
-	hints = append(hints, panel.Hint{Key: rs.back(k), Label: word, Style: th.Key, Prio: 1000})
-	whole := func(hints []panel.Hint) string { return panel.FitHints(th, hints, math.MaxInt) }
-	var out []string
-	if scrolls {
-		out = append(out, whole(slices.Insert(slices.Clone(hints), len(hints)-1, panel.Hint{Key: moves(ctx), Label: "Scroll", Style: th.Key})))
-	}
-	out = append(out, whole(hints))
-	for i := len(hints) - 1; i >= 0 && text.Width(whole(hints)) > budget; i-- {
-		hints[i].Label = ""
-	}
-	return append(out, panel.FitHints(th, hints, budget))
-}
-
-// moves names the keys that scroll.
-func moves[S any](ctx *dashygotui.Context[S]) string {
-	k := ctx.Keys()
-	return keylabel.Pair(ctx.Theme().G, keylabel.First(keylabel.Keys(k.Up), ""), keylabel.First(keylabel.Keys(k.Down), ""))
-}
-
-// returns is the bottom border of a notice that only shows text: how to scroll it, when that
-// is needed, and how to close it. The first one says more than the last.
-func (n *Notice[S]) returns(ctx *dashygotui.Context[S], scrolls bool) []string {
-	closers := n.closers(ctx)
-	last := len(closers) - 1
+	out := panel.Hint{Key: rs.back(k), Label: "Close", Style: th.Key, Prio: 1000}
 	switch {
-	case scrolls:
-		back := closers[0] + " return"
-		return []string{strings.TrimSpace(moves(ctx) + " scroll " + ctx.Theme().G.Sep + " " + back), back}
-	case last > 0:
-		return []string{"press " + strings.Join(closers[:last], ", ") + " or " + closers[last] + " to return"}
+	case !n.live():
+		out.Key, out.Label = keylabel.Name(rs.first(k.Select, actCancel, "enter")), "OK"
+	case ctx.ModalDepth() > 1:
+		out.Label = "Back"
 	}
-	return []string{"press " + closers[last] + " to return"}
-}
-
-// closers are the keys the bottom border says close the notice: the first one
-// bound to Select, the first other than Esc bound to Back, and q.
-func (n *Notice[S]) closers(ctx *dashygotui.Context[S]) []string {
-	k := ctx.Keys()
-	_, rs := n.keys(ctx)
-	back := slices.DeleteFunc(rs.keys(k.Back, actCancel), func(name string) bool { return name == "esc" })
-	names := []string{rs.first(k.Select, actCancel, "enter")}
-	for _, name := range []string{keylabel.First(back, "esc"), "q"} {
-		if rs.action(name) == actCancel && !slices.Contains(names, name) {
-			names = append(names, name)
-		}
+	moves := ""
+	if scrolls {
+		moves = keylabel.PairOf(th.G, k.Up, k.Down)
 	}
-	for i, name := range names {
-		names[i] = "[" + keylabel.Glyph(ctx.Theme().G, name) + "]"
-	}
-	return names
+	return scroll.Keys(th, append(hints, out), moves, "", budget)
 }
 
 // Render implements dashygotui.Modal.
@@ -399,11 +354,7 @@ func (n *Notice[S]) Render(ctx *dashygotui.Context[S], size dashygotui.Size) []s
 	pos := scroll.From(n.offset(ctx, p.lines, len(p.lines)-p.shown()), len(p.lines), p.shown())
 	body := make([]string, min(n.height(p.lines), p.room-len(p.fixed))) // what the text does not fill stays empty
 	copy(body, p.lines[pos.At:pos.At+pos.Shown])
-	box := scroll.Box{Title: p.title, Badge: p.badge, Body: append(body, p.fixed...), Pos: pos, Rows: len(body)}
-	if n.live() {
-		box.Notes = n.hints(ctx, pos.More(), p.w-10)
-	} else {
-		box.Notes = n.returns(ctx, pos.More())
-	}
+	box := scroll.Box{Title: p.title, Badge: p.badge, Body: append(body, p.fixed...), Pos: pos, Rows: len(body),
+		Notes: n.hints(ctx, pos.More(), p.w-10)}
 	return box.Draw(ctx.Theme(), p.w, len(box.Body)+2)
 }

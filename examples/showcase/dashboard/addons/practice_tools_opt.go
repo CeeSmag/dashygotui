@@ -7,8 +7,8 @@ import (
 	"github.com/CeeSmag/dashygotui/examples/showcase/dashboard"
 )
 
-// A step that does something: a Job. It says what it will change, writes output, says how
-// far it is, can be stopped, and fails the first time on purpose.
+// A step that does something: a Job. It says what it will change, names the parts of its work, writes
+// output, says how far it is, can be stopped, and fails the first time on purpose.
 
 var practiceToolsOpt = dashboard.Job{
 	Label:   "Install the Tools",

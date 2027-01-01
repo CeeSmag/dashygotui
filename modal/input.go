@@ -112,7 +112,8 @@ type Edit[S any] struct {
 	Submit func(ctx *dashygotui.Context[S], value string) tea.Cmd
 	// Save stores the accepted value in the background and returns a message
 	// for the footer, or an error to show in the editor. It must return when ctx is
-	// cancelled.
+	// cancelled. When it takes longer than half a second the modal shows a bar, and the
+	// step that Save has named with the Step of its logs.TaskOutput, if it has.
 	Save func(ctx context.Context, value string) (message string, err error)
 	// OnSaved is called, with the modal already closed, once Save has succeeded,
 	// with the message Save returned. Return the command to run next, for
@@ -278,7 +279,7 @@ func (e *Edit[S]) box(ctx *dashygotui.Context[S], size dashygotui.Size) tall {
 		enter = "Next"
 	}
 	body = append(body, "", drawInput(th, &e.input, inner))
-	body = append(body, e.rows(th, inner)...)
+	body = append(body, rows(ctx, &e.saver, inner)...)
 	k := ctx.Keys()
 	rs := editRules(k)
 	back := rs.back(k)

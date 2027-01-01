@@ -29,13 +29,14 @@ type (
 	shopJob = stdaddons.Job[shop]
 )
 
-// jobApp is a dashboard with jobs in a panel, one more in a window, and three keys: e opens
-// an editor, and ctrl+b, which works everywhere, runs the row "job".
+// jobApp is a dashboard with jobs in a panel, one more in a window, and four keys: e opens
+// an editor, ctrl+p one with a secret in it, and ctrl+b, which works everywhere, runs the row "job".
 type jobApp struct {
 	*dashtest.Driver
 	t      *testing.T
 	open   bool   // what the poll finds
 	polled func() // called by each poll, before the new state is in
+	during func() // of a test with a second job: called by its work
 	copied string
 }
 
@@ -75,6 +76,9 @@ func (a *jobApp) config(jobs ...dashygotui.Addon[shop]) dashygotui.Config[shop] 
 			Shortcuts: []dashygotui.Shortcut[shop]{
 				{Key: "ctrl+b", Scope: dashygotui.ScopeEverywhere, Run: func(c *shopCtx) tea.Cmd { return c.RunRow("job") }},
 				{Key: "e", Modal: func(*shopCtx) dashygotui.Modal[shop] { return &modal.Edit[shop]{Title: "The Editor"} }},
+				{Key: "ctrl+p", Modal: func(*shopCtx) dashygotui.Modal[shop] {
+					return &modal.Edit[shop]{Title: "The Secret", Secret: true, Initial: "hunter22", Current: "BEGIN KEY\n  4rf7ujm8\n}\n5tgb6yhn\nEND KEY"}
+				}},
 			},
 			Hooks: []dashygotui.Hook[shop]{{
 				Msg: func(_ *shopCtx, msg tea.Msg) tea.Cmd { a.copied = fmt.Sprint(msg); return nil }, // the clipboard is the terminal's
@@ -151,13 +155,17 @@ func TestAJobFromStartToEnd(t *testing.T) {
 		a.requirePopUp("Count", false) // opening the row starts it and no more
 		a.requireFooter("Working: Count...")
 		a.Advance(75 * time.Second)
+		a.requirePopUp("Count", true) // it takes longer, so its pop-up opens by itself
+		a.RequireContains("⠋ Working: Count...", "1:15", "Running in the background. You can close this window.", "[Esc] Close", "[o] Details", "[x] Cancel")
+		a.Press("esc")
+		a.requirePopUp("Count", false)
 		a.requireRow("Count", "[1:15]")
 		fmt.Fprintln(logs.TaskOutput(ctx), "one apple")
 		logs.TaskOutput(ctx).Progress(1, 4)
 		a.requireRow("Count", "[25% 1:15]")
 		a.Press("enter") // opened again it shows the work
 		a.requirePopUp("Count", true)
-		a.RequireContains("one apple", "25% 1:15", "[x] Stop", "[Esc] Close")
+		a.RequireContains("one apple", "] 25%", "┐ 1:15 ┌", "[x] Cancel", "[Esc] Close")
 		a.Press("esc")
 		a.requirePopUp("Count", false)
 		a.requireRow("Count", "[25% 1:15]") // it goes on
@@ -263,6 +271,7 @@ func TestAJobWaitsForTheStateToFollow(t *testing.T) {
 			}
 			a.open = true
 			a.Advance(3 * time.Second)
+			a.Press("esc") // its pop-up has opened by itself
 			a.polled = look
 			return "It is open.", nil
 		}})
@@ -396,19 +405,19 @@ func TestStoppingAJob(t *testing.T) {
 			if ctx.Err() == nil {
 				t.Error("x did not stop it")
 			}
-			a.RequireContains("Stopping.")
-			a.RequireAbsent("[x] Stop") // it has been told
+			a.RequireContains("Canceling...")
+			a.RequireAbsent("[x] Cancel") // it has been told
 			a.Press("esc")
-			a.requireRow("Copy", "[! stopping]")
+			a.requireRow("Copy", "[! canceling]")
 			return "All copied.", ctx.Err()
 		}})
 		a.Press("enter")
 		a.requirePopUp("Copy", false) // that is no failure
-		a.requireFooter("Copy: stopped before it was done")
+		a.requireFooter("Copy: canceled")
 		if strings.Contains(a.footer(), "✗") {
 			t.Errorf("the footer calls it a failure: %q", a.footer())
 		}
-		want := "[- stopped]"
+		want := "[- canceled]"
 		if status != nil {
 			want = "[✗ Closed]"
 		}
@@ -427,7 +436,7 @@ func TestAStoppedJobIsDoneAgain(t *testing.T) {
 		return "Copied.", ctx.Err()
 	}})
 	a.Press("enter")
-	a.RequireContains("It was stopped before it was done.", "[r] Again")
+	a.RequireContains("Canceled.", "[r] Again")
 	a.Press("r")
 	a.RequireContains("✓ Copied.")
 	if runs != 2 {
@@ -665,7 +674,7 @@ func TestAJobThatFails(t *testing.T) {
 			a, runs := setup(t, status)
 			a.Press("enter")
 			a.requirePopUp("Copy", true) // by itself
-			a.RequireContains("copying the photos", "✗ It failed: the disk is full", "[r] Try again", "[y] Copy", "[Esc] Close")
+			a.RequireContains("copying the photos", "✗ Failed: the disk is full", "[r] Try again", "[y] Copy", "[Esc] Close")
 			a.requireFooter("✗ Copy failed: the disk is full")
 			a.Press("esc")
 			a.Tick()
@@ -676,9 +685,11 @@ func TestAJobThatFails(t *testing.T) {
 			}
 			a.requirePopUp("Copy", true)
 			a.Press("r")
+			a.RequireContains("✓ Copied.", "[Enter] OK")
+			a.RequireAbsent("Failed")
+			a.Press("o")
 			a.RequireContains("✓ Copied.", "[r] Again")
-			a.RequireAbsent("It failed")
-			a.Press("esc")
+			a.Press("esc", "esc")
 			if want := map[bool]string{true: "[✓ done]", false: "[✓ Open]"}[status == nil]; a.row("Copy") != want {
 				t.Errorf("the row says %q, want %q", a.row("Copy"), want)
 			}
@@ -724,7 +735,7 @@ func TestAJobThatFails(t *testing.T) {
 		a.Press("esc")
 		a.requireRow("Copy", "[✗ failed]")
 		a.Press("enter")
-		a.RequireContains("It failed: the disk is full") // nobody has read it yet
+		a.RequireContains("Failed: the disk is full") // nobody has read it yet
 		if *runs != 1 {
 			t.Fatal("the row tried again before it said why it had failed")
 		}
@@ -746,7 +757,7 @@ func TestAJobThatFails(t *testing.T) {
 		}})
 		a.Press("enter", "r")
 		a.requirePopUp("Copy", true) // it opens by itself this time too
-		a.RequireContains("It failed")
+		a.RequireContains("Failed")
 		if runs != 2 {
 			t.Errorf("run %d times, want 2", runs)
 		}
@@ -790,8 +801,8 @@ func TestAJobAfterWhichNoPollAnswers(t *testing.T) {
 	}
 	a.requireRow("Restart", "[✗ Closed]")
 	a.Press("enter") // it was done, so it is not done again unasked
-	a.RequireContains("✓ Done.", "[r] Again")
-	a.Press("esc")
+	a.RequireContains("✓ Done.", "[Enter] OK")
+	a.Press("enter")
 	down, a.open = nil, true
 	a.Notify()
 	a.requireRow("Restart", "[✓ Open]")
@@ -823,7 +834,7 @@ func TestAJobOverWhatTheUserTypes(t *testing.T) {
 			a.RequireContains("The Editor", "half a word")
 			fmt.Fprintln(logs.TaskOutput(ctx), "one photo")
 			a.Press("ctrl+b")
-			a.RequireContains("one photo", "[Esc] Back")
+			a.RequireContains("one photo", "Running in the background.", "[Esc] Close")
 			a.Press("ctrl+b", "ctrl+b") // it is up already
 			a.Press("esc")
 			a.RequireAbsent("one photo")
@@ -855,7 +866,7 @@ func TestAJobIsNotStartedTwice(t *testing.T) {
 			if runs++; runs == 2 {
 				a.RequireContains("This will happen:") // that of r
 				a.Press("enter")
-				a.RequireContains("[x] Stop")
+				a.RequireContains("[x] Cancel")
 			}
 			return "", errFull
 		}})
@@ -879,9 +890,9 @@ func TestAJobsPopUpSaysEverything(t *testing.T) {
 		{"a message", "Copied 12 GB in 3 minutes.", nil, []string{"✓ Copied 12 GB in 3 minutes."}},
 		{"none", "", nil, []string{"✓ Done."}},
 		{"a long reason", "", errors.New(long), nil},
-		{"several reasons", "", errors.Join(errors.New("no photos"), errors.New("no films")), []string{"✗ It failed: no photos", "no films"}},
-		{"a message that is not true", "All copied.", errFull, []string{"✗ It failed: the disk is full", "✗ Copy failed: the disk is full"}},
-		{"colours and tabs", "", errors.New("\x1b[31mred\x1b[0m\ttape\x07"), []string{"✗ It failed: red    tape"}},
+		{"several reasons", "", errors.Join(errors.New("no photos"), errors.New("no films")), []string{"✗ Failed: no photos", "no films"}},
+		{"a message that is not true", "All copied.", errFull, []string{"✗ Failed: the disk is full", "✗ Copy failed: the disk is full"}},
+		{"colours and tabs", "", errors.New("\x1b[31mred\x1b[0m\ttape\x07"), []string{"✗ Failed: red    tape"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -906,12 +917,12 @@ func TestWhatAJobWritesIsReadWhole(t *testing.T) {
 		t.Parallel()
 		var a *jobApp
 		a = newJobApp(t, shopJob{Label: "Copy", Work: func(context.Context, shop) (string, error) {
-			a.Press("enter")
-			a.RequireContains("Working. You can close this: the work goes on.")
+			a.Press("enter", "o")
+			a.RequireContains("Running in the background. You can close this window.")
 			return "", nil
 		}})
 		a.Press("enter")
-		a.RequireAbsent("Working.")
+		a.RequireAbsent("Running in the background")
 	})
 	t.Run("a line wider than the pop-up", func(t *testing.T) {
 		t.Parallel()
@@ -920,7 +931,7 @@ func TestWhatAJobWritesIsReadWhole(t *testing.T) {
 			fmt.Fprintln(logs.TaskOutput(ctx), line)
 			return "", errFull
 		}})
-		a.Press("enter")
+		a.Press("enter", "o")
 		if got := regexp.MustCompile(`[^0-9a-z]`).ReplaceAllString(a.Screen(), ""); !strings.Contains(got, line) {
 			t.Errorf("it is cut short:\n%s", a.Screen())
 		}
@@ -929,7 +940,7 @@ func TestWhatAJobWritesIsReadWhole(t *testing.T) {
 		t.Parallel()
 		var a *jobApp
 		a = newJobApp(t, shopJob{Label: "Copy", Work: func(ctx context.Context, _ shop) (string, error) {
-			a.Press("enter")
+			a.Press("enter", "o")
 			for i := range 20000 {
 				fmt.Fprintf(logs.TaskOutput(ctx), "photo %d\n", i)
 			}
@@ -975,7 +986,7 @@ func boxRows(d *dashtest.Driver) int {
 	return slices.IndexFunc(d.Lines(), last.MatchString) - max(from, 0) - 1
 }
 
-// While it runs, the pop-up keeps rows for what is still to come. When it is over there is none.
+// While it runs, the details keep rows for what is still to come. When it is over there is none.
 func TestAJobsPopUpIsAsHighAsWhatItSays(t *testing.T) {
 	t.Parallel()
 	var a *jobApp
@@ -1000,7 +1011,7 @@ func TestAJobsPopUpIsAsHighAsWhatItSays(t *testing.T) {
 	if got := boxRows(a.Driver); got != 1 {
 		t.Errorf("a reason of one line has %d rows:\n%s", got, a.Screen())
 	}
-	a.Press("r")
+	a.Press("o", "r")
 	a.RequireContains("photo 1 ", "photo 9 ", "✓ Copied.")
 	if got := boxRows(a.Driver); got != 11 {
 		t.Errorf("9 lines, an empty one and the message have %d rows:\n%s", got, a.Screen())
@@ -1008,7 +1019,7 @@ func TestAJobsPopUpIsAsHighAsWhatItSays(t *testing.T) {
 }
 
 // However long the reason is, and wherever the user has scrolled to, the border says that it
-// failed.
+// failed: that of the pop-up, and after o that of the details.
 func TestTheBorderSaysThatAJobFailed(t *testing.T) {
 	t.Parallel()
 	for name, err := range map[string]error{"failed": errors.New(strings.Repeat("the disk is full, ", 20) + "END"), "well": nil} {
@@ -1020,9 +1031,11 @@ func TestTheBorderSaysThatAJobFailed(t *testing.T) {
 		}})
 		a.Resize(40, 10)
 		a.Press("enter")
-		a.RequireContains("END")
-		for _, key := range []string{"end", "home"} {
+		for _, key := range []string{"end", "home", "o", "home", "end"} {
 			a.Press(key)
+			if key == "end" || key == "o" {
+				a.RequireContains("END")
+			}
 			if top := a.Lines()[1]; strings.Contains(top, "✗ failed 0:00") != (err != nil) || !strings.Contains(top, "0:00") {
 				t.Errorf("%s, after %s the border says %q", name, key, top)
 			}
@@ -1043,7 +1056,7 @@ func TestAnAddressInAJobsPopUp(t *testing.T) {
 		}})
 		cfg.Glyphs = glyphs
 		a.Driver = dashtest.New(t, cfg, 100, 30)
-		a.Press("enter")
+		a.Press("enter", "o")
 		a.RequireContains("see " + one)
 		raw, n := a.Raw(), map[dashygotui.GlyphMode]int{dashygotui.GlyphsUnicode: 1}[glyphs]
 		if got := strings.Count(raw, ";"+one+"\a"); got != 2*n {
@@ -1103,7 +1116,7 @@ func TestCopyingWhatAJobWrote(t *testing.T) {
 	a.requireFooter("Copied, if your terminal allows it.")
 	a.Press("esc", "2", "enter")
 	a.copied = "before"
-	a.Press("y")
+	a.Press("o", "y")
 	if a.requireFooter("There is nothing to copy."); a.copied != "before" {
 		t.Errorf("copied %q, but there was nothing", a.copied)
 	}
@@ -1159,11 +1172,11 @@ func TestAJobAtEverySize(t *testing.T) {
 		a.Press("enter")
 		check("the question")
 		a.Press("enter")
-		a.RequireContains("It was stopped before it was done.")
+		a.RequireContains("Canceled.")
 		check("stopped")
 		ending = errFull
 		a.Press("r", "enter")
-		a.RequireContains("It failed: the disk is full")
+		a.RequireContains("Failed: the disk is full")
 		check("failed")
 	}
 }
@@ -1204,5 +1217,6 @@ func TestAJobThatFailsWhileNobodyLooks(t *testing.T) {
 	a.Advance(day)
 	a.RequireAbsent("1 error")
 	a.Press("!")
-	a.RequireContains("1 went wrong", "  Back Up: stopped before it was done")
+	a.RequireContains("1 went wrong", "  Back Up: canceled")
+	a.RequireAbsent("stopped") // it is one message, in one word
 }

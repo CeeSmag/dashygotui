@@ -223,7 +223,7 @@ func (m *model[S]) keyLabel(b key.Binding) string {
 
 // pairLabel is keyLabel for two bindings that do opposite things.
 func (m *model[S]) pairLabel(a, b key.Binding) string {
-	return keylabel.Pair(m.th.G, keylabel.First(keylabel.Keys(a), ""), keylabel.First(keylabel.Keys(b), ""))
+	return keylabel.PairOf(m.th.G, a, b)
 }
 
 // backLabel names the keys that leave a view: the first two bound to Back and

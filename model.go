@@ -118,7 +118,7 @@ type model[S any] struct {
 	known     *work.Known // what the library's own addons say of their work
 	leaving   *leaving[S] // the question whether to leave, while it is open
 	away      away        // for a user who looks somewhere else
-	pressing  bool        // a key press is being handled
+	pressing  bool        // this Update is for a key press
 	shut      time.Time   // when a pop-up last closed by itself
 
 	// queue holds commands that code running inside Update produced without
@@ -186,13 +186,10 @@ func newModel[S any](run context.Context, d *Dashboard[S]) *model[S] {
 		Way:    func(id string) string { return d.ref(id, "?") }, // no view has that ID and a row in it
 		Named:  m.named,
 		PopUps: func() int { return len(m.popups) },
-		Again: func() {
-			if top := m.topPopup(); top != nil {
-				top.key, top.opened, top.keyAt = m.key, m.now(), m.now()
-				return
-			}
-			m.arrive("")
-		},
+		Masked: m.masked,
+		Again:  m.again,
+		Anew:   m.anew,
+		Shows:  m.shows,
 	}
 	m.known = Local[work.Known](m.ctx, "")
 	m.known.Ended = m.workEnded
@@ -395,9 +392,11 @@ func (m *model[S]) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	m.holdFocus()
 	if !m.quitting {
 		m.later(m.attend())
+		m.later(m.showSlow())
 	}
 	m.holdPopup()
 	m.holdTail()
+	m.pressing = false
 	m.later(m.follow())
 	if len(m.queue) > 0 {
 		cmd = tea.Batch(append([]tea.Cmd{cmd}, m.queue...)...)

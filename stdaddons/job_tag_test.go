@@ -34,5 +34,5 @@ func TestJobTaskGoesByItsID(t *testing.T) {
 		Poll: func(context.Context) (state, error) { return state{}, nil },
 		Map:  dashygotui.Map[state]{Pages: []dashygotui.Page[state]{page}, Shortcuts: []dashygotui.Shortcut[state]{stop}}}, 110, 24)
 	d.Press("enter")
-	d.RequireContains("running false: copying", "stopped")
+	d.RequireContains("running false: copying", "[- canceled]")
 }

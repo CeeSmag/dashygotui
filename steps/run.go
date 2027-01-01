@@ -94,7 +94,7 @@ func known[S any](c *dashygotui.Context[S]) *work.Known { return dashygotui.Loca
 
 // stands is how the run through the list stands. The job under way speaks for itself as well.
 func (l *state[S]) stands(c *dashygotui.Context[S]) work.Run {
-	r := work.Run{Label: l.Title}
+	r := work.Run{Label: l.Title, View: l.ID}
 	switch {
 	case l.at < 0, l.phase == working && !l.all: // nothing, or one job by itself
 	case l.phase == asking && (l.takes(c, l.at) || l.inside(c, l.at)):

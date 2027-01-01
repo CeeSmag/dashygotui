@@ -77,6 +77,11 @@ func Pair(g theme.Glyphs, a, b string) string {
 	return Name(a) + "/" + Name(b)
 }
 
+// PairOf is [Pair] for the first keys of two bindings.
+func PairOf(g theme.Glyphs, a, b key.Binding) string {
+	return Pair(g, First(Keys(a), ""), First(Keys(b), ""))
+}
+
 // capital returns s with its first letter in upper case.
 func capital(s string) string {
 	if s == "" {

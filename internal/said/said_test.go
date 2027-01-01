@@ -20,6 +20,8 @@ func TestWithout(t *testing.T) {
 		{"postgres://me:" + url.PathEscape("p@s/s word") + "@db", "postgres://me:***@db", []string{"p@s/s word"}},
 		{"xhunter2", "***", []string{"hunter2", "xhunt", "hunt"}}, // whichever is found first
 		{"aaaaaaa", "***", []string{"aaaa"}},
+		{"read\nBEGIN\r\nline2\n}\nEND, and {", "read\n***, and {", []string{"BEGIN\r\nline2\n}\nEND"}},
+		{"line2 of } it", "*** of } it", []string{"BEGIN\r\n  line2\n}\nEND"}},
 
 		// A short one takes the word along.
 		{"Backup failed: -pa refused", "*** *** *** refused", []string{"a"}},

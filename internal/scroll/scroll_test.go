@@ -2,6 +2,7 @@ package scroll
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -246,5 +247,35 @@ func TestABoxFitsEverySize(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// Where the keys do not all fit with their words, those at the end lose theirs first, but for one.
+func TestTheKeysInABorder(t *testing.T) {
+	th := theme.New(theme.Default(), false)
+	hints := []panel.Hint{{Key: "Esc", Label: "Hide"}, {Key: "o", Label: "Details"}, {Key: "x", Label: "Stop"}}
+	for _, tt := range []struct {
+		hints  []panel.Hint
+		moves  string
+		budget int
+		want   []string
+	}{
+		{hints, "", 31, []string{"[Esc] Hide [o] Details [x] Stop", "[Esc] Hide [o] Details [x] Stop"}},
+		{hints, "", 30, []string{"[Esc] Hide [o] Details [x] Stop", "[Esc] Hide [o] [x] Stop"}},
+		{hints, "", 22, []string{"[Esc] Hide [o] Details [x] Stop", "[Esc] [o] [x] Stop"}},
+		{hints, "", 13, []string{"[Esc] Hide [o] Details [x] Stop", "[Esc] [o] [x]"}},
+		{hints, "w/s", 80, []string{"[Esc] Hide [o] Details [w/s] Scroll [x] Stop", "[Esc] Hide [o] Details [x] Stop", "[Esc] Hide [o] Details [x] Stop"}},
+		{hints[:1], "w/s", 80, []string{"[Esc] Hide [w/s] Scroll", "[Esc] Hide", "[Esc] Hide"}},
+	} {
+		got := Keys(th, tt.hints, tt.moves, "x", tt.budget)
+		for i := range got {
+			got[i] = ansi.Strip(got[i])
+		}
+		if !slices.Equal(got, tt.want) {
+			t.Errorf("%d keys, %q, in %d cells: %q, want %q", len(tt.hints), tt.moves, tt.budget, got, tt.want)
+		}
+	}
+	if hints[1].Label == "" {
+		t.Error("the caller's keys have lost their words")
 	}
 }

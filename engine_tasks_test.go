@@ -20,6 +20,7 @@ import (
 	"github.com/CeeSmag/dashygotui/internal/collect"
 	"github.com/CeeSmag/dashygotui/logs"
 	"github.com/CeeSmag/dashygotui/modal"
+	"github.com/CeeSmag/dashygotui/stdaddons"
 )
 
 type result = dashygotui.TaskResult
@@ -813,18 +814,31 @@ type looks struct {
 	timers []func(time.Time) tea.Msg // those of a tenth of a second
 	end    func()                    // ends the task
 	frames int
+	later  time.Duration // how far the clock has come, if the test moves it
 }
 
 // newLooks starts a dashboard with one task under way, which has written nothing.
 func newLooks(t *testing.T) *looks {
 	t.Helper()
 	l := &looks{}
+	return l.start(t, option{Label: "Copy", Run: func(c *ctx) tea.Cmd {
+		return c.RunTask("copy", "", l.work)
+	}}, "x")
+}
+
+// work is the function of the task.
+func (l *looks) work(run context.Context) (string, error) {
+	l.out = logs.TaskOutput(run)
+	return "", nil
+}
+
+// start starts a dashboard in which the last of keys begins the task of row, whose hotkey is x.
+func (l *looks) start(t *testing.T, row dashygotui.Addon[state], keys ...string) *looks {
+	t.Helper()
 	r := collect.New[state]()
-	r.Add(dashygotui.Hotkey[state]{Key: "x", Item: option{Label: "Copy", Run: func(c *ctx) tea.Cmd {
-		return c.RunTask("copy", "", func(run context.Context) (string, error) { l.out = logs.TaskOutput(run); return "", nil })
-	}}})
+	r.Add(dashygotui.Hotkey[state]{Key: "x", Item: row})
 	c := baseConfig(r)
-	c.Clock = dashtest.Epoch // the header shows the time
+	c.Clock = func() time.Time { return dashtest.Epoch().Add(l.later) } // the header shows the time
 	c.Timer = func(d time.Duration, fn func(time.Time) tea.Msg) tea.Cmd {
 		if d == 100*time.Millisecond {
 			l.timers = append(l.timers, fn)
@@ -840,11 +854,13 @@ func newLooks(t *testing.T) *looks {
 	l.rawModel = &rawModel{t: t, m: dash.Model(run)}
 	l.exec(l.m.Init())
 	l.send(tea.WindowSizeMsg{Width: 120, Height: 30})
-	l.send(dashtest.KeyPress("tab")) // to the page with the row
+	for _, key := range append([]string{"tab"}, keys[:len(keys)-1]...) { // to the page with the row
+		l.send(dashtest.KeyPress(key))
+	}
 	if len(l.timers) != 0 {
 		t.Fatal("it looks before there is a task")
 	}
-	ended := messages(l.send(dashtest.KeyPress("x"))) // the function has returned, but nobody knows yet
+	ended := messages(l.send(dashtest.KeyPress(keys[len(keys)-1]))) // the function has returned, but nobody knows yet
 	l.end = func() {
 		for _, msg := range ended {
 			l.send(msg)
@@ -948,6 +964,87 @@ func TestAFrameIsDrawnOnlyForSomethingNew(t *testing.T) {
 				t.Fatal("drawn after the task had ended")
 			}
 		}
+	})
+}
+
+// What moves in a pop-up needs ten frames a second, while it is on screen and for nothing else.
+func TestFramesForAPopUpThatMoves(t *testing.T) {
+	t.Parallel()
+	// drawn is in which of the next twenty tenths of a second there was a frame.
+	drawn := func(l *looks) (at []int) {
+		for i := range 20 {
+			if l.later += 100 * time.Millisecond; l.look() {
+				at = append(at, i+1)
+			}
+		}
+		return at
+	}
+	every := func(from int) (all []int) {
+		for i := from; i <= 20; i++ {
+			all = append(all, i)
+		}
+		return all
+	}
+	seconds := []int{10, 20} // as for a task that no pop-up shows
+	check := func(t *testing.T, l *looks, when string, want []int) {
+		t.Helper()
+		if got := drawn(l); !slices.Equal(got, want) {
+			t.Errorf("%s: a frame in the tenths of a second %v, want %v", when, got, want)
+		}
+	}
+	job := func(t *testing.T) *looks {
+		l := &looks{}
+		return l.start(t, stdaddons.Job[state]{Label: "Copy", Work: func(run context.Context, _ state) (string, error) { return l.work(run) }}, "x")
+	}
+	t.Run("a job", func(t *testing.T) {
+		t.Parallel()
+		l := job(t)
+		check(t, l, "it opens by itself after five, and then moves", every(5))
+		first := l.screen()
+		l.later += 100 * time.Millisecond
+		if l.look(); l.screen() == first {
+			t.Errorf("nothing has moved:\n%s", first)
+		}
+		l.send(dashtest.KeyPress("o"))
+		check(t, l, "the details", seconds)
+		l.send(dashtest.KeyPress("esc"))
+		check(t, l, "back from there", every(1))
+		l.send(dashtest.KeyPress("ctrl+c"))
+		if !strings.Contains(l.screen(), "Still Running") {
+			t.Fatalf("nobody is asked:\n%s", l.screen())
+		}
+		check(t, l, "the question whether to leave", seconds)
+		l.send(dashtest.KeyPress("esc"))
+		l.send(tea.WindowSizeMsg{Width: 30, Height: 9})
+		check(t, l, "too small to show it", seconds)
+		l.send(tea.WindowSizeMsg{Width: 120, Height: 30})
+		l.out.Progress(1, 2)
+		check(t, l, "the spinner moves as well", every(1))
+		l.send(dashtest.KeyPress("esc"))
+		check(t, l, "hidden", seconds)
+		l.send(dashtest.KeyPress("x"))
+		check(t, l, "brought back", every(1))
+		l.end()
+		check(t, l, "it is over", nil)
+	})
+	t.Run("a job that the user has turned away from", func(t *testing.T) {
+		t.Parallel()
+		l := job(t)
+		l.send(dashtest.KeyPress("down"))
+		if got := drawn(l); !slices.Equal(got, []int{5, 15}) { // the one that settles it, and then the time
+			t.Errorf("a frame in the tenths of a second %v, want one at the half second and then each second", got)
+		}
+		check(t, l, "from then on", []int{5, 15})
+	})
+	t.Run("a pop-up that saves", func(t *testing.T) {
+		t.Parallel()
+		l := &looks{}
+		l.start(t, option{Label: "Name", Modal: func(*ctx) dashygotui.Modal[state] {
+			return &modal.Edit[state]{Title: "Name", Initial: "Ann", Save: func(run context.Context, _ string) (string, error) { return l.work(run) }}
+		}}, "x", "enter")
+		check(t, l, "the bar comes after five", every(5))
+		l.end()
+		check(t, l, "saved", nil)
 	})
 }
 

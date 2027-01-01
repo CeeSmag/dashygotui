@@ -37,6 +37,7 @@ func TestOutputLines(t *testing.T) {
 		{name: "backspaces rewrite", writes: []string{" 9/12\b\b\b\b\b10/12\n\b\bé\b"}, want: []string{"10/12"}},
 		{name: "a backspace after a carriage return", writes: []string{"abc\r\bx\n"}, want: []string{"x"}},
 		{name: "tabs", writes: []string{"ok\tpkg\n"}, want: []string{"ok    pkg"}},
+		{name: "marks that turn the direction", writes: []string{"\u202egpj.\u2066photo\u200f\n"}, want: []string{"gpj.photo"}},
 		{name: "spaces at the end", writes: []string{"padded   \n"}, want: []string{"padded"}},
 		{name: "a character in pieces", writes: []string{"caf\xc3", "\xa9 \xe2\x9c", "\x93\n"}, want: []string{"café ✓"}},
 		{name: "half a character is not shown yet", writes: []string{"caf\xc3"}, want: []string{"caf"}},
@@ -256,6 +257,99 @@ func TestOutputProgress(t *testing.T) {
 	}
 }
 
+func TestOutputSteps(t *testing.T) {
+	t.Parallel()
+	first := []string{"load", "check", "start", "look"}
+	tests := []struct {
+		name  string
+		calls [][]string
+		want  []string
+		at    int
+	}{
+		{name: "none", at: -1},
+		{name: "the first names all", calls: [][]string{first}, want: first},
+		{name: "one after the other", calls: [][]string{first, {"check"}, {"start"}}, want: first, at: 2},
+		{name: "one is passed over", calls: [][]string{first, {"start"}}, want: []string{"load", "start", "look"}, at: 1},
+		{name: "one was not announced", calls: [][]string{first, {"stop"}, {"check"}}, want: []string{"load", "stop", "check", "start", "look"}, at: 2},
+		{name: "nothing is announced", calls: [][]string{{"a"}, {"b"}, {"c"}}, want: []string{"a", "b", "c"}, at: 2},
+		{name: "something else comes", calls: [][]string{first, {"check", "mend", "look"}}, want: []string{"load", "check", "mend", "look"}, at: 1},
+		{name: "the same once more", calls: [][]string{first, {"check"}, {"check"}}, want: first, at: 1},
+		{name: "the same, and now it is known what comes", calls: [][]string{{"load"}, {"load", "start"}}, want: []string{"load", "start"}},
+		{name: "one that is done is done again", calls: [][]string{first, {"check"}, {"load"}}, want: []string{"load", "check", "load", "start", "look"}, at: 2},
+		{name: "twice in a row, as announced", calls: [][]string{{"try", "try", "give up"}, {"try"}}, want: []string{"try", "try", "give up"}, at: 1},
+		{name: "a name that says nothing", calls: [][]string{first, {""}, {" \x1b[0m\n"}}, want: first},
+		{name: "names are cleaned", calls: [][]string{{"\x1b[31mload\x1b[0m\nit ", "", "che\x07ck\tit"}, {"che\x07ck\tit"}}, want: []string{"load it", "check it"}, at: 1},
+		{name: "marks that turn the direction", calls: [][]string{{"lo\u202ead", "\u2066check\u2069"}}, want: []string{"load", "check"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var o logs.Output
+			for _, c := range tt.calls {
+				o.Step(c[0], c[1:]...)
+			}
+			if names, at := o.Steps(); !slices.Equal(names, tt.want) || at != tt.at {
+				t.Errorf("Steps() = %q, %d, want %q, %d", names, at, tt.want, tt.at)
+			}
+		})
+	}
+}
+
+// What is known of a step is its own, and its name is among the lines: for the details, for a copy
+// and for a run without a dashboard.
+func TestAStepBeginsAnew(t *testing.T) {
+	t.Parallel()
+	var script bytes.Buffer
+	o := logs.TaskOutput(logs.WithOutput(context.Background(), &script))
+	o.Step("load", "check")
+	_, _ = io.WriteString(o, "10%\r20%")
+	o.Progress(1, 5)
+	o.Step("load")
+	if pct, known := o.Percent(); pct != 20 || !known {
+		t.Errorf("Percent() = %v, %v after its own step was named again, want 20", pct, known)
+	}
+	o.Step("check")
+	if _, known := o.Percent(); known {
+		t.Error("how far the step before was is taken for the next")
+	}
+	_, _ = io.WriteString(o, "good\n")
+	if got, want := o.Lines(), []string{"load", "20%", "check", "good"}; !slices.Equal(got, want) {
+		t.Errorf("Lines() = %q, want %q", got, want)
+	}
+	if want := "load\n10%\r20%\ncheck\ngood\n"; script.String() != want {
+		t.Errorf("a script sees %q, want %q", script.String(), want)
+	}
+	names, _ := o.Steps()
+	names[0] = "changed"
+	if again, _ := o.Steps(); again[0] != "load" {
+		t.Error("a caller has changed the steps")
+	}
+}
+
+func TestStepsAreBounded(t *testing.T) {
+	t.Parallel()
+	const most, line = 1000, 4096
+	var o logs.Output
+	for i := range 3 * most {
+		o.Step(fmt.Sprint("step ", i))
+	}
+	if names, at := o.Steps(); len(names) != most || at != most-1 || names[at] != fmt.Sprint("step ", 3*most-1) {
+		t.Errorf("%d steps, the one under way is %d, want the newest %d", len(names), at, most)
+	}
+	many := make([]string, 3*most)
+	for i := range many {
+		many[i] = strings.Repeat("é", line)
+	}
+	o.Step("now", many...)
+	names, at := o.Steps()
+	if len(names) != most || names[at] != "now" {
+		t.Errorf("%d steps, %q under way, want %d and the one just named", len(names), names[at], most)
+	}
+	if last := names[len(names)-1]; len(last) > line || !utf8.ValidString(last) {
+		t.Errorf("a name of %d bytes, valid = %v", len(last), utf8.ValidString(last))
+	}
+}
+
 func TestOutputIsSafeForConcurrentUse(t *testing.T) {
 	t.Parallel()
 	const writers, each = 4, 500
@@ -266,18 +360,22 @@ func TestOutputIsSafeForConcurrentUse(t *testing.T) {
 			for i := range each {
 				fmt.Fprintf(&o, "writer %d line %d\n", w, i)
 				o.Progress(int64(i), each)
+				if i%100 == 0 {
+					o.Step("step", "another")
+				}
 			}
 		})
 		wg.Go(func() {
 			for range each {
 				requireSafe(t, o.Lines())
+				o.Steps()
 				o.Percent()
 			}
 		})
 	}
 	wg.Wait()
-	if got := o.Lines(); len(got) != writers*each {
-		t.Errorf("%d lines, want %d", len(got), writers*each)
+	if got := o.Lines(); len(got) != writers*each+1 { // one for the step, which all of them are at
+		t.Errorf("%d lines, want %d", len(got), writers*each+1)
 	}
 }
 

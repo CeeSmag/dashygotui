@@ -16,6 +16,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/CeeSmag/dashygotui/internal/work"
 	"github.com/CeeSmag/dashygotui/logs"
 )
 
@@ -86,7 +87,8 @@ var ErrStopped = errors.New("stopped before it was done")
 // last, and keeps what the last 16 of them that wrote anything have written.
 //
 // While a task runs, the screen is drawn when it has written something or is a percent
-// further, at most ten times a second, and once a second for the time it has taken.
+// further, at most ten times a second, and once a second for the time it has taken. The
+// library's own pop-ups that show with a moving bar how it goes are drawn ten times a second.
 func (c *Context[S]) Task(tag string) Task {
 	m, found := c.m, Task{Output: &logs.Output{}}
 	for i := range m.ended {
@@ -155,6 +157,9 @@ type task struct {
 	then    []func(TaskResult) tea.Cmd // what comes next
 	starter any                        // the *popup that was open and started it, if one did
 	keys    int                        // how many keys had been pressed when it began, or the first of its chain
+	from    whereabouts                // those of the user then
+	settled bool                       // whether it is shown unasked, see showSlow
+	shown   bool                       // a pop-up has shown it
 
 	// Of a RunTask only.
 	fn     func(context.Context) (string, error)
@@ -163,6 +168,13 @@ type task struct {
 	wrote  *writes
 	asked  bool // it has asked for its RunFirst
 	firm   bool // it must not be stopped halfway: nothing cancels its context
+}
+
+// whereabouts is what the user is looking at: the view or the tab, and the *popup over it, if one is open.
+type whereabouts struct {
+	view  string
+	page  int
+	popup any
 }
 
 // endedTask is what is remembered of a task.
@@ -221,9 +233,9 @@ func (m *model[S]) rowOf(o Option[S]) rowID { return rowID{view: m.view, number:
 // newTask makes a task, for the row whose action is running if one is.
 func (m *model[S]) newTask(tag string, then []func(*Context[S], TaskResult) tea.Cmd) *task {
 	m.token++
-	t := &task{token: m.token, tag: tag, row: m.actor, keys: m.keys, Task: Task{Began: m.now(), Output: &logs.Output{}}}
+	t := &task{token: m.token, tag: tag, row: m.actor, keys: m.keys, from: m.whereabouts(), Task: Task{Began: m.now(), Output: &logs.Output{}}}
 	if m.after != nil {
-		t.keys = m.after.keys
+		t.keys, t.from = m.after.keys, m.after.from
 	}
 	if cb := m.callback; cb != nil && slices.Contains(m.popups, cb.of) {
 		t.starter = cb.of
@@ -262,7 +274,9 @@ func (m *model[S]) runTask(tag, pending string, fn func(context.Context) (string
 				err = ctx.Err() // it may have been stopped while it waited to begin
 			}
 			if err == nil {
+				t.wrote.over.Store(false) // it may go on after the command it asked for
 				text, err = fn(ctx)
+				t.wrote.over.Store(true)
 			}
 			if err != nil && errors.Is(context.Cause(ctx), ErrStopped) {
 				err = ErrStopped
@@ -303,7 +317,8 @@ func (m *model[S]) onTask(msg taskMsg) tea.Cmd {
 
 // aftermath is what the end of a task opens and starts.
 type aftermath struct {
-	keys   int    // see task
+	keys   int // see task
+	from   whereabouts
 	typing bool   // the user has pressed a key since that, and a moment ago: see popup.sudden
 	label  string // of the job or the row
 }
@@ -320,7 +335,7 @@ func (m *model[S]) endTask(t *task, message string, err error) tea.Cmd {
 	t.Ended, t.Err, t.Stopping = m.now(), err, false
 	m.tasks = slices.DeleteFunc(m.tasks, func(p weak.Pointer[task]) bool { return p.Value() == t })
 	m.remember(t)
-	m.after = &aftermath{keys: t.keys, label: cmp.Or(m.known.Job(t.tag).Label, m.labelOf(t.row)), typing: m.keys > t.keys && m.now().Sub(m.keyAt) < pause}
+	m.after = &aftermath{keys: t.keys, from: t.from, label: cmp.Or(m.known.Job(t.tag).Label, m.labelOf(t.row)), typing: m.typing(t)}
 	defer func() { m.after = nil }()
 	switch {
 	case name == "":
@@ -369,7 +384,11 @@ func (m *model[S]) handResult(t *task, res TaskResult, starter *popup[S]) tea.Cm
 			}
 		}
 	}
-	m.flashResult(res.Text, res.Err)
+	say := func() { m.flashResult(res.Text, res.Err) }
+	if m.known.Job(t.tag).Row != "" && errors.Is(res.Err, ErrStopped) {
+		say = func() { m.say(saidStopped, work.Canceled, "") } // in the words of its pop-up
+	}
+	say()
 	var cmds []tea.Cmd
 	if res.Err == nil {
 		cmds = append(cmds, m.refresh()) // the task changed something: a poll already in flight may predate it
@@ -378,9 +397,62 @@ func (m *model[S]) handResult(t *task, res TaskResult, starter *popup[S]) tea.Cm
 		cmds = append(cmds, then(res))
 	}
 	if res.Err != nil && m.showingPending() {
-		m.flashResult(res.Text, res.Err) // the next task has started, but this must be read
+		say() // the next task has started, but this must be read
 	}
 	return tea.Batch(cmds...)
+}
+
+// typing reports whether the user has pressed a key since t began, and a moment ago.
+func (m *model[S]) typing(t *task) bool { return m.keys > t.keys && m.now().Sub(m.keyAt) < pause }
+
+// whereabouts are those of the user now.
+func (m *model[S]) whereabouts() whereabouts {
+	return whereabouts{view: m.view, page: m.page, popup: m.topPopup()}
+}
+
+// showSlow opens the row of a job once more when that is not over soon, wherever the row is: it then
+// shows how the job goes. This is settled once for each job. A user who does something else by then
+// goes on with that, and sees it in the footer.
+func (m *model[S]) showSlow() (cmd tea.Cmd) {
+	for t := range m.underWay() {
+		if t.settled || m.now().Sub(t.Began) < work.Slow {
+			continue
+		}
+		t.settled = true
+		row, before := m.known.Job(t.tag).Row, len(m.popups)
+		if row == "" || !m.waitsFor(t) {
+			continue
+		}
+		if cmd = m.ctx.RunRow(row); len(m.popups) > before {
+			top := m.topPopup()
+			top.sudden, top.key = true, "" // no key is meant for it yet, but Esc
+		}
+	}
+	return cmd
+}
+
+// shows implements [views.Where].Shows.
+func (m *model[S]) shows(tag string, moves bool) {
+	if top := m.topPopup(); top != nil && moves {
+		top.moves = tag
+	}
+	for t := range m.underWay() {
+		t.shown = t.shown || t.tag == tag
+	}
+}
+
+// waitsFor reports whether the user is still where t was started, has left the keys alone, and has not
+// seen it in a pop-up, which they may have hidden. That place may be a pop-up, such as that of a thing
+// in a [Table], but for one they type in. The window of a list of steps shows its jobs itself.
+func (m *model[S]) waitsFor(t *task) bool {
+	now := m.whereabouts()
+	if top := m.topPopup(); top == nil {
+		now.popup = t.from.popup // it may have closed since, as the one of a thing that has gone
+	} else if _, field := top.modal.(PasteModal[S]); field {
+		return false
+	}
+	return now == t.from && m.leaving == nil && !m.typing(t) && !t.shown &&
+		!slices.ContainsFunc(m.known.Runs(), func(r work.Run) bool { return r.View == m.view })
 }
 
 // showingPending reports whether the footer shows a running task's message.
@@ -499,7 +571,10 @@ func (w *workers) wait(limit time.Duration) {
 
 // writes is set when a task has written something. It gets what the task writes, off
 // the update loop, once that is in the task's Output.
-type writes struct{ atomic.Bool }
+type writes struct {
+	atomic.Bool
+	over atomic.Bool // the function of the task has returned
+}
 
 var _ io.Writer = (*writes)(nil)
 
@@ -509,8 +584,12 @@ func (w *writes) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// Over tells the Output that what is written from now on is not the work any more: see
+// [logs.Output.Step].
+func (w *writes) Over() bool { return w.over.Load() }
+
 // How often a task under way is looked at, and how many looks with nothing new are a
-// second, after which the time it has taken is drawn.
+// second, after which the time it has taken is drawn. A pop-up that moves is drawn at each look.
 const (
 	lookEvery = 100 * time.Millisecond
 	idleLooks = 10
@@ -519,7 +598,8 @@ const (
 // follow draws a new frame once a task under way has something new to show. Each Update
 // calls it, and so each frame: it looks every tenth of a second from that frame on, and
 // gives up when there has been another one meanwhile, which has looks of its own. So a
-// task causes ten frames a second at most, and none once it has ended.
+// task causes ten frames a second at most, and none once it has ended. It causes that many
+// while the pop-up on screen shows with something that moves how it goes, see [views.Where].
 //
 // The looks happen in a command, off the update loop, because Bubble Tea draws after
 // every message that reaches Update. They read nothing of the model but the number of
@@ -530,6 +610,10 @@ func (m *model[S]) follow() tea.Cmd {
 	dropped := func(p weak.Pointer[task]) bool { return p.Value() == nil }
 	m.tasks = slices.DeleteFunc(m.tasks, dropped)
 	var news []func() bool // one for each task; like all that outlives it, they do not hold the task
+	last, moves := idleLooks, ""
+	if top := m.topPopup(); top != nil && !m.asks() && !m.tooSmall() {
+		moves = top.moves
+	}
 	for t := range m.underWay() {
 		if t.start == nil {
 			continue // an Exec has the terminal: there is nothing to draw on
@@ -538,6 +622,10 @@ func (m *model[S]) follow() tea.Cmd {
 		wrote.Store(false)
 		pct := percent(out)
 		news = append(news, func() bool { return wrote.Load() || percent(out) != pct })
+		if moves != "" && t.tag == moves || !t.settled && m.known.Job(t.tag).Row != "" {
+			left := work.Slow - m.now().Sub(t.Began) // until it is shown, or has something that moves
+			last = min(last, max(int((left+lookEvery-1)/lookEvery), 1))
+		}
 	}
 	if len(news) == 0 {
 		return nil
@@ -548,7 +636,7 @@ func (m *model[S]) follow() tea.Cmd {
 			switch {
 			case m.frame.Load() != frame:
 				return nil
-			case n == idleLooks || slices.ContainsFunc(news, func(isNew func() bool) bool { return isNew() }):
+			case n == last || slices.ContainsFunc(news, func(isNew func() bool) bool { return isNew() }):
 				return redrawMsg{}
 			}
 			return tea.BatchMsg{look(n + 1)}

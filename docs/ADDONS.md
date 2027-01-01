@@ -351,8 +351,10 @@ What the row shows:
 - **A `Secret`** never. The badge says `[set]`, the editor starts empty, and where the
   application names the value in a message or an error, `***` stands there: from `Save`, from
   `OnChange`, from a task or the poll, before and after it is changed. Of one with fewer than four
-  characters the whole word reads `***`, since it may be a part of any word. What a task writes to
-  its output is shown as it comes, so do not write one there.
+  characters the whole word reads `***`, since it may be a part of any word. Of one with several lines,
+  such as a key, each line of four characters or more reads `***` by itself too. The same goes for what
+  a task writes to its output, where the library shows or copies that. A script, and a view of your own
+  that draws the `Output`, have it as it was written, so better do not write one there.
 
 Hidden is not encrypted. A `Secret` with a `Key` is written to the settings file as it was
 typed; the file can be read by its owner only (mode 0600), and by whatever backs it up. Give a
@@ -589,9 +591,10 @@ background, so it can take its time to find out whether the password is needed.
 
 **What a task writes** to `logs.TaskOutput(ctx)` can be seen while it runs and
 afterwards. That is an `io.Writer`, for a command's output; it keeps the newest 5000 lines
-and drops colours and every other escape sequence. Its `Progress(done, total)` says how
-far the work is, which the task's row shows as `[63%]`. `c.Task(tag)` returns when the task
-began and ended, why it failed, and its `Output`; ask again on every frame.
+and drops colours, every other escape sequence and the marks that turn the direction of writing. Its `Progress(done, total)` says how
+far the work is, which the task's row shows as `[63%]`, and its `Step(name, next...)` which part of
+it is under way and what comes after that. `c.Task(tag)` returns when the task began and ended, why
+it failed, and its `Output`; ask again on every frame.
 
 **Stopping.** `c.StopTask(tag)` cancels the `ctx` of `fn`, as quitting does. The task ends
 when `fn` returns, not before, so pass `ctx` on to everything that waits. Its error is then
@@ -605,7 +608,7 @@ the task is asked before that: see [below](#leaving-while-something-runs).
 
 ### Jobs
 
-Work that takes a while should be seen and can be stopped. `stdaddons.Job` is a row that
+Work that takes a while should be seen and can be canceled. `stdaddons.Job` is a row that
 does all of that, so the feature holds only the work:
 
 ```go
@@ -628,21 +631,41 @@ the user should see to `logs.TaskOutput(ctx)`, and returns when `ctx` is cancell
 
 | The row shows | when |
 | --- | --- |
-| `[63% 0:42]` or `[0:42]` | the work is under way, and until the state has been polled after it |
-| `[! stopping]` | the user has stopped it and it has not returned yet |
+| `[63% 0:42]`, `[Check it 0:42]` with the step that is under way, or `[0:42]` | the work is under way, and until the state has been polled after it |
+| `[! canceling]` | the user has canceled it and it has not returned yet |
 | `[✗ failed]` | it failed, and `Status` does not say that all is well meanwhile |
-| its `Status` | otherwise; without one `[✓ done]` or `[- stopped]`, once it has run |
+| its `Status` | otherwise; without one `[✓ done]` or `[- canceled]`, once it has run |
 
 | Opening the row | when |
 | --- | --- |
-| shows the work in a pop-up: x stops it, r does it again, y copies what it wrote | it is under way, or failed and nobody has seen why |
+| shows the work in its pop-up | it is under way, or failed and nobody has seen why |
 | runs `WhenDone`, or says that there is nothing to do | `Status` says `ToneGood` |
 | asks about the `Changes`, gets the `Rights` and starts the work | otherwise |
 
 - **It is done when `Status` says so**, not when `Work` returned. Without a `Status` it is
   never done, and opening the row does the work each time.
-- **The pop-up can be closed**; the work goes on. When the work fails, the pop-up opens by
-  itself. While the user is in another one it does not: the footer and the row say it.
+- **The pop-up opens by itself** when the work takes longer than half a second. It has the steps
+  that the work names with [`Step`](COOKBOOK.md#show-the-steps-of-the-work), or the `Pending`
+  message, a bar that fills while it is known how far the work is and moves to and fro otherwise,
+  and the last lines of what the work writes. The time for a password does not count.
+- **It opens where the work was started**, wherever its row is, for whoever waits there: after a
+  hotkey or `c.RunRow` from another page, in a view, and over a pop-up with a key that runs the row,
+  such as that of a thing in a `Table`. Esc leads back there. It does not open for a user who has gone
+  to another page or window by then, is at the keys or in a text field, or has opened another pop-up:
+  the row and the footer say it. Nor does it in the window of a list of steps, which shows its jobs
+  itself.
+- **It stays until the user has seen how the work ended**, and Enter closes it, but not one that
+  was pressed before the end came up. Work that is over sooner has no pop-up: the footer says how it
+  went. A failure always opens it, unless the user is in another one.
+
+  | Key | While the work goes on | When it is over |
+  | --- | --- | --- |
+  | Esc | closes it: the work goes on in the background, and Enter on the row brings the pop-up back | closes it |
+  | o | shows all that the work wrote, where y copies it; o or Esc leads back | the same |
+  | x | cancels the work | |
+  | Enter | | closes it |
+  | r, y | | after a failure or when it was canceled: does it again, copies what it wrote and why it failed |
+
 - **`Changes`** is asked wherever the job is started from: a hotkey, `c.RunRow` and the r of
   the pop-up too. It is asked each time, with the state of that moment.
 - **`Ask`** is a question of your own in place of the one that `Changes` makes: a `modal.Typed` with a
@@ -650,13 +673,14 @@ the user should see to `logs.TaskOutput(ctx)`, and returns when `ctx` is cancell
   asked in the same places. See [Questions](#questions).
 - **`Rights`** comes before `Work`, once: nil, a `RunFirst` with the command that asks for
   the password, or another reason why not. When the user refuses, nothing has been changed,
-  so the job has not failed. Nor has one that the user stopped.
+  so the job has not failed. Nor has one that the user canceled.
 - **`OnSuccess`** is called once each time the work has succeeded, with its message, wherever
   it was started from: to [leave after an update](COOKBOOK.md#leave-after-an-update), say. It
-  comes after everything else that the end of the work does.
+  comes after everything else that the end of the work does. A page or view that it leads to is beneath
+  the pop-up with the result; `c.CloseModal()` takes that away.
 - **`MustFinish: true`** is for work that leaves something broken when it is stopped halfway.
-  x is offered nowhere, `ctx` is never cancelled, and who wants to leave can only wait; see
-  [below](#leaving-while-something-runs).
+  x is offered nowhere, the pop-up says why, `ctx` is never cancelled, and who wants to leave can
+  only wait; see [below](#leaving-while-something-runs).
 - **Two jobs with one `Label`** need an `ID` each; without it that is a startup error.
 - **To show or stop a job elsewhere**, give it an `ID`. Its task goes by `"job."` and that:
   `c.Task("job.backup")` and `c.StopTask("job.backup")` for `ID: "backup"`.
@@ -674,9 +698,9 @@ task with a message in the footer. An author does nothing for this.
 | The user presses | and then |
 | --- | --- |
 | Enter | the dashboard closes by itself when all is done, with what comes next in a chain or a list |
-| x | the work is told to stop, and the dashboard closes |
+| x | the work is canceled, and the dashboard closes |
 | Esc, or the Back or the Quit key | they stay |
-| a force-quit key again | the same as x, but not before the question could be read; it waits for what must not be stopped. One that a `ScopeEverywhere` shortcut of yours has does nothing here, unless it was the key that asked to leave |
+| a force-quit key again | the same as x, but not before the question could be read; it waits for what cannot be canceled. One that a `ScopeEverywhere` shortcut of yours has does nothing here, unless it was the key that asked to leave |
 
 - Under two seconds nobody is asked. The saving of a setting is waited for, and then the
   dashboard closes.
@@ -990,7 +1014,9 @@ A `Choice` may have thousands of entries. It needs nothing of you for that.
   Enter accepts, a number jumps in a `Choice`, and `y` and `n` answer a `Confirm`. In a
   text field a key that types or edits does just that, even when it is bound to Back.
   Select does not accept a `Confirm` or a `Slider`: that takes a deliberate Enter.
-- A pop-up with a `Save` stays open while it saves, and closes all once it has saved.
+- A pop-up with a `Save` stays open while it saves, and closes all once it has saved. When that takes
+  longer than half a second it shows a bar, as the pop-up of a [job](#jobs) does, and the step that
+  the `Save` has named with `logs.TaskOutput(ctx).Step`, if it has.
 - **Esc during a save** tells the save to stop, by its `ctx`, and waits. When it
   stopped, the text is still there. When it finished after all, that is a save like any
   other: the pop-up closes and `OnSaved` runs. A second Esc leaves at once; the footer
@@ -1066,9 +1092,12 @@ keeps its text, its highlighted entry and its place, and Esc comes back to it.
   closed.
 - **No key answers a pop-up that the user has not seen.** The key that opened it does
   nothing in it for 0.7 seconds, or while it is held down; any other key pressed in it ends
-  that. One that a task opens at its end takes only Esc when the user was typing, until they
-  have paused for a second. The footer says so when a key is not taken. A test
-  whose clock stands still never meets the first; `d.Advance(time.Second)` is the pause.
+  that. One that opens by itself, such as the news that a page's `Session` shows at the start, takes
+  no Enter that soon, whatever was pressed before, and the Enter that closes it then does nothing to
+  the row behind it, pressed twice or held down. One that a task opens at its end takes only Esc
+  when the user was typing, until they have paused for a second. The footer says so when a key is not
+  taken. A test whose clock stands still never meets the first two; `d.Advance(time.Second)` is the
+  pause.
 - **Nor does a key open a row that they have not seen.** The key that led to a window, a view
   or another page, by a row, a hotkey, a shortcut or a pop-up, does nothing there for the same
   0.7 seconds. A list of steps that comes to a step which does something at once takes no Enter
@@ -1462,7 +1491,7 @@ one step each:
 | Enter | does everything that is left, once what that is was on screen to its end; until then it goes on a page | does or opens that one |
 | Space | says how to leave a step out | leaves it out, or includes it |
 | x | stops what is under way, or ends the list after a job with `MustFinish` | the same |
-| o | | shows all that the job wrote, in its pop-up: y copies it there |
+| o | | shows all that the job wrote, in a pop-up: y copies it there |
 | y | copies what to do next, when all is done: the address in it, if there is one | |
 | PgUp, PgDn | scroll the text beside or below the list | the same |
 | Esc, b, q | leave; the work goes on | the same |
@@ -1586,8 +1615,25 @@ d.Press("a")
 d.RequireContains("stopped before it was done")
 ```
 
+The pop-up of a `Job` opens when the clock says that the work has taken half a second. So the work
+of a test that does not call `Advance` has none, and one that does sees it, and presses Esc first to
+do something else. As it opens by itself, it takes no key but Esc until a second after the last one:
+
+```go
+fake.Update = func(ctx context.Context) (string, error) {
+	logs.TaskOutput(ctx).Step("Load it", "Start it")
+	d.Advance(time.Second)
+	d.RequireContains("step 1 of 2", "Load it", "Running in the background.")
+	return "All is new.", nil
+}
+d.Press("u")
+d.RequireContains("All is new.", "[Enter] OK")
+d.Press("enter")
+```
+
 A test that quits while a task runs is asked, as a user is, when the task has taken two
-seconds: after `d.Advance(2 * time.Second)`, `d.Press("q", "x")` stops it and leaves. Before
+seconds: after `d.Advance(2 * time.Second)`, `d.Press("q", "x")` stops it and leaves, and for a
+`Job` `d.Press("esc", "q", "x")`, because its pop-up is open. Before
 that, `d.Press("q")` leaves by itself when the task is over.
 
 A test that changes the application's data itself calls `d.Tick()` before it reads the
