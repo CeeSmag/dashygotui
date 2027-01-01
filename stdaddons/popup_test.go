@@ -10,9 +10,12 @@ import (
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
+
 	"github.com/CeeSmag/dashygotui"
 	"github.com/CeeSmag/dashygotui/dashtest"
 	"github.com/CeeSmag/dashygotui/logs"
+	"github.com/CeeSmag/dashygotui/modal"
 	"github.com/CeeSmag/dashygotui/text"
 )
 
@@ -50,12 +53,12 @@ func TestWhenAJobShowsItself(t *testing.T) {
 		{name: "RunRow on the same page", keys: []string{"ctrl+b"}, open: true},
 		{name: "a hotkey", in: func(j shopJob) dashygotui.Addon[shop] { return dashygotui.Hotkey[shop]{Key: "h", Item: j} }, keys: []string{"h"}, open: true},
 		{name: "in a window", in: inWindow, keys: []string{"enter", "enter"}, open: true},
-		{name: "in a window that is not open", in: inWindow, keys: []string{"ctrl+b"}},
+		{name: "in a window that is not open", in: inWindow, keys: []string{"ctrl+b"}, open: true}, // the user waits here
 		{name: "over what the user types", keys: []string{"e", "ctrl+b"}},
 		{name: "a pop-up has opened", keys: []string{"enter"}, then: func(a *jobApp) { a.Press("e"); a.Advance(time.Minute) }},
 		{name: "the user moves", keys: []string{"enter"}, then: func(a *jobApp) { a.Press("down") }},
 		{name: "the user has hidden it", keys: []string{"enter"}, then: func(a *jobApp) { a.Press("enter"); a.requirePopUp("Update", true); a.Press("esc") }},
-		{name: "the user wants to leave", keys: []string{"enter"}, then: func(a *jobApp) { a.Press("q") }},
+		{name: "the user wants to leave", keys: []string{"enter"}, then: func(a *jobApp) { a.Press("q"); a.Advance(time.Minute) }},
 		{name: "the user has moved long ago", keys: []string{"enter"}, then: func(a *jobApp) { a.Press("down"); a.Advance(time.Second) }, open: true},
 	}
 	for _, tt := range tests {
@@ -87,6 +90,111 @@ func TestWhenAJobShowsItself(t *testing.T) {
 			a.requirePopUp("Update", false) // that it went well is in the footer
 			a.requireFooter("✓ Update: done.")
 		})
+	}
+}
+
+// It opens where the work was started, wherever its row is: for somebody who waits there, and not for
+// one who has gone on. Esc then leads back to where they were.
+func TestAJobShowsItselfWhereItWasStarted(t *testing.T) {
+	t.Parallel()
+	for name, keys := range map[string][]string{ // on the first page; the row is on the second
+		"RunRow":                       {"ctrl+b"},
+		"a hotkey":                     {"h"},
+		"a row that runs it":           {"1", "enter"},
+		"a key of a thing in a table":  {"right", "enter", "u"},
+		"and after its question":       {"right", "enter", "a", "enter"},
+		"after another job from there": {"right", "enter", "o"},
+		"a key of a notice":            {"n", "u"},
+		"a key of a view":              {"v", "u"},
+	} {
+		for _, waits := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, the user waits %v", name, waits), func(t *testing.T) {
+				t.Parallel()
+				runs := 0
+				a := startedElsewhere(t, func(a *jobApp) {
+					runs++
+					before := a.Lines()[2:28] // without the clock and the footer
+					if !waits {
+						a.Press("ctrl+g")
+					}
+					a.Advance(half)
+					a.Advance(time.Minute)
+					if a.requirePopUp("Update", waits); !waits {
+						return
+					}
+					if a.Press("esc"); !slices.Equal(a.Lines()[2:28], before) {
+						t.Errorf("Esc leads to\n%s\nwant\n%s", a.Screen(), strings.Join(before, "\n"))
+					}
+				})
+				a.Press(keys...)
+				if runs != 1 {
+					t.Fatalf("it ran %d times, want 1:\n%s", runs, a.Screen())
+				}
+			})
+		}
+	}
+}
+
+// startedElsewhere is a dashboard with a job on its second page, whose work is during, and every way to
+// start it from the first. ctrl+g leads to the second.
+func startedElsewhere(t *testing.T, during func(a *jobApp)) *jobApp {
+	t.Helper()
+	a := &jobApp{t: t, polled: func() {}, during: func() {}}
+	run := func(c *shopCtx) tea.Cmd { return c.RunRow("job") }
+	update := dashygotui.Shortcut[shop]{Key: "u", Label: "Update", Run: run}
+	cfg := a.config()
+	cfg.Map.Views = []dashygotui.View[shop]{{ID: "view", Title: "A View",
+		Body: func(*shopCtx, dashygotui.Size) []string { return []string{"some text"} },
+		Keys: func(c *shopCtx, msg tea.KeyPressMsg) (tea.Cmd, bool) {
+			if msg.String() != "u" {
+				return nil, false
+			}
+			return run(c), true
+		}}}
+	cfg.Map.Shortcuts = append(cfg.Map.Shortcuts, dashygotui.Shortcut[shop]{Key: "v", Opens: "view"},
+		dashygotui.Shortcut[shop]{Key: "ctrl+g", Scope: dashygotui.ScopeEverywhere, Do: func(c *shopCtx) { c.CloseModal(); c.GotoPage("updates") }},
+		dashygotui.Shortcut[shop]{Key: "n", Modal: func(*shopCtx) dashygotui.Modal[shop] {
+			return &modal.Notice[shop]{Title: "News", Keys: func(*shopCtx) []dashygotui.Shortcut[shop] { return []dashygotui.Shortcut[shop]{update} }}
+		}})
+	ask, other := update, update
+	ask.Key, ask.Ask = "a", func(*shopCtx) dashygotui.Modal[shop] { return &modal.Confirm[shop]{Title: "Sure?"} }
+	other.Key, other.Run = "o", func(c *shopCtx) tea.Cmd { return c.RunRow("other") }
+	things := dashygotui.Table[shop, string]{
+		Columns: []dashygotui.Column[string]{{Title: "Name", Text: func(s string) string { return s }}},
+		Rows:    func(shop) []string { return []string{"a thing"} },
+		Key:     func(s string) string { return s },
+		Keys: func(*shopCtx, string) []dashygotui.Shortcut[shop] {
+			return []dashygotui.Shortcut[shop]{update, ask, other}
+		},
+	}
+	cfg.Map.Pages = []dashygotui.Page[shop]{
+		{Title: "Main", Panels: []dashygotui.Panel[shop]{
+			{Title: "Rows", Items: []dashygotui.Addon[shop]{dashygotui.Option[shop]{Label: "Do It", Run: run}}},
+			{Widget: dashygotui.Widget[shop]{Title: "Things", Table: things}},
+		}},
+		{ID: "updates", Title: "Updates", Panels: []dashygotui.Panel[shop]{{Title: "Jobs", Items: []dashygotui.Addon[shop]{
+			dashygotui.Hotkey[shop]{Key: "h", Item: once(t, shopJob{ID: "job", Label: "Update", Work: func(context.Context, shop) (string, error) { during(a); return "", nil }})},
+			shopJob{ID: "other", Label: "Other", Work: func(context.Context, shop) (string, error) { a.during(); return "", nil },
+				OnSuccess: func(c *shopCtx, _ string) tea.Cmd { return run(c) }},
+		}}}},
+	}
+	a.Driver = dashtest.New(t, cfg, 100, 30)
+	return a
+}
+
+// Who goes on while the first of two jobs is done is not followed by the second.
+func TestTheSecondJobOfAChainShowsItselfWhereTheFirstWasStarted(t *testing.T) {
+	t.Parallel()
+	runs := 0
+	a := startedElsewhere(t, func(a *jobApp) {
+		runs++
+		a.Advance(time.Minute)
+		a.requirePopUp("Update", false)
+	})
+	a.during = func() { a.Press("ctrl+g"); a.Advance(time.Minute) }
+	a.Press("right", "enter", "o")
+	if runs != 1 {
+		t.Fatalf("it ran %d times, want 1:\n%s", runs, a.Screen())
 	}
 }
 
@@ -318,6 +426,10 @@ func TestTheDetailsOfAJob(t *testing.T) {
 	a := slowJob(t, shopJob{Pending: "Working on {row:job}..."}, func(a *jobApp, _ context.Context, out *logs.Output) error {
 		runs++
 		a.Advance(time.Second)
+		if runs == 3 { // started in the details, which show it already
+			a.RequireContains("You can hide this", "[x] Stop", "[Esc] Back")
+			return errFull
+		}
 		a.RequireContains("⠋ Working on [1] Update...")
 		out.Step("Load", "Start")
 		for i := range 9 {
@@ -343,6 +455,35 @@ func TestTheDetailsOfAJob(t *testing.T) {
 	a.Press("enter") // it has been read, in the details
 	if runs != 2 {
 		t.Errorf("run %d times, want 2", runs)
+	}
+	a.Press("r")
+	a.Press("esc", "esc")
+	a.requirePopUp("Update", false) // there were two: the details and what they are opened from
+}
+
+// One that is tried again in the pop-up that says why it failed, or in its details, is shown there.
+func TestAJobIsNotShownTwice(t *testing.T) {
+	t.Parallel()
+	for name, keys := range map[string][]string{"the pop-up": {"r"}, "the details": {"o", "r"}} {
+		runs := 0
+		a := slowJob(t, shopJob{}, func(a *jobApp, _ context.Context, _ *logs.Output) error {
+			if runs++; runs == 2 {
+				a.Advance(time.Second)
+				for range keys { // as many pop-ups as there were
+					a.requirePopUp("Update", true)
+					a.Press("esc")
+				}
+				if a.popUp("Update") {
+					t.Errorf("%s: there is another one:\n%s", name, a.Screen())
+				}
+			}
+			return errFull
+		})
+		a.Press("enter")
+		a.Press(keys...)
+		if runs != 2 {
+			t.Fatalf("%s: run %d times, want 2", name, runs)
+		}
 	}
 }
 

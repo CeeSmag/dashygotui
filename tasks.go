@@ -157,6 +157,7 @@ type task struct {
 	then    []func(TaskResult) tea.Cmd // what comes next
 	starter any                        // the *popup that was open and started it, if one did
 	keys    int                        // how many keys had been pressed when it began, or the first of its chain
+	from    whereabouts                // those of the user then
 	settled bool                       // whether it is shown unasked, see showSlow
 
 	// Of a RunTask only.
@@ -166,6 +167,13 @@ type task struct {
 	wrote  *writes
 	asked  bool // it has asked for its RunFirst
 	firm   bool // it must not be stopped halfway: nothing cancels its context
+}
+
+// whereabouts is what the user is looking at: the view or the tab, and the *popup over it, if one is open.
+type whereabouts struct {
+	view  string
+	page  int
+	popup any
 }
 
 // endedTask is what is remembered of a task.
@@ -224,9 +232,9 @@ func (m *model[S]) rowOf(o Option[S]) rowID { return rowID{view: m.view, number:
 // newTask makes a task, for the row whose action is running if one is.
 func (m *model[S]) newTask(tag string, then []func(*Context[S], TaskResult) tea.Cmd) *task {
 	m.token++
-	t := &task{token: m.token, tag: tag, row: m.actor, keys: m.keys, Task: Task{Began: m.now(), Output: &logs.Output{}}}
+	t := &task{token: m.token, tag: tag, row: m.actor, keys: m.keys, from: m.whereabouts(), Task: Task{Began: m.now(), Output: &logs.Output{}}}
 	if m.after != nil {
-		t.keys = m.after.keys
+		t.keys, t.from = m.after.keys, m.after.from
 	}
 	if cb := m.callback; cb != nil && slices.Contains(m.popups, cb.of) {
 		t.starter = cb.of
@@ -306,7 +314,8 @@ func (m *model[S]) onTask(msg taskMsg) tea.Cmd {
 
 // aftermath is what the end of a task opens and starts.
 type aftermath struct {
-	keys   int    // see task
+	keys   int // see task
+	from   whereabouts
 	typing bool   // the user has pressed a key since that, and a moment ago: see popup.sudden
 	label  string // of the job or the row
 }
@@ -323,7 +332,7 @@ func (m *model[S]) endTask(t *task, message string, err error) tea.Cmd {
 	t.Ended, t.Err, t.Stopping = m.now(), err, false
 	m.tasks = slices.DeleteFunc(m.tasks, func(p weak.Pointer[task]) bool { return p.Value() == t })
 	m.remember(t)
-	m.after = &aftermath{keys: t.keys, label: cmp.Or(m.known.Job(t.tag).Label, m.labelOf(t.row)), typing: m.typing(t)}
+	m.after = &aftermath{keys: t.keys, from: t.from, label: cmp.Or(m.known.Job(t.tag).Label, m.labelOf(t.row)), typing: m.typing(t)}
 	defer func() { m.after = nil }()
 	switch {
 	case name == "":
@@ -389,23 +398,45 @@ func (m *model[S]) handResult(t *task, res TaskResult, starter *popup[S]) tea.Cm
 // typing reports whether the user has pressed a key since t began, and a moment ago.
 func (m *model[S]) typing(t *task) bool { return m.keys > t.keys && m.now().Sub(m.keyAt) < pause }
 
-// showSlow opens the row of a job once more when that is not over soon: the row then shows how it
-// goes. This is settled once for each job, for whoever is on the page or window with the row, in no
-// pop-up and not at the keys. Everybody else goes on with what they do, and sees it in the footer.
+// whereabouts are those of the user now.
+func (m *model[S]) whereabouts() whereabouts {
+	return whereabouts{view: m.view, page: m.page, popup: m.topPopup()}
+}
+
+// showSlow opens the row of a job once more when that is not over soon, wherever the row is: it then
+// shows how the job goes. This is settled once for each job. A user who does something else by then
+// goes on with that, and sees it in the footer.
 func (m *model[S]) showSlow() (cmd tea.Cmd) {
 	for t := range m.underWay() {
 		if t.settled || m.now().Sub(t.Began) < work.Slow {
 			continue
 		}
 		t.settled = true
-		if row, here := m.rowHere(m.known.Job(t.tag).Row); here && m.ctx.ModalDepth() == 0 && !m.typing(t) {
-			cmd = m.runRow(row)
-			if top := m.topPopup(); top != nil {
-				top.sudden, top.key = true, "" // no key is meant for it yet, but Esc
-			}
+		row, before := m.known.Job(t.tag).Row, len(m.popups)
+		if row == "" || !m.waitsFor(t) {
+			continue
+		}
+		if cmd = m.ctx.RunRow(row); len(m.popups) > before {
+			top := m.topPopup()
+			top.sudden, top.key = true, "" // no key is meant for it yet, but Esc
 		}
 	}
 	return cmd
+}
+
+// waitsFor reports whether the user is still where t was started, and has left the keys alone. That
+// may be a pop-up, such as that of a thing in a [Table], but for one they type in, or that shows t
+// already. The window of a list of steps shows its jobs itself.
+func (m *model[S]) waitsFor(t *task) bool {
+	now := m.whereabouts()
+	if top := m.topPopup(); top == nil {
+		now.popup = t.from.popup // it may have closed since, as the one of a thing that has gone
+	} else if _, field := top.modal.(PasteModal[S]); field {
+		return false
+	}
+	return now == t.from && m.leaving == nil && !m.typing(t) &&
+		!slices.ContainsFunc(m.popups, func(p *popup[S]) bool { return p.moves == t.tag }) &&
+		!slices.ContainsFunc(m.known.Runs(), func(r work.Run) bool { return r.View == m.view })
 }
 
 // showingPending reports whether the footer shows a running task's message.

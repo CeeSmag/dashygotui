@@ -179,9 +179,11 @@ RunTask ──▶ task ──(tea.Cmd: fn, off the loop)──▶ taskMsg ──
   `internal/views`), and `follow` asks for the one on top. Where a piece of the bar is, and how the
   spinner stands, goes by the time the task has taken on the dashboard's clock. So nothing has to be
   counted, a frame more or less changes nothing, and a test sees exactly one picture.
-- **A job that takes longer than half a second shows itself** (`showSlow`): the engine opens its row
+- **A job that takes longer than half a second shows itself** (`showSlow`): the engine runs its row
   once more, which is what a user does who wants to see how it goes. The job has said which row that
-  is (`work.Job.Row`); a list of steps says none. It is settled once for each task, at the first
+  is (`work.Job.Row`); a list of steps says none. A task remembers what was on screen when it, or the
+  first of its chain, began (`whereabouts`): the page or view, and the pop-up. Only a user who is there
+  still is waiting for it, and the row may be anywhere. It is settled once for each task, at the first
   message after that half second, which a look sends in time. The clock of a task that asks for a
   command begins anew when that has given the terminal back, and so does this.
 - **The pop-up keeps its height while the work goes on.** It has room for the last lines of output

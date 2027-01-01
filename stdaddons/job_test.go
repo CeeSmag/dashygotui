@@ -36,6 +36,7 @@ type jobApp struct {
 	t      *testing.T
 	open   bool   // what the poll finds
 	polled func() // called by each poll, before the new state is in
+	during func() // of a test with a second job: called by its work
 	copied string
 }
 

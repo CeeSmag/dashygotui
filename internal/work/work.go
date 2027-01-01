@@ -22,7 +22,7 @@ type Known struct {
 type Job struct {
 	Label      string
 	MustFinish bool   // stopping it halfway leaves something broken
-	Row        string // the ID of its row, which the engine opens again when it takes longer than Slow
+	Row        string // the ID of its row, which the engine opens again when it takes longer than Slow; "" for none
 }
 
 // AddJob says what the tasks with that tag are, before one is started.
@@ -47,6 +47,7 @@ type Row struct {
 // Run is how a list of jobs stands that are done one after the other.
 type Run struct {
 	Label string
+	View  string    // the ID of the window that shows it
 	Where string    // "step 3 of 8" while a run is under way, or else ""
 	Since time.Time // when the last job was done, which is only being looked at; zero before that
 	Task  string    // the tag of the job that is being done

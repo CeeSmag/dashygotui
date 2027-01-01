@@ -26,9 +26,11 @@ import (
 //		Work:  func(ctx context.Context, s dashboard.State) (string, error) { return s.Disk.BackUp(ctx) },
 //	}
 //
-// The pop-up does not open by itself over another one, for a user who is at the keys, or on
-// another page or window than the row's: the row and the footer say how the work goes, and
-// how it ended. Of work that is over sooner only the footer speaks, but when it fails the
+// The pop-up opens where the work was started, for whoever waits there, wherever the row is:
+// on a page, in a window or a view, or over a pop-up with a key that runs the row, such as
+// that of a thing in a [dashygotui.Table]. It does not open for a user who has gone somewhere
+// else by then, is at the keys or in a text field, or has another pop-up open: the row and the
+// footer say how the work goes, and how it ended. Of work that is over sooner only the footer speaks, but when it fails the
 // pop-up always opens and says why, unless another one is open. The row then says that it
 // failed, and opening it says why before it is tried again. A work that the user has
 // stopped, or not given the rights for, has not failed.

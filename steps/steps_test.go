@@ -190,6 +190,20 @@ func TestTheJobsOfAListOpenNoPopUp(t *testing.T) {
 	m.requireDid(t, "Tools", "Server", "Server")
 }
 
+// Nor does one that the user has started in the window, by an answer: the list goes on without them.
+func TestAStepWithAQuestionOpensNoPopUp(t *testing.T) {
+	m := newMachine()
+	wipe := m.job("Wipe")
+	wipe.Ask = func(*ctx) dashygotui.Modal[state] { return &modal.Confirm[state]{Title: "Really?"} }
+	d := m.start(t, wipe, m.job("Server"))
+	m.during["Wipe"] = func() { ticks(d, 3); d.RequireAbsent("[Esc] Hide") }
+	d.Press("enter")
+	d.RequireContains("Really?")
+	d.Press("enter")
+	ticks(d, 3)
+	m.requireDid(t, "Wipe", "Server")
+}
+
 // The bar of a step fills in one colour: work that is nearly done is no reason to worry.
 func TestTheBarOfAStep(t *testing.T) {
 	m := newMachine()

@@ -275,24 +275,6 @@ func (m *model[S]) current() (p pageDef[S], ok bool) {
 	return *v.sub, true
 }
 
-// rowHere is the row with that ID, if the page or window the user is on has it, also while the
-// Fallback of that is shown.
-func (m *model[S]) rowHere(id string) (o Option[S], here bool) {
-	p := &m.d.pages[m.page]
-	if m.view != "" {
-		p = m.d.views[m.view].sub
-	}
-	if p == nil {
-		return o, false
-	}
-	for _, d := range p.panels {
-		if i := slices.IndexFunc(d.opts, func(o Option[S]) bool { return id != "" && o.ID == id }); i >= 0 {
-			return d.opts[i], true
-		}
-	}
-	return o, false
-}
-
 // menus returns the rows of each panel of the page or window on screen, none for a widget.
 func (m *model[S]) menus() [][]Option[S] {
 	if p, ok := m.current(); ok {

@@ -27,9 +27,11 @@ changes without a line of code; what that is, is under **Changed**.
 
 What an application sees that changes nothing:
 
-- Every `stdaddons.Job` that takes longer than half a second opens its pop-up, unless another one is
-  open, or the user is at the keys or on another page. Without steps it has the `Pending` message. An
-  application that said how far its work is with `Progress` has a bar that fills.
+- Every `stdaddons.Job` that takes longer than half a second opens its pop-up where it was started: also
+  after a hotkey or a `RunRow` from another page, and over the pop-up of a thing in a `Table`. It does
+  not open when the user has gone somewhere else by then, is at the keys or has opened another one.
+  Without steps it has the `Pending` message. An application that said how far its work is with
+  `Progress` has a bar that fills.
 - The pop-up of a job is a new one, and Enter closes it once the work is over. What the old one had, all
   that the work wrote, is behind o, where r does the work again after a success as well.
 - The row of a job whose share is not known names the step: `[Restart the server 0:42]`.

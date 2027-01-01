@@ -645,9 +645,13 @@ the user should see to `logs.TaskOutput(ctx)`, and returns when `ctx` is cancell
 - **The pop-up opens by itself** when the work takes longer than half a second. It has the steps
   that the work names with [`Step`](COOKBOOK.md#show-the-steps-of-the-work), or the `Pending`
   message, a bar that fills while it is known how far the work is and moves to and fro otherwise,
-  and the last lines of what the work writes. The time for a password does not count. It does not
-  open over another pop-up, nor for a user who is at the keys or on another page: the row and the
-  footer say it then. Nor does it for work that a list of steps does, which has a window of its own.
+  and the last lines of what the work writes. The time for a password does not count.
+- **It opens where the work was started**, wherever its row is, for whoever waits there: after a
+  hotkey or `c.RunRow` from another page, in a view, and over a pop-up with a key that runs the row,
+  such as that of a thing in a `Table`. Esc leads back there. It does not open for a user who has gone
+  to another page or window by then, is at the keys or in a text field, or has opened another pop-up:
+  the row and the footer say it. Nor does it in the window of a list of steps, which shows its jobs
+  itself.
 - **It stays until the user has seen how the work ended**, and Enter closes it, but not one that
   was pressed before the end came up. Work that is over sooner has no pop-up: the footer says how it
   went. A failure always opens it, unless the user is in another one.
