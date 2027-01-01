@@ -5,7 +5,7 @@ All notable changes to this project are recorded here. The format follows
 [Semantic Versioning](https://semver.org/). Until 1.0, a minor version may change
 the API; each such change is listed under **Changed** or **Removed**.
 
-## [0.8.0] - Unreleased
+## [0.8.0] - 2027-01-01
 
 Slow work shows that it goes on. Applications on 0.7.1 compile as before, and what their users see
 changes without a line of code; what that is, is under **Changed**.
