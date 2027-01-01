@@ -1036,6 +1036,16 @@ func TestFramesForAPopUpThatMoves(t *testing.T) {
 		}
 		check(t, l, "from then on", []int{5, 15})
 	})
+	t.Run("a pop-up that saves", func(t *testing.T) {
+		t.Parallel()
+		l := &looks{}
+		l.start(t, option{Label: "Name", Modal: func(*ctx) dashygotui.Modal[state] {
+			return &modal.Edit[state]{Title: "Name", Initial: "Ann", Save: func(run context.Context, _ string) (string, error) { return l.work(run) }}
+		}}, "x", "enter")
+		check(t, l, "the bar comes after five", every(5))
+		l.end()
+		check(t, l, "saved", nil)
+	})
 }
 
 // The spinner turns with the refresh, not with what a task writes.

@@ -33,6 +33,8 @@ What an application sees that changes nothing:
 - The pop-up of a job is a new one, and Enter closes it once the work is over. What the old one had, all
   that the work wrote, is behind o, where r does the work again after a success as well.
 - The row of a job whose share is not known names the step: `[Restart the server 0:42]`.
+- A `modal.Edit` or `modal.Choice` whose `Save` takes longer than half a second, and the settings of
+  `stdaddons` made of them, show the same bar, and the step if the `Save` has named one.
 - **A pop-up that opens by itself**, and not at a key press, takes no Enter for the first 0.7 seconds:
   a page's `Session` or the end of a task opened it, say, and the user has not read it yet. Until now
   that held only for the key that was pressed last. Esc closes it at once.

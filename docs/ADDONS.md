@@ -1007,7 +1007,9 @@ A `Choice` may have thousands of entries. It needs nothing of you for that.
   Enter accepts, a number jumps in a `Choice`, and `y` and `n` answer a `Confirm`. In a
   text field a key that types or edits does just that, even when it is bound to Back.
   Select does not accept a `Confirm` or a `Slider`: that takes a deliberate Enter.
-- A pop-up with a `Save` stays open while it saves, and closes all once it has saved.
+- A pop-up with a `Save` stays open while it saves, and closes all once it has saved. When that takes
+  longer than half a second it shows a bar, as the pop-up of a [job](#jobs) does, and the step that
+  the `Save` has named with `logs.TaskOutput(ctx).Step`, if it has.
 - **Esc during a save** tells the save to stop, by its `ctx`, and waits. When it
   stopped, the text is still there. When it finished after all, that is a save like any
   other: the pop-up closes and `OnSaved` runs. A second Esc leaves at once; the footer

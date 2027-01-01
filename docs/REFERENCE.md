@@ -254,7 +254,7 @@ Edit is a one-line text editor, optionally masked for passwords. On Enter the tr
 | `Validate` | `func(value string) error` | Validate rejects a value with an error shown inline. Optional. |
 | `Ask` | `func(ctx *dashygotui.Context[S], value string) dashygotui.Modal[S]` | Ask returns a question to put before a value that passed Validate is saved or submitted: a [Confirm] with no OnAccept or a [Typed] with no OnConfirm, or nil to go straight on. Cancelling it comes back to the editor, with what was typed, and so does an error from Save. Optional. |
 | `Submit` | `func(ctx *dashygotui.Context[S], value string) tea.Cmd` | Submit receives the accepted value. The modal is already closed. |
-| `Save` | `func(ctx context.Context, value string) (message string, err error)` | Save stores the accepted value in the background and returns a message for the footer, or an error to show in the editor. It must return when ctx is cancelled. |
+| `Save` | `func(ctx context.Context, value string) (message string, err error)` | Save stores the accepted value in the background and returns a message for the footer, or an error to show in the editor. It must return when ctx is cancelled. When it takes longer than half a second the modal shows a bar, and the step that Save has named with the Step of its logs.TaskOutput, if it has. |
 | `OnSaved` | `func(ctx *dashygotui.Context[S], message string) tea.Cmd` | OnSaved is called, with the modal already closed, once Save has succeeded, with the message Save returned. Return the command to run next, for example one that restarts a server with the new setting; the dashboard refreshes and shows the message as well. Optional. |
 
 ### `Confirm`

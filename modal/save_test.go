@@ -4,14 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/CeeSmag/dashygotui"
 	"github.com/CeeSmag/dashygotui/dashtest"
 	"github.com/CeeSmag/dashygotui/internal/collect"
+	"github.com/CeeSmag/dashygotui/logs"
 	"github.com/CeeSmag/dashygotui/modal"
 	"github.com/CeeSmag/dashygotui/text"
 )
@@ -117,6 +121,69 @@ func TestCancellingASave(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// A save that takes longer shows what it does and how far it is, as the pop-up of a job does. The box
+// has grown for that once, when the save began.
+func TestASaveThatTakesLonger(t *testing.T) {
+	bottom := regexp.MustCompile(`^│ +[╰└]─+[╯┘] +│$`)
+	for kind, end := range map[string]string{"edit": "Enter Save", "choice": "Enter Select"} {
+		t.Run(kind, func(t *testing.T) {
+			var d *dashtest.Driver
+			box := func() int {
+				from := slices.IndexFunc(d.Lines(), func(l string) bool { return strings.Contains(l, "─┐ Popup ┌") })
+				return slices.IndexFunc(d.Lines(), bottom.MatchString) - from + 1
+			}
+			before := 0
+			d = open(t, savers(saver{save: func(ctx context.Context) (string, error) {
+				out, high := logs.TaskOutput(ctx), box()
+				if high <= before {
+					t.Errorf("the box has %d rows, and had %d before the save", high, before)
+				}
+				look := func(want ...string) {
+					t.Helper()
+					d.RequireContains(append(want, end)...)
+					if got := box(); got != high {
+						t.Errorf("the box has %d rows, and had %d when the save began:\n%s", got, high, d.Screen())
+					}
+				}
+				d.Advance(499 * time.Millisecond)
+				look("Saving...")
+				d.RequireAbsent("□") // it may be over in a moment
+				d.Advance(time.Millisecond)
+				look("Saving...", "[□□□□□■■■■■■■■■■□")
+				out.Step("Load it", "Start it")
+				d.Advance(700 * time.Millisecond)
+				look("⠹ Load it", "[□□□□□□□□□□□□■■■■■■■■■■□")
+				d.RequireAbsent("Start it")
+				if n := strings.Count(d.Screen(), "Saving..."); n != 1 {
+					t.Errorf("%d times Saving..., want it in the footer only", n)
+				}
+				out.Progress(45, 100)
+				d.Tick()
+				look("⠹ Load it", "["+strings.Repeat("■", 18)+"□", "] 45%")
+				for _, size := range [][2]int{{0, 0}, {1, 1}, {39, 9}, {40, 10}, {44, 11}, {60, 12}, {80, 24}} {
+					d.Resize(size[0], size[1])
+					for _, l := range d.Lines() {
+						if text.Width(l) != size[0] {
+							t.Errorf("%v: a line of %d cells: %q", size, text.Width(l), l)
+						}
+					}
+					if size[0] >= 40 {
+						d.RequireContains("⠹ Load it", "] 45%", end)
+					}
+				}
+				d.Resize(120, 40)
+				d.Press("esc")
+				look("Stopping...", "] 45%")
+				return "", ctx.Err()
+			}})[kind])
+			before = box()
+			d.Press("enter")
+			d.RequireContains("✗ stopped before it was done")
+			d.RequireAbsent("□", "Load it")
+		})
 	}
 }
 

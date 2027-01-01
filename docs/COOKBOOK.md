@@ -343,7 +343,8 @@ func (s State) Update(ctx context.Context) (string, error) {
 ```
 
 The pop-up of a `Job` marks what is done, what is under way and where it failed, and its row names
-the step: `[Restart the server 0:42]`. A step that is not needed is passed over by naming a later one, and one that
+the step: `[Restart the server 0:42]`. A `Save` that does this shows its step and the bar in the
+window that saves. A step that is not needed is passed over by naming a later one, and one that
 was not announced is put in where it comes.
 
 ## Leave after an update
