@@ -2,7 +2,6 @@ package modal
 
 import (
 	"cmp"
-	"math"
 	"slices"
 	"strings"
 
@@ -323,10 +322,8 @@ func (n *Notice[S]) act(ctx *dashygotui.Context[S], s dashygotui.Shortcut[S]) te
 	return nil
 }
 
-// hints is the bottom border of a live notice, for budget cells: its own keys,
-// scrolling when there is something to scroll, and Esc. The first one has all that, the next
-// not scrolling. Where the others do not all fit, the last has them without some of their
-// words: a key nobody can see might as well not be there.
+// hints is the bottom border, for budget cells. A live notice names its own keys and Esc. One that only
+// shows text names the key bound to Select, which closes it, as the pop-up of a job does.
 func (n *Notice[S]) hints(ctx *dashygotui.Context[S], scrolls bool, budget int) []string {
 	th, k := ctx.Theme(), ctx.Keys()
 	own, rs := n.keys(ctx)
@@ -337,41 +334,18 @@ func (n *Notice[S]) hints(ctx *dashygotui.Context[S], scrolls bool, budget int) 
 				Style: tones.Style(th, int(s.Tone)), Prio: cmp.Or(s.Prio, 30), Tinted: s.Tone != dashygotui.ToneDefault})
 		}
 	}
-	word := "Close"
-	if ctx.ModalDepth() > 1 {
-		word = "Back"
+	out := panel.Hint{Key: rs.back(k), Label: "Close", Style: th.Key, Prio: 1000}
+	switch {
+	case !n.live():
+		out.Key, out.Label = keylabel.Name(rs.first(k.Select, actCancel, "enter")), "OK"
+	case ctx.ModalDepth() > 1:
+		out.Label = "Back"
 	}
-	hints = append(hints, panel.Hint{Key: rs.back(k), Label: word, Style: th.Key, Prio: 1000})
-	whole := func(hints []panel.Hint) string { return panel.FitHints(th, hints, math.MaxInt) }
-	var out []string
+	moves := ""
 	if scrolls {
-		out = append(out, whole(slices.Insert(slices.Clone(hints), len(hints)-1, panel.Hint{Key: moves(ctx), Label: "Scroll", Style: th.Key})))
+		moves = keylabel.PairOf(th.G, k.Up, k.Down)
 	}
-	out = append(out, whole(hints))
-	for i := len(hints) - 1; i >= 0 && text.Width(whole(hints)) > budget; i-- {
-		hints[i].Label = ""
-	}
-	return append(out, panel.FitHints(th, hints, budget))
-}
-
-// moves names the keys that scroll.
-func moves[S any](ctx *dashygotui.Context[S]) string {
-	k := ctx.Keys()
-	return keylabel.Pair(ctx.Theme().G, keylabel.First(keylabel.Keys(k.Up), ""), keylabel.First(keylabel.Keys(k.Down), ""))
-}
-
-// returns is the bottom border of a notice that only shows text, as the pop-up of a job that is over
-// has it: the key bound to Select closes it, and when there is more the others scroll. The last one
-// does without those.
-func (n *Notice[S]) returns(ctx *dashygotui.Context[S], scrolls bool) []string {
-	th := ctx.Theme()
-	_, rs := n.keys(ctx)
-	hints := []panel.Hint{{Key: keylabel.Name(rs.first(ctx.Keys().Select, actCancel, "enter")), Label: "OK", Style: th.Key}}
-	ok := panel.FitHints(th, hints, math.MaxInt)
-	if keys := moves(ctx); scrolls && keys != "" {
-		return []string{panel.FitHints(th, append(hints, panel.Hint{Key: keys, Label: "Scroll", Style: th.Key}), math.MaxInt), ok}
-	}
-	return []string{ok}
+	return scroll.Keys(th, append(hints, out), moves, "", budget)
 }
 
 // Render implements dashygotui.Modal.
@@ -380,11 +354,7 @@ func (n *Notice[S]) Render(ctx *dashygotui.Context[S], size dashygotui.Size) []s
 	pos := scroll.From(n.offset(ctx, p.lines, len(p.lines)-p.shown()), len(p.lines), p.shown())
 	body := make([]string, min(n.height(p.lines), p.room-len(p.fixed))) // what the text does not fill stays empty
 	copy(body, p.lines[pos.At:pos.At+pos.Shown])
-	box := scroll.Box{Title: p.title, Badge: p.badge, Body: append(body, p.fixed...), Pos: pos, Rows: len(body)}
-	if n.live() {
-		box.Notes = n.hints(ctx, pos.More(), p.w-10)
-	} else {
-		box.Notes = n.returns(ctx, pos.More())
-	}
+	box := scroll.Box{Title: p.title, Badge: p.badge, Body: append(body, p.fixed...), Pos: pos, Rows: len(body),
+		Notes: n.hints(ctx, pos.More(), p.w-10)}
 	return box.Draw(ctx.Theme(), p.w, len(box.Body)+2)
 }

@@ -2,7 +2,6 @@ package job
 
 import (
 	"errors"
-	"math"
 	"slices"
 	"strings"
 	"time"
@@ -195,29 +194,15 @@ func (p *popup[S]) HandleKey(c *dashygotui.Context[S], msg tea.KeyPressMsg) tea.
 	return nil
 }
 
-// notes are the keys for the bottom border of a box of w cells, in ever fewer words. Where there is
-// no room for all, those go first that are easy to do without.
-func (p *popup[S]) notes(c *dashygotui.Context[S], t dashygotui.Task, scrolls bool, w int) (notes []string) {
-	th, k := c.Theme(), c.Keys()
+// notes are the keys for the bottom border of a box of w cells.
+func (p *popup[S]) notes(c *dashygotui.Context[S], t dashygotui.Task, scrolls bool, w int) []string {
+	th, k, moves := c.Theme(), c.Keys(), ""
+	if scrolls {
+		moves = keylabel.PairOf(th.G, k.Up, k.Down)
+	}
 	var hints []panel.Hint
 	for _, s := range p.keys(c, t) {
 		hints = append(hints, panel.Hint{Key: keylabel.Name(s.Key), Label: s.Label, Style: tones.Style(th, int(s.Tone)), Tinted: s.Tone != dashygotui.ToneDefault})
 	}
-	row := func(hints ...panel.Hint) string { return panel.FitHints(th, hints, math.MaxInt) }
-	if scrolls {
-		up, down := keylabel.First(keylabel.Keys(k.Up), ""), keylabel.First(keylabel.Keys(k.Down), "")
-		notes = append(notes, row(append(slices.Clip(hints), panel.Hint{Key: keylabel.Pair(th.G, up, down), Label: "Scroll", Style: th.Key})...))
-	}
-	notes = append(notes, row(hints...))
-	for _, word := range []string{"Copy", "Details", "Close"} {
-		if text.Width(row(hints...)) <= w-10 { // what the border leaves
-			break
-		}
-		for i := range hints {
-			if hints[i].Label == word {
-				hints[i].Label = ""
-			}
-		}
-	}
-	return append(notes, row(hints...))
+	return scroll.Keys(th, hints, moves, "x", w-10) // what the border leaves
 }

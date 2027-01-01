@@ -613,9 +613,7 @@ func (l *state[S]) hints(c *dashygotui.Context[S]) []dashygotui.Hint {
 			hs = append(hs, dashygotui.Hint{Key: key, Label: label, Tone: tone, Prio: prio})
 		}
 	}
-	pair := func(a, b key.Binding) string {
-		return keylabel.Pair(g, keylabel.First(keylabel.Keys(a), ""), keylabel.First(keylabel.Keys(b), ""))
-	}
+	pair := func(a, b key.Binding) string { return keylabel.PairOf(g, a, b) }
 	hint(pair(k.Up, k.Down), "Move", 0, 40)
 	if l.looking(c) {
 		return hs

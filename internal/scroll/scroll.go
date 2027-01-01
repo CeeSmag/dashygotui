@@ -18,6 +18,8 @@ package scroll
 
 import (
 	"fmt"
+	"math"
+	"slices"
 	"strings"
 
 	"github.com/CeeSmag/dashygotui/panel"
@@ -103,6 +105,29 @@ type Box struct {
 	// fits alone: what can be pressed comes first, and the bar still says that there is more.
 	Note  string
 	Notes []string
+}
+
+// Keys are the Notes that name what can be pressed in a box: hints, with moves, the keys that scroll,
+// before the last of them, which leads out. The next does without moves, which is "" when there is
+// nothing to scroll. Where the others do not all fit in budget cells, the last has them without some of
+// their words, from the end on, and of the key called keep only when nothing else helps: a key nobody
+// can see might as well not be there.
+func Keys(th *theme.Theme, hints []panel.Hint, moves, keep string, budget int) (notes []string) {
+	whole := func(hints []panel.Hint) string { return panel.FitHints(th, hints, math.MaxInt) }
+	if moves != "" {
+		at := max(len(hints)-1, 1)
+		notes = append(notes, whole(slices.Insert(slices.Clone(hints), at, panel.Hint{Key: moves, Label: "Scroll", Style: th.Key})))
+	}
+	notes = append(notes, whole(hints))
+	hints = slices.Clone(hints)
+	for _, kept := range []bool{false, true} {
+		for i := len(hints) - 1; i >= 0 && text.Width(whole(hints)) > budget; i-- {
+			if (hints[i].Key == keep) == kept {
+				hints[i].Label = ""
+			}
+		}
+	}
+	return append(notes, panel.FitHints(th, hints, budget))
 }
 
 // Draw draws the box, w cells wide and h rows high. When all rows are on screen it is
