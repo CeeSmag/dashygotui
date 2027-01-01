@@ -124,7 +124,7 @@ func (j Spec[S]) Failed(c *dashygotui.Context[S], r dashygotui.TaskResult) tea.C
 		c.FlashResult(j.Label+": done.", nil)
 	case r.Err == nil || Refused(r.Err): // the footer says it in the application's words
 	case errors.Is(r.Err, dashygotui.ErrStopped):
-		c.Flash(j.Label + ": " + r.Err.Error())
+		c.Flash(j.Label + ": " + work.Canceled)
 	default:
 		c.FlashError(j.Label + " failed: " + text.OneLine(r.Err.Error()))
 		if dashygotui.Local[views.Where](c, "").PopUps() == 0 {
@@ -205,24 +205,26 @@ func (d details[S]) Render(c *dashygotui.Context[S], size dashygotui.Size) []str
 	return n.Render(c, size)
 }
 
+// goesOn is what a pop-up says while the work is under way.
+const goesOn = "Running in the background. You can close this window."
+
 // stands is how the work stands or has ended, in words.
 func (j Spec[S]) stands(c *dashygotui.Context[S], t dashygotui.Task) (lipgloss.Style, string) {
-	const goesOn = "You can hide this: the work goes on."
 	switch th := c.Theme(); {
 	case t.Stopping:
-		return th.Amber, "Stopping. This can take a moment."
+		return th.Amber, "Canceling... This can take a moment."
 	case t.Running() && j.MustFinish:
-		return th.Muted, "This must not be stopped halfway. " + goesOn
+		return th.Muted, "This task cannot be canceled. " + goesOn
 	case t.Running():
 		return th.Muted, goesOn
 	case t.Err == nil:
 		return th.Green, th.G.Check + " " + cmp.Or(j.memory(c).said, "Done.")
 	case errors.Is(t.Err, dashygotui.ErrStopped):
-		return th.Amber, "It was stopped before it was done."
+		return th.Amber, "Canceled."
 	case Refused(t.Err):
 		return th.Amber, t.Err.Error()
 	default:
-		return th.Red, th.G.Cross + " It failed: " + t.Err.Error()
+		return th.Red, th.G.Cross + " Failed: " + t.Err.Error()
 	}
 }
 
@@ -298,7 +300,7 @@ func (j Spec[S]) keys(c *dashygotui.Context[S]) []dashygotui.Shortcut[S] {
 	case t.Stopping, t.Running() && j.MustFinish:
 		return nil
 	case t.Running():
-		return []dashygotui.Shortcut[S]{{Key: "x", Label: "Stop", Tone: dashygotui.ToneDanger, Do: func(c *dashygotui.Context[S]) { c.StopTask(j.Tag) }}}
+		return []dashygotui.Shortcut[S]{{Key: "x", Label: "Cancel", Tone: dashygotui.ToneDanger, Do: func(c *dashygotui.Context[S]) { c.StopTask(j.Tag) }}}
 	}
 	again := "Again"
 	if t.Err != nil && !errors.Is(t.Err, dashygotui.ErrStopped) {
@@ -315,7 +317,10 @@ func (j Spec[S]) keys(c *dashygotui.Context[S]) []dashygotui.Shortcut[S] {
 // Copy puts what a run wrote, and why it failed, on the clipboard.
 func Copy[S any](c *dashygotui.Context[S], t dashygotui.Task) tea.Cmd {
 	lines := Shown(c, t.Output.Lines()...)
-	if t.Err != nil {
+	switch {
+	case errors.Is(t.Err, dashygotui.ErrStopped):
+		lines = append(lines, work.Canceled)
+	case t.Err != nil:
 		lines = append(lines, t.Err.Error())
 	}
 	if len(lines) == 0 {

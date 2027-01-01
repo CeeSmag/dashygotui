@@ -30,7 +30,7 @@ func TestLeavingDuringARun(t *testing.T) {
 			t.Errorf("the title is %q", title(d))
 		}
 		d.Press("ctrl+c")
-		d.RequireContains("Still Running", "Set Up", "step 1 of 3", "Tools", "0:05", "Leaving now stops them.")
+		d.RequireContains("Still Running", "Set Up", "step 1 of 3", "Tools", "0:05", "Leaving now cancels them.")
 		d.Press("enter")
 	}
 	m.during["Boot"] = func() { d.RequireContains("Leaving Soon", "step 3 of 3") }
@@ -165,7 +165,7 @@ func TestAStepThatMustFinish(t *testing.T) {
 		d.Press("home")
 		d.RequireContains("Update is being done. It must not be stopped halfway.")
 		d.Press("ctrl+c")
-		d.RequireContains("Update must not be stopped halfway.", "Leave when all is done")
+		d.RequireContains("Update cannot be canceled.", "Leave when all is done")
 		d.RequireAbsent("x Stop")
 		d.Press("esc", "x")
 		requireFooter(t, d, "Update must not be stopped halfway. The list stops after it.")

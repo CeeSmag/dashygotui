@@ -13,9 +13,9 @@ changes without a line of code; what that is, is under **Changed**.
 ### Added
 
 - **The pop-up of a job opens by itself** when its work takes longer than half a second. It shows the
-  steps of the work, each with its mark, a bar, and the last lines of what the work writes. Esc hides
-  it and the work goes on, o shows all that was written, x stops the work. It stays until the user has
-  seen how the work ended, and no Enter from before the end closes it.
+  steps of the work, each with its mark, a bar, and the last lines of what the work writes. Esc closes
+  it and the work goes on in the background, o shows all that was written, x cancels the work. It stays
+  until the user has seen how the work ended, and no Enter from before the end closes it.
 - **`logs.Output.Step`** names the step that the work is at, and those to come:
   `logs.TaskOutput(ctx).Step("Download", "Check", "Restart")`. Each name is also a line of the output.
   **`Steps`** returns them.
@@ -42,13 +42,18 @@ What an application sees that changes nothing:
   that held only for the key that was pressed last. Esc closes it at once. The Enter that closes it does
   nothing to the row behind it, pressed twice or held down.
 - An `OnSuccess` that leads to another page or view has the pop-up with the result on top of that, if the
-  user has not hidden it. `c.CloseModal()` takes it away.
+  user has not closed it. `c.CloseModal()` takes it away.
 - **A `modal.Notice` that only shows text** ends with `[Enter] OK`, as the pop-up of a job does, and with
   `[↑↓] Scroll` when there is more, in place of "press [↵], [b] or [q] to return". The same keys close it.
 - The window of a list of steps opens no pop-up. Its bar has one colour.
-- A test that lets time go by inside the work of a job finds the pop-up open: `d.Press("esc")` hides
-  it. One that looked for "You can close this" or `[r] Again` in the pop-up of a job finds "You can
-  hide this", and `[r] Again` after o.
+- **A job is canceled, not stopped**, in its pop-up (`[x] Cancel`, "Canceling...", "Canceled."), in its row
+  (`[! canceling]`, `[- canceled]`), in the footer ("Back Up: canceled") and in the question whether to
+  leave ("Cancel it and leave"), which also says "cannot be canceled" of one with `MustFinish`. The
+  pop-up says "Running in the background. You can close this window." and "Failed: ...". `ErrStopped`,
+  `StopTask` and their words stay as they are, and so does a list of steps.
+- A test that lets time go by inside the work of a job finds the pop-up open: `d.Press("esc")` closes
+  it. One that looks for the old words in the pop-up of a job finds those above, and `[r] Again` after o
+  when the work has succeeded.
 
 ### Fixed
 

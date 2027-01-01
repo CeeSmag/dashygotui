@@ -156,7 +156,7 @@ func TestAJobFromStartToEnd(t *testing.T) {
 		a.requireFooter("Working: Count...")
 		a.Advance(75 * time.Second)
 		a.requirePopUp("Count", true) // it takes longer, so its pop-up opens by itself
-		a.RequireContains("⠋ Working: Count...", "1:15", "You can hide this: the work goes on.", "[Esc] Hide", "[o] Details", "[x] Stop")
+		a.RequireContains("⠋ Working: Count...", "1:15", "Running in the background. You can close this window.", "[Esc] Close", "[o] Details", "[x] Cancel")
 		a.Press("esc")
 		a.requirePopUp("Count", false)
 		a.requireRow("Count", "[1:15]")
@@ -165,7 +165,7 @@ func TestAJobFromStartToEnd(t *testing.T) {
 		a.requireRow("Count", "[25% 1:15]")
 		a.Press("enter") // opened again it shows the work
 		a.requirePopUp("Count", true)
-		a.RequireContains("one apple", "] 25%", "┐ 1:15 ┌", "[x] Stop", "[Esc] Hide")
+		a.RequireContains("one apple", "] 25%", "┐ 1:15 ┌", "[x] Cancel", "[Esc] Close")
 		a.Press("esc")
 		a.requirePopUp("Count", false)
 		a.requireRow("Count", "[25% 1:15]") // it goes on
@@ -405,19 +405,19 @@ func TestStoppingAJob(t *testing.T) {
 			if ctx.Err() == nil {
 				t.Error("x did not stop it")
 			}
-			a.RequireContains("Stopping.")
-			a.RequireAbsent("[x] Stop") // it has been told
+			a.RequireContains("Canceling...")
+			a.RequireAbsent("[x] Cancel") // it has been told
 			a.Press("esc")
-			a.requireRow("Copy", "[! stopping]")
+			a.requireRow("Copy", "[! canceling]")
 			return "All copied.", ctx.Err()
 		}})
 		a.Press("enter")
 		a.requirePopUp("Copy", false) // that is no failure
-		a.requireFooter("Copy: stopped before it was done")
+		a.requireFooter("Copy: canceled")
 		if strings.Contains(a.footer(), "✗") {
 			t.Errorf("the footer calls it a failure: %q", a.footer())
 		}
-		want := "[- stopped]"
+		want := "[- canceled]"
 		if status != nil {
 			want = "[✗ Closed]"
 		}
@@ -436,7 +436,7 @@ func TestAStoppedJobIsDoneAgain(t *testing.T) {
 		return "Copied.", ctx.Err()
 	}})
 	a.Press("enter")
-	a.RequireContains("It was stopped before it was done.", "[r] Again")
+	a.RequireContains("Canceled.", "[r] Again")
 	a.Press("r")
 	a.RequireContains("✓ Copied.")
 	if runs != 2 {
@@ -674,7 +674,7 @@ func TestAJobThatFails(t *testing.T) {
 			a, runs := setup(t, status)
 			a.Press("enter")
 			a.requirePopUp("Copy", true) // by itself
-			a.RequireContains("copying the photos", "✗ It failed: the disk is full", "[r] Try again", "[y] Copy", "[Esc] Close")
+			a.RequireContains("copying the photos", "✗ Failed: the disk is full", "[r] Try again", "[y] Copy", "[Esc] Close")
 			a.requireFooter("✗ Copy failed: the disk is full")
 			a.Press("esc")
 			a.Tick()
@@ -686,7 +686,7 @@ func TestAJobThatFails(t *testing.T) {
 			a.requirePopUp("Copy", true)
 			a.Press("r")
 			a.RequireContains("✓ Copied.", "[Enter] OK")
-			a.RequireAbsent("It failed")
+			a.RequireAbsent("Failed")
 			a.Press("o")
 			a.RequireContains("✓ Copied.", "[r] Again")
 			a.Press("esc", "esc")
@@ -735,7 +735,7 @@ func TestAJobThatFails(t *testing.T) {
 		a.Press("esc")
 		a.requireRow("Copy", "[✗ failed]")
 		a.Press("enter")
-		a.RequireContains("It failed: the disk is full") // nobody has read it yet
+		a.RequireContains("Failed: the disk is full") // nobody has read it yet
 		if *runs != 1 {
 			t.Fatal("the row tried again before it said why it had failed")
 		}
@@ -757,7 +757,7 @@ func TestAJobThatFails(t *testing.T) {
 		}})
 		a.Press("enter", "r")
 		a.requirePopUp("Copy", true) // it opens by itself this time too
-		a.RequireContains("It failed")
+		a.RequireContains("Failed")
 		if runs != 2 {
 			t.Errorf("run %d times, want 2", runs)
 		}
@@ -834,7 +834,7 @@ func TestAJobOverWhatTheUserTypes(t *testing.T) {
 			a.RequireContains("The Editor", "half a word")
 			fmt.Fprintln(logs.TaskOutput(ctx), "one photo")
 			a.Press("ctrl+b")
-			a.RequireContains("one photo", "[Esc] Hide")
+			a.RequireContains("one photo", "Running in the background.", "[Esc] Close")
 			a.Press("ctrl+b", "ctrl+b") // it is up already
 			a.Press("esc")
 			a.RequireAbsent("one photo")
@@ -866,7 +866,7 @@ func TestAJobIsNotStartedTwice(t *testing.T) {
 			if runs++; runs == 2 {
 				a.RequireContains("This will happen:") // that of r
 				a.Press("enter")
-				a.RequireContains("[x] Stop")
+				a.RequireContains("[x] Cancel")
 			}
 			return "", errFull
 		}})
@@ -890,9 +890,9 @@ func TestAJobsPopUpSaysEverything(t *testing.T) {
 		{"a message", "Copied 12 GB in 3 minutes.", nil, []string{"✓ Copied 12 GB in 3 minutes."}},
 		{"none", "", nil, []string{"✓ Done."}},
 		{"a long reason", "", errors.New(long), nil},
-		{"several reasons", "", errors.Join(errors.New("no photos"), errors.New("no films")), []string{"✗ It failed: no photos", "no films"}},
-		{"a message that is not true", "All copied.", errFull, []string{"✗ It failed: the disk is full", "✗ Copy failed: the disk is full"}},
-		{"colours and tabs", "", errors.New("\x1b[31mred\x1b[0m\ttape\x07"), []string{"✗ It failed: red    tape"}},
+		{"several reasons", "", errors.Join(errors.New("no photos"), errors.New("no films")), []string{"✗ Failed: no photos", "no films"}},
+		{"a message that is not true", "All copied.", errFull, []string{"✗ Failed: the disk is full", "✗ Copy failed: the disk is full"}},
+		{"colours and tabs", "", errors.New("\x1b[31mred\x1b[0m\ttape\x07"), []string{"✗ Failed: red    tape"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -918,11 +918,11 @@ func TestWhatAJobWritesIsReadWhole(t *testing.T) {
 		var a *jobApp
 		a = newJobApp(t, shopJob{Label: "Copy", Work: func(context.Context, shop) (string, error) {
 			a.Press("enter", "o")
-			a.RequireContains("You can hide this: the work goes on.")
+			a.RequireContains("Running in the background. You can close this window.")
 			return "", nil
 		}})
 		a.Press("enter")
-		a.RequireAbsent("the work goes on")
+		a.RequireAbsent("Running in the background")
 	})
 	t.Run("a line wider than the pop-up", func(t *testing.T) {
 		t.Parallel()
@@ -1172,11 +1172,11 @@ func TestAJobAtEverySize(t *testing.T) {
 		a.Press("enter")
 		check("the question")
 		a.Press("enter")
-		a.RequireContains("It was stopped before it was done.")
+		a.RequireContains("Canceled.")
 		check("stopped")
 		ending = errFull
 		a.Press("r", "enter")
-		a.RequireContains("It failed: the disk is full")
+		a.RequireContains("Failed: the disk is full")
 		check("failed")
 	}
 }
@@ -1217,5 +1217,6 @@ func TestAJobThatFailsWhileNobodyLooks(t *testing.T) {
 	a.Advance(day)
 	a.RequireAbsent("1 error")
 	a.Press("!")
-	a.RequireContains("1 went wrong", "  Back Up: stopped before it was done")
+	a.RequireContains("1 went wrong", "  Back Up: canceled")
+	a.RequireAbsent("stopped") // it is one message, in one word
 }

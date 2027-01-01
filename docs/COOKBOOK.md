@@ -317,8 +317,8 @@ var backupOpt = stdaddons.Job[State]{Label: "Back Up Now",
 ```
 
 When it takes longer than half a second a pop-up opens by itself: how far `BackUp` is, the last
-lines of what it writes to `logs.TaskOutput(ctx)`, all of them after o, and x to stop it. It stays
-until the user has seen how it ended. They can hide it: the row shows `[63% 0:42]`, and opens it
+lines of what it writes to `logs.TaskOutput(ctx)`, all of them after o, and x to cancel it. It stays
+until the user has seen how it ended. They can close it meanwhile: the row shows `[63% 0:42]`, and opens it
 again. Add a `Status` for a thing that is done or not, and `Changes` for what the user must
 know and accept first, or an `Ask` for a question of your own, such as a word to type out.
 
@@ -364,7 +364,7 @@ or starts the new version. While something else is under way the dashboard waits
 In a list of steps it waits for the rest of the list. When the update fails, the dashboard stays
 and shows why.
 
-`MustFinish` keeps the user from stopping it, and `Run` from returning before its end. For a
+`MustFinish` keeps the user from canceling it, and `Run` from returning before its end. For a
 closed terminal that takes the line with `SIGHUP` in `main`
 ([why](ADDONS.md#leaving-while-something-runs)), and a command in a group of its own, as
 [below](#stop-a-command-and-what-it-has-started). Give `s.Update` a time limit where it can hang:

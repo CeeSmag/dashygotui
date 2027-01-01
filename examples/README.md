@@ -53,8 +53,8 @@ brackets is the option number: type it anywhere to jump there.
 | **How a row stands**: `Option.Status` | `[50]` diagnostics (`diagnostics_subpage.go`) |
 | **One row names or runs another**: `Option.ID`, `Context.RowRef`, `Context.RunRow` | `[73]` names `[52]` in its message; `[16]` runs `[2]` after a save |
 | **Tasks**: `RunTask`, pending message, a `Hook`'s `Result` | `[1]` backup, `[3]` export (opens a report) |
-| **A job** (`stdaddons.Job`): work that takes a while, in a pop-up that opens by itself, with its output, a stop and a try again | `[1]` self-test in `[50]` diagnostics; one that fails at a step: `[3]` tools in `[56]` practice |
-| **A job in steps** (`logs.Output.Step`) that must not be stopped (`MustFinish`) and ends the dashboard when it is done (`OnSuccess`); press `q` or ctrl+c while it runs | `[5]` update |
+| **A job** (`stdaddons.Job`): work that takes a while, in a pop-up that opens by itself, with its output, a cancel and a try again | `[1]` self-test in `[50]` diagnostics; one that fails at a step: `[3]` tools in `[56]` practice |
+| **A job in steps** (`logs.Output.Step`) that cannot be canceled (`MustFinish`) and ends the dashboard when it is done (`OnSuccess`); press `q` or ctrl+c while it runs | `[5]` update |
 | **Hooks**: `Widget.Tick` (per-dashboard state with `Local`), a `Hook` with `Msg` (own message type) or `Result` | `*_widget.go`, `[70]` alert |
 | `Context.Exec` (hand the terminal to a program) | `[72]` |
 | `Context.Err` / `Ready` (stale data, last good state kept) | `[71]` simulate an outage |

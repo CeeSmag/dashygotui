@@ -76,7 +76,7 @@ func (o *office) open(row string) { o.Press(row, "enter") }
 // after lets work go on for that long before the user presses keys. Where the pop-up of a job has
 // opened by itself, they hide it first, to do something else.
 func (o *office) after(d time.Duration, keys ...string) {
-	if o.Advance(d); o.Contains("[Esc] Hide") {
+	if o.Advance(d); o.Contains("You can close this window.") {
 		o.Press("esc")
 	}
 	o.Press(keys...)
@@ -100,12 +100,12 @@ func TestLeavingOverThePopUpOfAJob(t *testing.T) {
 	var o *office
 	o = newOffice(t, nil, func(context.Context) error {
 		o.Advance(long)
-		o.RequireContains("You can hide this", "[Esc] Hide")
+		o.RequireContains("Running in the background.", "[Esc] Close")
 		o.Press("q")
-		o.RequireAbsent("You can hide this", "Still Running")
+		o.RequireAbsent("Running in the background.", "Still Running")
 		o.Press("1", "enter")
 		o.Advance(time.Second)
-		o.RequireContains("You can hide this")
+		o.RequireContains("Running in the background.")
 		o.Press("ctrl+c")
 		o.RequireContains("Still Running", "Back Up", "Enter Leave when it is done")
 		o.Advance(time.Second)
@@ -173,7 +173,7 @@ func TestTheAnswers(t *testing.T) {
 		left  bool // before the work has ended
 		quits bool // in the end
 	}{
-		"Enter waits":               {"1", []string{"q", "enter"}, []string{"Leaving Soon", "closes by itself", "x Stop it and leave"}, []string{"Enter"}, false, true},
+		"Enter waits":               {"1", []string{"q", "enter"}, []string{"Leaving Soon", "closes by itself", "x Cancel it and leave"}, []string{"Enter"}, false, true},
 		"x stops and leaves":        {"1", []string{"q", "x"}, nil, nil, true, true},
 		"x after Enter":             {"1", []string{"q", "enter", "x"}, nil, nil, true, true},
 		"Esc stays":                 {"1", []string{"q", "esc"}, nil, []string{"Still Running"}, false, false},
@@ -182,8 +182,8 @@ func TestTheAnswers(t *testing.T) {
 		"Ctrl+C a second time":      {"1", []string{"ctrl+c", "ctrl+c"}, nil, nil, true, true},
 		"Ctrl+C after q":            {"1", []string{"q", "ctrl+c"}, nil, nil, true, true},
 		"other keys do nothing":     {"1", []string{"q", "y", "space", "down", "1", "tab"}, []string{"Still Running"}, nil, false, false},
-		"must finish: x":            {"2", []string{"q", "x"}, []string{"Still Running", "Update must not be stopped halfway."}, []string{"x Stop"}, false, false},
-		"must finish: Ctrl+C twice": {"2", []string{"ctrl+c", "ctrl+c"}, []string{"Leaving Soon"}, []string{"x Stop"}, false, true},
+		"must finish: x":            {"2", []string{"q", "x"}, []string{"Still Running", "Update cannot be canceled."}, []string{"x Cancel"}, false, false},
+		"must finish: Ctrl+C twice": {"2", []string{"ctrl+c", "ctrl+c"}, []string{"Leaving Soon"}, []string{"x Cancel"}, false, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -232,7 +232,7 @@ func TestABriefWorkIsWaitedForWithoutAQuestion(t *testing.T) {
 			o = newOffice(t, nil, func(context.Context) error {
 				o.after(time.Second, "q")
 				o.RequireContains("One Moment", "Esc Stay")
-				o.RequireAbsent("Enter", "x Stop")
+				o.RequireAbsent("Enter", "x Cancel")
 				o.Press("x", "enter") // not offered, so not taken
 				o.requireQuit(false)
 				o.RequireContains("One Moment")
@@ -365,8 +365,8 @@ func TestAQuestionBehindAPopUpIsAskedAgain(t *testing.T) {
 		"the first press":  {false, []string{"ctrl+c"}, false, "Back Up  "},
 		"pressed twice":    {false, []string{"ctrl+c", "+0.2s", "ctrl+c"}, false, "Back Up  "},
 		"the second":       {false, []string{"ctrl+c", "+5s", "ctrl+c"}, true, "Back Up  "},
-		"Esc":              {false, []string{"ctrl+c", "esc"}, false, "It failed: no space"}, // the pop-up is still there
-		"a question first": {true, []string{"ctrl+c", "enter"}, false, "Back Up  "},          // answered over the pop-up
+		"Esc":              {false, []string{"ctrl+c", "esc"}, false, "Failed: no space"}, // the pop-up is still there
+		"a question first": {true, []string{"ctrl+c", "enter"}, false, "Back Up  "},       // answered over the pop-up
 		"and then again":   {true, []string{"ctrl+c", "enter", "+5s", "ctrl+c"}, true, "Back Up  "},
 		"it waits already": {false, []string{"ctrl+c"}, false, ""},
 	} {
@@ -394,7 +394,7 @@ func TestAQuestionBehindAPopUpIsAskedAgain(t *testing.T) {
 				c.Map.Pages[0].Panels[0].Items = append(c.Map.Pages[0].Panels[0].Items, copies)
 			}, func(context.Context) error {
 				o.open("9")
-				o.RequireContains(map[bool]string{true: "┐ Copied ┌", false: "It failed: no space"}[tt.says == ""])
+				o.RequireContains(map[bool]string{true: "┐ Copied ┌", false: "Failed: no space"}[tt.says == ""])
 				o.RequireAbsent("Leaving Soon")
 				o.Advance(long)
 				for _, key := range tt.keys {
@@ -477,7 +477,7 @@ func TestAFailureKeepsTheUserHere(t *testing.T) {
 			o.open(row)
 			o.requireQuit(false)
 			if row == "1" { // a job shows its own pop-up first, with what it wrote
-				o.RequireContains("┐ Back Up ┌", "It failed: no space")
+				o.RequireContains("┐ Back Up ┌", "Failed: no space")
 				o.Press("esc")
 			}
 			o.Advance(time.Hour)
@@ -512,12 +512,12 @@ func TestSeveralAtOnce(t *testing.T) {
 	o = newOffice(t, nil, func(context.Context) error { // the first
 		o.open("3")
 		o.requireQuit(false) // the second has ended, the first has not
-		o.RequireContains("Leaving Soon", "Back Up", "Stop it and leave")
+		o.RequireContains("Leaving Soon", "Back Up", "Cancel it and leave")
 		return nil
 	}, func(run context.Context) error { // the second
 		logs.TaskOutput(run).Progress(1, 4)
 		o.after(long, "q")
-		o.RequireContains("Back Up", "0:05", "Switch", "25% 0:05", "Leaving now stops them.", "Leave when all is done", "Stop them and leave")
+		o.RequireContains("Back Up", "0:05", "Switch", "25% 0:05", "Leaving now cancels them.", "Leave when all is done", "Cancel them and leave")
 		o.Press("enter")
 		return nil
 	})
@@ -532,7 +532,7 @@ func TestOneFailsAndTheOtherGoesOn(t *testing.T) {
 		var o *office
 		o = newOffice(t, nil, func(context.Context) error {
 			o.open("3")
-			o.RequireContains("Still Running", "Back Up", "Switch failed: broken. Leaving now stops it.", "Enter Leave when it is done")
+			o.RequireContains("Still Running", "Back Up", "Switch failed: broken. Leaving now cancels it.", "Enter Leave when it is done")
 			if again {
 				o.Press("enter")
 			}
@@ -550,8 +550,8 @@ func TestSeveralAndOneMustFinish(t *testing.T) {
 	var o *office
 	o = newOffice(t, nil, func(context.Context) error { o.open("2"); return nil }, func(context.Context) error {
 		o.after(long, "q")
-		o.RequireContains("Update must not be stopped halfway.", "Leave when all is done")
-		o.RequireAbsent("x Stop")
+		o.RequireContains("Update cannot be canceled.", "Leave when all is done")
+		o.RequireAbsent("x Cancel")
 		return nil
 	})
 	o.open("1")
@@ -714,7 +714,7 @@ func TestTheApplicationLeavesByItself(t *testing.T) {
 		o = newOffice(t, nil, func(context.Context) error {
 			o.open("5")
 			o.requireQuit(false)
-			o.RequireContains("Leaving Soon", "Back Up", "x Stop it and leave", "Esc Stay")
+			o.RequireContains("Leaving Soon", "Back Up", "x Cancel it and leave", "Esc Stay")
 			return nil
 		}, func(context.Context) error { o.Advance(long); return nil })
 		o.opened = quit
@@ -819,7 +819,7 @@ func TestLeavingWhileItStops(t *testing.T) {
 	var o *office
 	o = newOffice(t, nil, func(context.Context) error {
 		o.after(time.Hour, "enter", "x", "esc", "q") // in its pop-up: stop
-		o.RequireContains("Still Running", "stopping", "x Stop it and leave")
+		o.RequireContains("Still Running", "canceling", "x Cancel it and leave")
 		o.Press("enter")
 		return context.Canceled
 	})
@@ -876,13 +876,13 @@ func TestTheQuestionAtEverySize(t *testing.T) {
 			func(context.Context) error {
 				o.open("2")
 				o.Press("esc") // the pop-up of the job that has failed
-				sizes("Still Running", "Back Up", "Update failed: the server", "Enter Leave", "Stop it and leave", "Esc Stay")
+				sizes("Still Running", "Back Up", "Update failed: the server", "Enter Leave", "Cancel it and leave", "Esc Stay")
 				return nil
 			},
 			func(context.Context) error { o.open("7"); return wordy },
 			func(context.Context) error {
 				o.after(long, "q")
-				sizes("Still Running", "Enter Leave", "Esc Stay", "Update must not be")
+				sizes("Still Running", "Enter Leave", "Esc Stay", "Update cannot be")
 				return nil
 			})
 		o.open("1")
@@ -898,9 +898,9 @@ func TestLeavingOnATerminalTooSmallToAsk(t *testing.T) {
 		first      string // what it says after q
 		second     string // and after another q, "" when it has left
 	}{
-		"room for a sentence":  {"1", 38, 9, "q stops the work and leaves.", ""},
-		"room for three words": {"1", 12, 2, "q stops the work and", ""},
-		"must finish":          {"2", 38, 9, "q leaves when Update is done: it must not be stopped.", "Leaving when Update is done."},
+		"room for a sentence":  {"1", 38, 9, "q cancels the work and leaves.", ""},
+		"room for three words": {"1", 12, 2, "q cancels the work and", ""},
+		"must finish":          {"2", 38, 9, "q leaves when Update is done: it cannot be canceled.", "Leaving when Update is done."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

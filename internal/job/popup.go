@@ -82,6 +82,9 @@ func (p *popup[S]) underWay(c *dashygotui.Context[S], t dashygotui.Task, inner, 
 	for _, l := range text.Wrap(words, inner) {
 		foot = append(foot, style.Render(l))
 	}
+	for len(foot) < 2+len(text.Wrap(goesOn, inner)) { // as high while it is being canceled
+		foot = append(foot, "")
+	}
 	steps := marked(c, t, d, inner)
 	if len(steps) == 0 {
 		steps = []string{work.Doing(th, Shown(c, p.Pending)[0], d, inner)}
@@ -171,7 +174,7 @@ func (p *popup[S]) keys(c *dashygotui.Context[S], t dashygotui.Task) []dashygotu
 	details := dashygotui.Shortcut[S]{Key: "o", Label: "Details", Do: p.Follow}
 	switch {
 	case t.Running():
-		return append([]dashygotui.Shortcut[S]{{Key: "esc", Label: "Hide", Do: p.close}, details}, own...)
+		return append([]dashygotui.Shortcut[S]{{Key: "esc", Label: "Close", Do: p.close}, details}, own...)
 	case t.Err == nil:
 		return []dashygotui.Shortcut[S]{{Key: "enter", Label: "OK", Do: p.close}, details}
 	}

@@ -17,8 +17,8 @@ import (
 // Job is a row that does something that takes a while: take a backup, install a
 // package, start a service. Opening the row starts the work, which runs in the
 // background. When it takes longer than half a second a pop-up opens by itself and shows
-// its steps, how far it is and the end of what it writes: o shows all of that, and x stops
-// the work. The user can hide the pop-up. The row then shows how far the work is, and
+// its steps, how far it is and the end of what it writes: o shows all of that, and x cancels
+// the work. The user can close the pop-up and the work goes on. The row then shows how far the work is, and
 // opening it again brings the pop-up back, which stays until the user has seen how it ended.
 //
 //	var backupOpt = stdaddons.Job[dashboard.State]{
@@ -33,7 +33,7 @@ import (
 // footer say how the work goes, and how it ended. Of work that is over sooner only the footer speaks, but when it fails the
 // pop-up always opens and says why, unless another one is open. The row then says that it
 // failed, and opening it says why before it is tried again. A work that the user has
-// stopped, or not given the rights for, has not failed.
+// canceled, or not given the rights for, has not failed.
 //
 // What the work writes to [logs.TaskOutput], the steps it names there with
 // [logs.Output.Step] and how far it says it is, is what the user sees. For work of a
@@ -72,7 +72,7 @@ type Job[S any] struct {
 	// steps. It defaults to "Working: " and the Label.
 	Pending string
 	// Work does the job, as the function of a [dashygotui.Context.RunTask] does. It
-	// must return when ctx is cancelled, because the user can stop it. It returns the
+	// must return when ctx is cancelled, because the user can cancel it. It returns the
 	// message to show, or why it failed: with an error the message is not shown. Required.
 	Work func(ctx context.Context, s S) (message string, err error)
 	// WhenDone is what opening the row does once the job is done, such as undoing it. It
@@ -85,7 +85,7 @@ type Job[S any] struct {
 	// none. Optional.
 	OnSuccess func(ctx *dashygotui.Context[S], message string) tea.Cmd
 	// MustFinish says that Work leaves something broken when it is stopped halfway, such as
-	// an update of the system. The user is not offered to stop it, its ctx is never
+	// an update of the system. The user is not offered to cancel it, its ctx is never
 	// cancelled, and who wants to leave can only wait for its end; so does
 	// [dashygotui.Dashboard.Run], also when the terminal is closed (see there for the line
 	// that this needs in main). Give what may hang a time limit of your own. Optional.
@@ -161,7 +161,7 @@ func (j jobRow[S]) badge(c *dashygotui.Context[S]) string {
 	stopped := errors.Is(t.Err, dashygotui.ErrStopped)
 	switch {
 	case t.Stopping:
-		st = dashygotui.Status{Tone: dashygotui.ToneWarn, Text: "stopping"}
+		st = dashygotui.Status{Tone: dashygotui.ToneWarn, Text: "canceling"}
 	case t.Running(), j.underWay(c) && c.Err() == nil: // while the polls fail there is nothing to wait for
 		st = dashygotui.Status{Tone: dashygotui.ToneInfo, Text: job.Gauge(c, t)}
 		if _, known := t.Output.Percent(); !known && t.Running() {
@@ -171,7 +171,7 @@ func (j jobRow[S]) badge(c *dashygotui.Context[S]) string {
 		st = dashygotui.Status{Tone: dashygotui.ToneDanger, Text: "failed"}
 	case j.Status != nil || t.Ended.IsZero() || job.Refused(t.Err): // what Status says, or nothing
 	case stopped:
-		st = dashygotui.Status{Tone: dashygotui.ToneMuted, Text: "stopped"}
+		st = dashygotui.Status{Tone: dashygotui.ToneMuted, Text: work.Canceled}
 	default:
 		st = dashygotui.Status{Tone: dashygotui.ToneGood, Text: "done"}
 	}

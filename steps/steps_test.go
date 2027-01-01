@@ -168,15 +168,15 @@ func TestTheJobsOfAListOpenNoPopUp(t *testing.T) {
 	d := m.start(t, m.job("Tools"), m.job("Server"))
 	m.during["Tools"] = func() {
 		ticks(d, 3)
-		d.RequireAbsent("[Esc] Hide")
+		d.RequireAbsent("You can close this window.")
 		d.Press("esc") // to the page with their rows
 	}
 	m.during["Server"] = func() {
 		ticks(d, 3)
 		d.RequireContains("Steps to Do", "[0:03]")
-		d.RequireAbsent("[Esc] Hide")
+		d.RequireAbsent("You can close this window.")
 		d.Press("3", "enter")
-		d.RequireContains("⠋ Doing Server...", "[Esc] Hide")
+		d.RequireContains("⠋ Doing Server...", "You can close this window.")
 		d.Press("esc")
 	}
 	d.Press("enter")
@@ -185,7 +185,7 @@ func TestTheJobsOfAListOpenNoPopUp(t *testing.T) {
 
 	m.is["Server"] = todo
 	ticks(d, 2)
-	m.during["Server"] = func() { ticks(d, 1); d.RequireContains("⠋ Doing Server...", "[Esc] Hide") }
+	m.during["Server"] = func() { ticks(d, 1); d.RequireContains("⠋ Doing Server...", "You can close this window.") }
 	d.Press("3", "enter")
 	m.requireDid(t, "Tools", "Server", "Server")
 }
@@ -196,7 +196,7 @@ func TestAStepWithAQuestionOpensNoPopUp(t *testing.T) {
 	wipe := m.job("Wipe")
 	wipe.Ask = func(*ctx) dashygotui.Modal[state] { return &modal.Confirm[state]{Title: "Really?"} }
 	d := m.start(t, wipe, m.job("Server"))
-	m.during["Wipe"] = func() { ticks(d, 3); d.RequireAbsent("[Esc] Hide") }
+	m.during["Wipe"] = func() { ticks(d, 3); d.RequireAbsent("You can close this window.") }
 	d.Press("enter")
 	d.RequireContains("Really?")
 	d.Press("enter")
@@ -803,7 +803,7 @@ func TestTheRowOfTheStepUnderWay(t *testing.T) {
 		d.Press("esc")
 		d.Type("2")
 		d.Press("enter") // shows the work; it is not begun again
-		d.RequireContains("output of Tools", "Stop")
+		d.RequireContains("output of Tools", "Cancel")
 		d.Press("x")
 	}
 	d.Press("enter")

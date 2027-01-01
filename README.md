@@ -133,8 +133,8 @@ map directly, with no file.
   hooks, ready-made live graphs (`chart.Stream`, `chart.DualStream`), and
   `Dashboard.Notify()` for pushing updates in from outside the UI.
 - **Work that takes a while** (`stdaddons.Job`): a pop-up opens by itself after half a second
-  and shows the steps of the work, a bar, what it writes and how it ended. The user can hide
-  it, stop the work and try again. With administrator rights, and what to do next (`then`).
+  and shows the steps of the work, a bar, what it writes and how it ended. The user can close
+  it while the work goes on, cancel the work and try again. With administrator rights, and what to do next (`then`).
 - **Guided setup** ([`steps`](steps/)): things to be done in order, in a window that
   says what will happen, does it, stops at a failure with the reason and goes on from
   there. The same list serves later as a check-up.
@@ -146,7 +146,7 @@ map directly, with no file.
   name, and goes there. `!` shows again what the footer has said, and an error that came while
   nobody was there stays marked until somebody has seen it.
 - **Leaving safely**: while something runs, `q` asks first whether to wait for its end or to
-  stop it. A `Job` can say that nothing may stop it halfway.
+  cancel it. A `Job` can say that it cannot be canceled.
 - **Links**: a web address in a pop-up can be clicked on, and a `modal.Notice` or the last
   screen of a guided setup shows it as a QR code for a phone, where there is room.
 - **Logs**: capture the standard logger and `slog`, and browse them newest first,

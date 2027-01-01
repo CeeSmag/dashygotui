@@ -207,7 +207,7 @@ func TestASecretIsNeverSaid(t *testing.T) {
 			v.work = func(context.Context) (string, error) { return "", errors.New(naming(secret)) }
 			v.typed(secret)
 			v.Press("enter")
-			v.RequireContains("It failed", "***")
+			v.RequireContains("Failed", "***")
 			v.clean("the pop-up of the job", secret)
 			v.Advance(2 * time.Second)
 			v.Press("y")

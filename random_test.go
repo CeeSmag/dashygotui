@@ -73,7 +73,7 @@ func (w *whirl) work(mustFinish bool) func(context.Context) (string, error) {
 
 var (
 	pointedRow = regexp.MustCompile(`❯ +\[(\d+)\] `)
-	asked      = regexp.MustCompile(`Still Running|Leaving Soon|One Moment|stops the work|must not be stopped|Leaving when`)
+	asked      = regexp.MustCompile(`Still Running|Leaving Soon|One Moment|cancels the work|cannot be canceled|Leaving when`)
 )
 
 // step does one thing at random, and looks whether what always holds still does.

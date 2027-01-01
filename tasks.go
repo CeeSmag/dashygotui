@@ -384,7 +384,11 @@ func (m *model[S]) handResult(t *task, res TaskResult, starter *popup[S]) tea.Cm
 			}
 		}
 	}
-	m.flashResult(res.Text, res.Err)
+	say := func() { m.flashResult(res.Text, res.Err) }
+	if m.known.Job(t.tag).Row != "" && errors.Is(res.Err, ErrStopped) {
+		say = func() { m.say(saidStopped, work.Canceled, "") } // in the words of its pop-up
+	}
+	say()
 	var cmds []tea.Cmd
 	if res.Err == nil {
 		cmds = append(cmds, m.refresh()) // the task changed something: a poll already in flight may predate it
@@ -393,7 +397,7 @@ func (m *model[S]) handResult(t *task, res TaskResult, starter *popup[S]) tea.Cm
 		cmds = append(cmds, then(res))
 	}
 	if res.Err != nil && m.showingPending() {
-		m.flashResult(res.Text, res.Err) // the next task has started, but this must be read
+		say() // the next task has started, but this must be read
 	}
 	return tea.Batch(cmds...)
 }

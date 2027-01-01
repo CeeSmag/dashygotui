@@ -608,7 +608,7 @@ the task is asked before that: see [below](#leaving-while-something-runs).
 
 ### Jobs
 
-Work that takes a while should be seen and can be stopped. `stdaddons.Job` is a row that
+Work that takes a while should be seen and can be canceled. `stdaddons.Job` is a row that
 does all of that, so the feature holds only the work:
 
 ```go
@@ -632,9 +632,9 @@ the user should see to `logs.TaskOutput(ctx)`, and returns when `ctx` is cancell
 | The row shows | when |
 | --- | --- |
 | `[63% 0:42]`, `[Check it 0:42]` with the step that is under way, or `[0:42]` | the work is under way, and until the state has been polled after it |
-| `[! stopping]` | the user has stopped it and it has not returned yet |
+| `[! canceling]` | the user has canceled it and it has not returned yet |
 | `[✗ failed]` | it failed, and `Status` does not say that all is well meanwhile |
-| its `Status` | otherwise; without one `[✓ done]` or `[- stopped]`, once it has run |
+| its `Status` | otherwise; without one `[✓ done]` or `[- canceled]`, once it has run |
 
 | Opening the row | when |
 | --- | --- |
@@ -660,11 +660,11 @@ the user should see to `logs.TaskOutput(ctx)`, and returns when `ctx` is cancell
 
   | Key | While the work goes on | When it is over |
   | --- | --- | --- |
-  | Esc | hides it: the work goes on, and Enter on the row brings it back | closes it |
+  | Esc | closes it: the work goes on in the background, and Enter on the row brings the pop-up back | closes it |
   | o | shows all that the work wrote, where y copies it; o or Esc leads back | the same |
-  | x | stops the work | |
+  | x | cancels the work | |
   | Enter | | closes it |
-  | r, y | | after a failure or a stop: does it again, copies what it wrote and why it failed |
+  | r, y | | after a failure or when it was canceled: does it again, copies what it wrote and why it failed |
 
 - **`Changes`** is asked wherever the job is started from: a hotkey, `c.RunRow` and the r of
   the pop-up too. It is asked each time, with the state of that moment.
@@ -673,7 +673,7 @@ the user should see to `logs.TaskOutput(ctx)`, and returns when `ctx` is cancell
   asked in the same places. See [Questions](#questions).
 - **`Rights`** comes before `Work`, once: nil, a `RunFirst` with the command that asks for
   the password, or another reason why not. When the user refuses, nothing has been changed,
-  so the job has not failed. Nor has one that the user stopped.
+  so the job has not failed. Nor has one that the user canceled.
 - **`OnSuccess`** is called once each time the work has succeeded, with its message, wherever
   it was started from: to [leave after an update](COOKBOOK.md#leave-after-an-update), say. It
   comes after everything else that the end of the work does. A page or view that it leads to is beneath
@@ -698,9 +698,9 @@ task with a message in the footer. An author does nothing for this.
 | The user presses | and then |
 | --- | --- |
 | Enter | the dashboard closes by itself when all is done, with what comes next in a chain or a list |
-| x | the work is told to stop, and the dashboard closes |
+| x | the work is canceled, and the dashboard closes |
 | Esc, or the Back or the Quit key | they stay |
-| a force-quit key again | the same as x, but not before the question could be read; it waits for what must not be stopped. One that a `ScopeEverywhere` shortcut of yours has does nothing here, unless it was the key that asked to leave |
+| a force-quit key again | the same as x, but not before the question could be read; it waits for what cannot be canceled. One that a `ScopeEverywhere` shortcut of yours has does nothing here, unless it was the key that asked to leave |
 
 - Under two seconds nobody is asked. The saving of a setting is waited for, and then the
   dashboard closes.
@@ -1623,7 +1623,7 @@ do something else. As it opens by itself, it takes no key but Esc until a second
 fake.Update = func(ctx context.Context) (string, error) {
 	logs.TaskOutput(ctx).Step("Load it", "Start it")
 	d.Advance(time.Second)
-	d.RequireContains("step 1 of 2", "Load it", "You can hide this")
+	d.RequireContains("step 1 of 2", "Load it", "Running in the background.")
 	return "All is new.", nil
 }
 d.Press("u")

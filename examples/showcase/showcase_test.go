@@ -1170,7 +1170,7 @@ func TestTheStepsOfAPracticeJob(t *testing.T) {
 	d.RequireContains("Install the Tools", "pretends to install 24 tools")
 	d.Press("enter")
 	d.RequireContains("✓ Ask the package server", "✗ Unpack the tools", "· Look whether they work",
-		"Unpacking invented-tool-12 ...", "✗ It failed: the invented package server did not answer", "[r] Try again")
+		"Unpacking invented-tool-12 ...", "✗ Failed: the invented package server did not answer", "[r] Try again")
 	d.Press("r", "enter")
 	d.RequireContains("✓ Look whether they work", "✓ The tools are installed.", "[Enter] OK")
 }

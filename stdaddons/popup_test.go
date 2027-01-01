@@ -258,16 +258,16 @@ func TestAKeyForThePageDoesNotStopAJob(t *testing.T) {
 		a.Press("x")
 		a.requireFooter("One moment: this has only just appeared.")
 		if ctx.Err() != nil {
-			t.Error("x has stopped it")
+			t.Error("x has canceled it")
 		}
 		a.Advance(time.Second)
 		a.Press("x")
-		a.RequireContains("Stopping. This can take a moment.")
+		a.RequireContains("Canceling... This can take a moment.")
 		a.RequireAbsent("[x]")
 		return ctx.Err()
 	})
 	a.Press("enter")
-	a.RequireContains("It was stopped before it was done.")
+	a.RequireContains("Canceled.")
 }
 
 // --- What it says ---
@@ -292,7 +292,7 @@ func TestTheStepsOfAJob(t *testing.T) {
 	bar := func(from, to int) string {
 		return "[" + strings.Repeat("□", from) + strings.Repeat("■", to-from) + strings.Repeat("□", 41-to) + "]"
 	}
-	const goesOn, keys = "You can hide this: the work goes on.", "[Esc] Hide [o] Details [x] Stop"
+	const goesOn, keys = "Running in the background. You can close this window.", "[Esc] Close [o] Details [x] Cancel"
 	work := func(end func(a *jobApp, ctx context.Context) error) *jobApp {
 		a := slowJob(t, shopJob{}, func(a *jobApp, ctx context.Context, out *logs.Output) error {
 			out.Step("Download it", "Check it", "Start it", "Look at it")
@@ -322,10 +322,10 @@ func TestTheStepsOfAJob(t *testing.T) {
 		requireBox("Update ┌───┐ 0:01", "✓ Download it", "✓ Start it", "", "✓ All is new.", "[Enter] OK [o] Details")
 	work(func(*jobApp, context.Context) error { return errFull }).
 		requireBox("Update ┌───┐ ✗ failed 0:01", "✓ Download it", "✗ Start it", "· Look at it", "part 2", "part 3", "part 4", "",
-			"✗ It failed: the disk is full", "[r] Try again [o] Details [y] Copy [Esc] Close")
+			"✗ Failed: the disk is full", "[r] Try again [o] Details [y] Copy [Esc] Close")
 	work(func(a *jobApp, ctx context.Context) error { a.Press("x"); return ctx.Err() }).
 		requireBox("Update ┌───┐ 0:01", "✓ Download it", "- Start it", "· Look at it", "part 2", "part 3", "part 4", "",
-			"It was stopped before it was done.", "[r] Again [o] Details [y] Copy [Esc] Close")
+			"Canceled.", "[r] Again [o] Details [y] Copy [Esc] Close")
 }
 
 // The box grows only when it must, and then not for each step.
@@ -364,6 +364,34 @@ func TestTheHeightOfAJobsPopUp(t *testing.T) {
 	}
 }
 
+// While it is being canceled it has less to say, but not a row less: in a narrow window as well.
+func TestCancelingKeepsTheHeight(t *testing.T) {
+	t.Parallel()
+	for _, cols := range []int{40, 50, 57, 100} {
+		a := slowJob(t, shopJob{}, func(a *jobApp, ctx context.Context, out *logs.Output) error {
+			fmt.Fprintln(out, "one line")
+			a.Advance(time.Second)
+			border := func(corner string) int {
+				return slices.IndexFunc(a.Lines(), func(l string) bool { return strings.Contains(l, corner) })
+			}
+			top, bottom := border("╭─┐ Update ┌"), border("╰─┘ [Esc]")
+			a.Press("x")
+			a.RequireContains("Canceling... This can take a moment.", "[Esc] Close")
+			a.RequireAbsent("background", "Cancel ")
+			if border("╭─┐ Update ┌") != top || border("╰─┘ [Esc]") != bottom || top < 0 || bottom < 0 {
+				t.Errorf("%d columns: it has moved:\n%s", cols, a.Screen())
+			}
+			return ctx.Err()
+		})
+		a.Resize(cols, 30)
+		a.Press("enter")
+		a.RequireContains("Canceled.")
+		if a.Press("y"); a.copied != "one line\ncanceled" {
+			t.Errorf("copied %q", a.copied)
+		}
+	}
+}
+
 func nth(i int) string { return fmt.Sprint("Step ", i+1) }
 
 // In a small window the step under way stays, and the bar, and the keys.
@@ -374,13 +402,13 @@ func TestTheStepsOfAJobInASmallWindow(t *testing.T) {
 		for i := 1; i < 9; i++ {
 			out.Step(fmt.Sprint("Step ", i))
 			a.Advance(time.Second)
-			a.RequireContains(fmt.Sprint(" Step ", i, " "), fmt.Sprint("step ", i+1, " of 9"), "□]", "the work goes on.", "[Esc] Hide [o] [x] Stop")
+			a.RequireContains(fmt.Sprint(" Step ", i, " "), fmt.Sprint("step ", i+1, " of 9"), "□]", "close this window.", "[Esc] Close [o] [x] Cancel")
 		}
 		return errors.New("it did not start, and nobody knows why: look at what it has written, and ask somebody who can help")
 	})
 	a.Resize(40, 10)
 	a.Press("enter")
-	a.RequireContains("✗ failed", "✗ It failed: it did not", "can help") // where the user reads on
+	a.RequireContains("✗ failed", "✗ Failed: it did not", "can help") // where the user reads on
 	a.Press("home")
 	a.RequireContains("✓ Step 0")
 	a.Press("end")
@@ -427,7 +455,7 @@ func TestTheDetailsOfAJob(t *testing.T) {
 		runs++
 		a.Advance(time.Second)
 		if runs == 3 { // started in the details, which show it already
-			a.RequireContains("You can hide this", "[x] Stop", "[Esc] Back")
+			a.RequireContains("Running in the background.", "[x] Cancel", "[Esc] Back")
 			return errFull
 		}
 		a.RequireContains("⠋ Working on [1] Update...")
@@ -437,16 +465,16 @@ func TestTheDetailsOfAJob(t *testing.T) {
 		}
 		for _, back := range []string{"o", "esc"} {
 			a.Press("o")
-			a.RequireContains("┐ step 1 of 2  0:01 ┌", "Load", "part 1 ", "part 9 ", "[x] Stop", "[Esc] Back")
+			a.RequireContains("┐ step 1 of 2  0:01 ┌", "Load", "part 1 ", "part 9 ", "[x] Cancel", "[Esc] Back")
 			a.Press(back)
-			a.RequireContains("⠋ Load", "part 9 ", "[Esc] Hide")
+			a.RequireContains("⠋ Load", "part 9 ", "[Esc] Close")
 			a.RequireAbsent("part 1 ")
 		}
 		a.Press("o")
 		return errFull
 	})
 	a.Press("enter")
-	a.RequireContains("part 1 ", "It failed: the disk is full", "[r] Try again", "[y] Copy")
+	a.RequireContains("part 1 ", "Failed: the disk is full", "[r] Try again", "[y] Copy")
 	a.Press("enter") // is nothing to accept
 	a.RequireContains("part 1 ")
 	a.Press("esc")

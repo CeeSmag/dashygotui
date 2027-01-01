@@ -760,7 +760,7 @@ func TestLeavingDuringATaskForAThing(t *testing.T) {
 						t.Errorf("the title is %q", title)
 					}
 					d.Press("esc", "q")
-					d.RequireContains("Still Running", "│ Remove ben  ", "Leaving now stops it.")
+					d.RequireContains("Still Running", "│ Remove ben  ", "Leaving now cancels it.")
 					d.Press("enter")
 					if d.Quit() {
 						t.Error("it was stopped halfway")

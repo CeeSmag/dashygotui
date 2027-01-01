@@ -237,8 +237,8 @@ func TestAJobsPopUpSaysHowItEnded(t *testing.T) {
 				want []string
 			}{
 				"done":    {"The backup is there.", nil, []string{"✓ The backup is there."}},
-				"failed":  {"", errors.New("the disk is full" + strings.Repeat(", and so is the other", 4)), []string{"✗ It failed: the disk", "other"}},
-				"stopped": {"", dashygotui.ErrStopped, []string{"stopped before it was"}},
+				"failed":  {"", errors.New("the disk is full" + strings.Repeat(", and so is the other", 4)), []string{"✗ Failed: the disk", "other"}},
+				"stopped": {"", dashygotui.ErrStopped, []string{"Canceled."}},
 			} {
 				t.Run(fmt.Sprintf("%dx%d/%d/%s", size[0], size[1], written, name), func(t *testing.T) {
 					var d *dashtest.Driver
@@ -253,13 +253,13 @@ func TestAJobsPopUpSaysHowItEnded(t *testing.T) {
 					cfg := pickerConfig("xterm", stdaddons.Job[state]{Label: "Back Up", Work: func(ctx context.Context, _ state) (string, error) {
 						d.Press("enter", "o") // the row again, which opens the pop-up, and the details
 						top()
-						d.RequireContains("You can hide this", "[x] Stop")
+						d.RequireContains("Running in the background.", "[x] Cancel")
 						for i := range written {
 							fmt.Fprintf(logs.TaskOutput(ctx), "copying %d\n", i+1)
 							d.Tick()
 							top()
 						}
-						d.RequireContains("the work goes")
+						d.RequireContains("Running in the")
 						return end.said, end.err
 					}})
 					d = dashtest.New(t, cfg, size[0], size[1])

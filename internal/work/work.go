@@ -58,6 +58,9 @@ type Run struct {
 // over by then would only flicker.
 const Slow = 500 * time.Millisecond
 
+// Canceled is what the user reads of a job whose task has ended with ErrStopped, wherever that is said.
+const Canceled = "canceled"
+
 // AddRun says how to ask how a list stands. It is asked on the update loop.
 func (k *Known) AddRun(stands func() Run) { k.runs = append(k.runs, stands) }
 

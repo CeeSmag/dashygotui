@@ -55,7 +55,7 @@ func (m *model[S]) goingOn() (now []going, needs string) {
 			g.title, g.how = fmt.Sprintf("%.0f%% %s", pct, g.name), fmt.Sprintf("%.0f%% %s", pct, g.how)
 		}
 		if t.Stopping {
-			g.how = "stopping"
+			g.how = "canceling"
 		}
 		if g.name != "" {
 			now = append(now, g)
@@ -237,14 +237,14 @@ func (l *leaving[S]) face(now []going, needs string) face {
 	if len(now) > 1 {
 		it, done = "them", "all is done"
 	}
-	f := face{"Still Running", "Leaving now stops " + it + ".", "Leave when " + done, "Stop " + it + " and leave"}
+	f := face{"Still Running", "Leaving now cancels " + it + ".", "Leave when " + done, "Cancel " + it + " and leave"}
 	switch {
 	case l.wait:
 		f.title, f.words, f.enter = "Leaving Soon", "The dashboard closes by itself when this is done.", ""
 	case !l.asked:
 		return face{title: "One Moment", words: "Leaving as soon as this is done."}
 	case must != "":
-		f.words = must + " must not be stopped halfway."
+		f.words = must + " cannot be canceled."
 	}
 	if must != "" {
 		f.x = ""
@@ -302,13 +302,13 @@ func (m *model[S]) smallWords(quit string) string {
 	case len(now) == 0:
 		return quit + " leaves. " + l.face(now, needs).words
 	case must != "" && !l.wait:
-		return quit + " leaves when " + must + " is done: it must not be stopped."
+		return quit + " leaves when " + must + " is done: it cannot be canceled."
 	case must != "":
 		return "Leaving when " + must + " is done."
 	case l.wait || !l.asked:
-		return quit + " stops the work. Leaving when it is done."
+		return quit + " cancels the work. Leaving when it is done."
 	}
-	return quit + " stops the work and leaves."
+	return quit + " cancels the work and leaves."
 }
 
 // away is what a user who looks somewhere else wants to know, for the title of the terminal.
