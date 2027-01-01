@@ -16,6 +16,13 @@ the API; each such change is listed under **Changed** or **Removed**.
   moves to and fro otherwise. It has one colour; a `chart.Meter` turns red as it fills, which is for
   what can run out.
 
+### Changed
+
+What an application sees that changes nothing:
+
+- **A pop-up that opens by itself**, and not at a key press, takes no Enter for the first 0.7 seconds:
+  a page's `Session` or the end of a task opened it, say, and the user has not read it yet. Until now
+  that held only for the key that was pressed last. Esc closes it at once.
 ## [0.7.1] - 2026-12-31
 
 What CloudVault, the first application to move to 0.7.0, was missing. Applications on 0.7.0 compile and

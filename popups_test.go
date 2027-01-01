@@ -772,6 +772,78 @@ func TestTheKeyThatOpenedAPopUp(t *testing.T) {
 	})
 }
 
+// A pop-up that has opened by itself has not been read yet, whatever was pressed before it came. One
+// that the user has opened takes their next key, if it is another one.
+func TestAPopUpThatCameByItselfTakesNoHastyEnter(t *testing.T) {
+	t.Parallel()
+	const at, soon, later = 0, 699 * time.Millisecond, 700 * time.Millisecond
+	news := func(c *ctx) func() {
+		c.PushModal(&modal.Notice[state]{Title: "News", Lines: []string{"Version 2 is installed."}})
+		return nil
+	}
+	field := func(c *ctx) func() { c.PushModal(&modal.Edit[state]{Title: "News"}); return nil }
+	for name, tt := range map[string]struct {
+		opens  func(*ctx) func()
+		task   bool   // the end of a task opens it, and not the Session of the page
+		turn   string // the key that brings the user to that page, or none when the dashboard opens with it
+		after  time.Duration
+		key    string
+		closes bool
+	}{
+		"Enter at the start":             {news, false, "", soon, "enter", false},
+		"Enter when it can be read":      {news, false, "", later, "enter", true},
+		"Space at the start":             {news, false, "", soon, "space", false},
+		"Esc at the start":               {news, false, "", soon, "esc", true},
+		"q at the start":                 {news, false, "", soon, "q", true},
+		"a clock that stands still":      {news, false, "", at, "enter", true},
+		"the user has turned the page":   {news, false, "tab", soon, "enter", true},
+		"Enter after a task":             {news, true, "", soon, "enter", false},
+		"Enter some time after a task":   {news, true, "", later, "enter", true},
+		"Enter in a field":               {field, false, "", soon, "enter", false},
+		"Enter in a field, some time on": {field, false, "", later, "enter", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := collect.New[state]()
+			r.Add(dashygotui.Hotkey[state]{Key: "x", Item: option{Label: "Work", Run: func(c *ctx) tea.Cmd {
+				return c.RunTask("work", "", ok, func(c *ctx, _ result) tea.Cmd { tt.opens(c); return nil })
+			}}})
+			cfg := baseConfig(r)
+			switch {
+			case tt.task:
+			case tt.turn == "":
+				cfg.Map.Pages[0].Session = tt.opens
+			default:
+				cfg.Map.Pages[1].Session = tt.opens
+			}
+			d := dashtest.New(t, cfg, 120, 30)
+			if tt.task {
+				d.Press("x")
+			} else if tt.turn != "" {
+				d.Press(tt.turn)
+			}
+			d.RequireContains("┐ News ┌")
+			d.Advance(tt.after)
+			d.Press(tt.key)
+			if d.Contains("┐ News ┌") == tt.closes {
+				t.Fatalf("after %v %s has closed it = %v, want %v:\n%s", tt.after, tt.key, !tt.closes, tt.closes, d.Screen())
+			}
+			if !tt.closes {
+				d.RequireContains("One moment: this has only just appeared.")
+			}
+		})
+	}
+	t.Run("a space is typed", func(t *testing.T) {
+		t.Parallel()
+		cfg := baseConfig(collect.New[state]())
+		cfg.Map.Pages[0].Session = field
+		d := dashtest.New(t, cfg, 120, 30)
+		d.Advance(soon)
+		d.Press("a", "space", "b")
+		d.RequireContains("a b")
+	})
+}
+
 // A terminal sends two Esc that arrive together, from a held key say, as Alt+Esc.
 func TestTwoEscAtOnceAreAnEsc(t *testing.T) {
 	t.Parallel()

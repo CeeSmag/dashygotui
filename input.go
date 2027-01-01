@@ -78,7 +78,7 @@ func (m *model[S]) tooSmall() bool {
 // bound to: it is the way out.
 func (m *model[S]) modalKey(msg tea.KeyPressMsg) tea.Cmd {
 	top, name := m.topPopup(), msg.String()
-	if top.early(name, m.now()) || top.sudden && name != "esc" {
+	if top.early(name, m.now()) || top.sudden && name != "esc" || m.hasty(top, msg) {
 		m.nudge("One moment: this has only just appeared.")
 		return nil
 	}

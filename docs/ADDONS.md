@@ -1067,9 +1067,11 @@ keeps its text, its highlighted entry and its place, and Esc comes back to it.
   closed.
 - **No key answers a pop-up that the user has not seen.** The key that opened it does
   nothing in it for 0.7 seconds, or while it is held down; any other key pressed in it ends
-  that. One that a task opens at its end takes only Esc when the user was typing, until they
-  have paused for a second. The footer says so when a key is not taken. A test
-  whose clock stands still never meets the first; `d.Advance(time.Second)` is the pause.
+  that. One that opens by itself, such as the news that a page's `Session` shows at the start, takes
+  no Enter that soon, whatever was pressed before. One that a task opens at its end takes only Esc
+  when the user was typing, until they have paused for a second. The footer says so when a key is not
+  taken. A test whose clock stands still never meets the first two; `d.Advance(time.Second)` is the
+  pause.
 - **Nor does a key open a row that they have not seen.** The key that led to a window, a view
   or another page, by a row, a hotkey, a shortcut or a pop-up, does nothing there for the same
   0.7 seconds. A list of steps that comes to a step which does something at once takes no Enter

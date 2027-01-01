@@ -5,6 +5,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 )
 
@@ -28,7 +29,8 @@ func (c *Context[S]) OpenModal(mod Modal[S]) { c.m.openPopup(mod) }
 // No pop-up is answered by a key that was not meant for it. The key that opened it does
 // nothing in it for the first 0.7 seconds, or for as long as it is held down, unless another
 // key has been pressed in it, or it is a letter and the pop-up has a text field (see
-// [PasteModal]). One that the
+// [PasteModal]). One that opens by itself, and not at a key press, takes no Enter that soon,
+// whatever was pressed before. And one that the
 // end of a task opens while the user is at the keys, from a then, a [Hook]'s Result or
 // another pop-up, takes no key but Esc until they have paused for a second.
 func (c *Context[S]) PushModal(mod Modal[S]) { c.m.pushPopup(mod) }
@@ -93,6 +95,7 @@ type popup[S any] struct {
 	scroll int
 	by     opener
 	sudden bool   // it came while the user was at the keys, who have not paused since
+	self   bool   // it came by itself, and not at a key press: see hasty
 	update uint64 // the Update that opened it
 
 	// The key pressed last before it opened, until that is pressed again and means it, see
@@ -138,7 +141,7 @@ func (m *model[S]) topPopup() *popup[S] {
 // newPopup makes a pop-up that is about to open.
 func (m *model[S]) newPopup(mod Modal[S]) *popup[S] {
 	now := m.now()
-	p := &popup[S]{modal: mod, key: m.key, opened: now, keyAt: now, update: m.frame.Load()}
+	p := &popup[S]{modal: mod, self: !m.pressing, key: m.key, opened: now, keyAt: now, update: m.frame.Load()}
 	if m.after != nil {
 		if p.sudden = m.after.typing; p.key == "esc" {
 			p.key = "" // it closes whatever came by itself
@@ -177,6 +180,16 @@ func (p *popup[S]) early(name string, now time.Time) bool {
 	}
 	p.key = ""
 	return false
+}
+
+// hasty reports whether msg is an Enter, or another key that accepts, for a pop-up that came by itself
+// so lately that the user cannot have read it. On a clock that stands still, as in a test, none is.
+// In a text field only Enter accepts.
+func (m *model[S]) hasty(p *popup[S], msg tea.KeyPressMsg) bool {
+	_, typing := p.modal.(PasteModal[S])
+	accepts := msg.String() == "enter" || !typing && key.Matches(msg, m.d.keys.Select)
+	ago := m.now().Sub(p.opened)
+	return p.self && accepts && 0 < ago && ago < twice
 }
 
 // openPopup shows mod in place of every open pop-up.

@@ -120,7 +120,8 @@ Poll ──(tea.Cmd)──▶ stateMsg[S] ──▶ Update ──▶ model.state
   result first. When it has been closed since, the result goes its usual way and then to
   that pop-up as well, for an `OnSaved` must follow every save.
 - **A pop-up knows what the user was doing when it came.** It keeps the key pressed last, and
-  ignores it while it may be a second press or a held key. When the end of a task opens it,
+  ignores it while it may be a second press or a held key. When it came by itself, and not while a
+  key press was handled, it takes no Enter for 0.7 seconds (`hasty`). When the end of a task opens it,
   and there has been a key since that task (or the first of its chain) began, less than a
   second ago, it ignores all but Esc until a key comes after a pause.
 - Time is injectable (`Config.Clock`, `Config.Timer`), which is what lets
