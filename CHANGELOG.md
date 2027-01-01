@@ -38,6 +38,8 @@ What an application sees that changes nothing:
 - **A pop-up that opens by itself**, and not at a key press, takes no Enter for the first 0.7 seconds:
   a page's `Session` or the end of a task opened it, say, and the user has not read it yet. Until now
   that held only for the key that was pressed last. Esc closes it at once.
+- **A `modal.Notice` that only shows text** ends with `[Enter] OK`, as the pop-up of a job does, and with
+  `[↑↓] Scroll` when there is more, in place of "press [↵], [b] or [q] to return". The same keys close it.
 - The window of a list of steps opens no pop-up. Its bar has one colour.
 - A test that lets time go by inside the work of a job finds the pop-up open: `d.Press("esc")` hides
   it. One that looked for "You can close this" or `[r] Again` in the pop-up of a job finds "You can

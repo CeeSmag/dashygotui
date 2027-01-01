@@ -669,7 +669,7 @@ func TestATailNoticeGrowsInSteps(t *testing.T) {
 			if rows > 0 || strings.Contains(line, "╭─┐ Popup") {
 				rows++
 			}
-			if strings.Contains(line, " return └") || strings.Contains(line, " to return └") {
+			if strings.Contains(line, "┘ [Enter] OK") {
 				break
 			}
 		}

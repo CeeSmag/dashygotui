@@ -465,7 +465,7 @@ func TestALinkComesChangesAndGoes(t *testing.T) {
 func TestAnAddressInTheTextOfANotice(t *testing.T) {
 	n := &modal.Notice[state]{Lines: []string{"See \x1b[31m" + address + "\x1b[m.\x1b]0;evil\a", "Or not."}}
 	d := open(t, n)
-	d.RequireContains("See "+address+".", "Or not.", "press [↵]") // it is no live pop-up for that
+	d.RequireContains("See "+address+".", "Or not.", "[Enter] OK") // it is no live pop-up for that
 	if got := links(d.Raw()); len(got) != 1 || got[address] != address || strings.Contains(d.Raw(), "evil") {
 		t.Errorf("the links are %q:\n%q", got, d.Raw())
 	}

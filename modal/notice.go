@@ -360,37 +360,18 @@ func moves[S any](ctx *dashygotui.Context[S]) string {
 	return keylabel.Pair(ctx.Theme().G, keylabel.First(keylabel.Keys(k.Up), ""), keylabel.First(keylabel.Keys(k.Down), ""))
 }
 
-// returns is the bottom border of a notice that only shows text: how to scroll it, when that
-// is needed, and how to close it. The first one says more than the last.
+// returns is the bottom border of a notice that only shows text, as the pop-up of a job that is over
+// has it: the key bound to Select closes it, and when there is more the others scroll. The last one
+// does without those.
 func (n *Notice[S]) returns(ctx *dashygotui.Context[S], scrolls bool) []string {
-	closers := n.closers(ctx)
-	last := len(closers) - 1
-	switch {
-	case scrolls:
-		back := closers[0] + " return"
-		return []string{strings.TrimSpace(moves(ctx) + " scroll " + ctx.Theme().G.Sep + " " + back), back}
-	case last > 0:
-		return []string{"press " + strings.Join(closers[:last], ", ") + " or " + closers[last] + " to return"}
-	}
-	return []string{"press " + closers[last] + " to return"}
-}
-
-// closers are the keys the bottom border says close the notice: the first one
-// bound to Select, the first other than Esc bound to Back, and q.
-func (n *Notice[S]) closers(ctx *dashygotui.Context[S]) []string {
-	k := ctx.Keys()
+	th := ctx.Theme()
 	_, rs := n.keys(ctx)
-	back := slices.DeleteFunc(rs.keys(k.Back, actCancel), func(name string) bool { return name == "esc" })
-	names := []string{rs.first(k.Select, actCancel, "enter")}
-	for _, name := range []string{keylabel.First(back, "esc"), "q"} {
-		if rs.action(name) == actCancel && !slices.Contains(names, name) {
-			names = append(names, name)
-		}
+	hints := []panel.Hint{{Key: keylabel.Name(rs.first(ctx.Keys().Select, actCancel, "enter")), Label: "OK", Style: th.Key}}
+	ok := panel.FitHints(th, hints, math.MaxInt)
+	if keys := moves(ctx); scrolls && keys != "" {
+		return []string{panel.FitHints(th, append(hints, panel.Hint{Key: keys, Label: "Scroll", Style: th.Key}), math.MaxInt), ok}
 	}
-	for i, name := range names {
-		names[i] = "[" + keylabel.Glyph(ctx.Theme().G, name) + "]"
-	}
-	return names
+	return []string{ok}
 }
 
 // Render implements dashygotui.Modal.
