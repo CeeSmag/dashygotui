@@ -204,6 +204,32 @@ func TestAStepWithAQuestionOpensNoPopUp(t *testing.T) {
 	m.requireDid(t, "Wipe", "Server")
 }
 
+// What a step writes is shown without the secrets that the dashboard knows, in the window as well.
+func TestTheWindowHidesSecrets(t *testing.T) {
+	m := newMachine()
+	password := m.question("Password")
+	password.Modal = func(*ctx) dashygotui.Modal[state] {
+		return &modal.Edit[state]{Title: "The Password", Secret: true, Initial: "hunter22", Save: func(context.Context, string) (string, error) {
+			m.is["Password"] = good
+			return "", nil
+		}}
+	}
+	tools := m.job("Tools")
+	work := tools.Work
+	tools.Work = func(run context.Context, s state) (string, error) {
+		fmt.Fprintln(logs.TaskOutput(run), "logged in with hunter22")
+		return work(run, s)
+	}
+	d := m.start(t, password, tools)
+	m.during["Tools"] = func() {
+		d.RequireContains("logged in with ***")
+		d.RequireAbsent("hunter22")
+	}
+	d.Press("enter", "enter")
+	ticks(d, 3)
+	m.requireDid(t, "Tools")
+}
+
 // The bar of a step fills in one colour: work that is nearly done is no reason to worry.
 func TestTheBarOfAStep(t *testing.T) {
 	m := newMachine()

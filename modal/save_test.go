@@ -124,6 +124,20 @@ func TestCancellingASave(t *testing.T) {
 	}
 }
 
+// The step that a save names may have the secret in it.
+func TestTheStepOfASaveHidesTheSecret(t *testing.T) {
+	var d *dashtest.Driver
+	d = open(t, &modal.Edit[state]{Title: "Popup", Secret: true, Initial: "hunter22", Save: func(ctx context.Context, value string) (string, error) {
+		logs.TaskOutput(ctx).Step("Log in with " + value)
+		d.Advance(time.Second)
+		d.RequireContains("Log in with ***")
+		d.RequireAbsent(value)
+		return "", nil
+	}})
+	d.Press("enter")
+	d.RequireAbsent("Popup")
+}
+
 // A save that takes longer shows what it does and how far it is, as the pop-up of a job does. The box
 // has grown for that once, when the save began.
 func TestASaveThatTakesLonger(t *testing.T) {

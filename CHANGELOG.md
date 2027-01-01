@@ -39,7 +39,10 @@ What an application sees that changes nothing:
   `stdaddons` made of them, show the same bar, and the step if the `Save` has named one.
 - **A pop-up that opens by itself**, and not at a key press, takes no Enter for the first 0.7 seconds:
   a page's `Session` or the end of a task opened it, say, and the user has not read it yet. Until now
-  that held only for the key that was pressed last. Esc closes it at once.
+  that held only for the key that was pressed last. Esc closes it at once. The Enter that closes it does
+  nothing to the row behind it, pressed twice or held down.
+- An `OnSuccess` that leads to another page or view has the pop-up with the result on top of that, if the
+  user has not hidden it. `c.CloseModal()` takes it away.
 - **A `modal.Notice` that only shows text** ends with `[Enter] OK`, as the pop-up of a job does, and with
   `[↑↓] Scroll` when there is more, in place of "press [↵], [b] or [q] to return". The same keys close it.
 - The window of a list of steps opens no pop-up. Its bar has one colour.
@@ -51,6 +54,10 @@ What an application sees that changes nothing:
 
 - An error that a pop-up had shown to somebody who had opened it before the work failed still
   counted as one that nobody had seen.
+- **A secret that the dashboard knows** reads `***` in what a task has written as well, where the library
+  shows or copies that: in the pop-up of a job and in the window of a list of steps.
+- What a task writes has no marks any more that turn the direction of writing around, with which a line
+  can be made to read as another.
 
 ## [0.7.1] - 2026-12-31
 

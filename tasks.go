@@ -159,6 +159,7 @@ type task struct {
 	keys    int                        // how many keys had been pressed when it began, or the first of its chain
 	from    whereabouts                // those of the user then
 	settled bool                       // whether it is shown unasked, see showSlow
+	shown   bool                       // a pop-up has shown it
 
 	// Of a RunTask only.
 	fn     func(context.Context) (string, error)
@@ -273,7 +274,9 @@ func (m *model[S]) runTask(tag, pending string, fn func(context.Context) (string
 				err = ctx.Err() // it may have been stopped while it waited to begin
 			}
 			if err == nil {
+				t.wrote.over.Store(false) // it may go on after the command it asked for
 				text, err = fn(ctx)
+				t.wrote.over.Store(true)
 			}
 			if err != nil && errors.Is(context.Cause(ctx), ErrStopped) {
 				err = ErrStopped
@@ -424,9 +427,19 @@ func (m *model[S]) showSlow() (cmd tea.Cmd) {
 	return cmd
 }
 
-// waitsFor reports whether the user is still where t was started, and has left the keys alone. That
-// may be a pop-up, such as that of a thing in a [Table], but for one they type in, or that shows t
-// already. The window of a list of steps shows its jobs itself.
+// shows implements [views.Where].Shows.
+func (m *model[S]) shows(tag string, moves bool) {
+	if top := m.topPopup(); top != nil && moves {
+		top.moves = tag
+	}
+	for t := range m.underWay() {
+		t.shown = t.shown || t.tag == tag
+	}
+}
+
+// waitsFor reports whether the user is still where t was started, has left the keys alone, and has not
+// seen it in a pop-up, which they may have hidden. That place may be a pop-up, such as that of a thing
+// in a [Table], but for one they type in. The window of a list of steps shows its jobs itself.
 func (m *model[S]) waitsFor(t *task) bool {
 	now := m.whereabouts()
 	if top := m.topPopup(); top == nil {
@@ -434,8 +447,7 @@ func (m *model[S]) waitsFor(t *task) bool {
 	} else if _, field := top.modal.(PasteModal[S]); field {
 		return false
 	}
-	return now == t.from && m.leaving == nil && !m.typing(t) &&
-		!slices.ContainsFunc(m.popups, func(p *popup[S]) bool { return p.moves == t.tag }) &&
+	return now == t.from && m.leaving == nil && !m.typing(t) && !t.shown &&
 		!slices.ContainsFunc(m.known.Runs(), func(r work.Run) bool { return r.View == m.view })
 }
 
@@ -555,7 +567,10 @@ func (w *workers) wait(limit time.Duration) {
 
 // writes is set when a task has written something. It gets what the task writes, off
 // the update loop, once that is in the task's Output.
-type writes struct{ atomic.Bool }
+type writes struct {
+	atomic.Bool
+	over atomic.Bool // the function of the task has returned
+}
 
 var _ io.Writer = (*writes)(nil)
 
@@ -564,6 +579,10 @@ func (w *writes) Write(p []byte) (int, error) {
 	w.Store(true)
 	return len(p), nil
 }
+
+// Over tells the Output that what is written from now on is not the work any more: see
+// [logs.Output.Step].
+func (w *writes) Over() bool { return w.over.Load() }
 
 // How often a task under way is looked at, and how many looks with nothing new are a
 // second, after which the time it has taken is drawn. A pop-up that moves is drawn at each look.

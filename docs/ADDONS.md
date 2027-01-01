@@ -589,7 +589,7 @@ background, so it can take its time to find out whether the password is needed.
 
 **What a task writes** to `logs.TaskOutput(ctx)` can be seen while it runs and
 afterwards. That is an `io.Writer`, for a command's output; it keeps the newest 5000 lines
-and drops colours and every other escape sequence. Its `Progress(done, total)` says how
+and drops colours, every other escape sequence and the marks that turn the direction of writing. Its `Progress(done, total)` says how
 far the work is, which the task's row shows as `[63%]`, and its `Step(name, next...)` which part of
 it is under way and what comes after that. `c.Task(tag)` returns when the task began and ended, why
 it failed, and its `Output`; ask again on every frame.
@@ -674,7 +674,8 @@ the user should see to `logs.TaskOutput(ctx)`, and returns when `ctx` is cancell
   so the job has not failed. Nor has one that the user stopped.
 - **`OnSuccess`** is called once each time the work has succeeded, with its message, wherever
   it was started from: to [leave after an update](COOKBOOK.md#leave-after-an-update), say. It
-  comes after everything else that the end of the work does.
+  comes after everything else that the end of the work does. A page or view that it leads to is beneath
+  the pop-up with the result; `c.CloseModal()` takes that away.
 - **`MustFinish: true`** is for work that leaves something broken when it is stopped halfway.
   x is offered nowhere, the pop-up says why, `ctx` is never cancelled, and who wants to leave can
   only wait; see [below](#leaving-while-something-runs).
@@ -1090,7 +1091,8 @@ keeps its text, its highlighted entry and its place, and Esc comes back to it.
 - **No key answers a pop-up that the user has not seen.** The key that opened it does
   nothing in it for 0.7 seconds, or while it is held down; any other key pressed in it ends
   that. One that opens by itself, such as the news that a page's `Session` shows at the start, takes
-  no Enter that soon, whatever was pressed before. One that a task opens at its end takes only Esc
+  no Enter that soon, whatever was pressed before, and the Enter that closes it then does nothing to
+  the row behind it, pressed twice or held down. One that a task opens at its end takes only Esc
   when the user was typing, until they have paused for a second. The footer says so when a key is not
   taken. A test whose clock stands still never meets the first two; `d.Advance(time.Second)` is the
   pause.

@@ -29,8 +29,8 @@ type (
 	shopJob = stdaddons.Job[shop]
 )
 
-// jobApp is a dashboard with jobs in a panel, one more in a window, and three keys: e opens
-// an editor, and ctrl+b, which works everywhere, runs the row "job".
+// jobApp is a dashboard with jobs in a panel, one more in a window, and four keys: e opens
+// an editor, ctrl+p one with a secret in it, and ctrl+b, which works everywhere, runs the row "job".
 type jobApp struct {
 	*dashtest.Driver
 	t      *testing.T
@@ -76,6 +76,9 @@ func (a *jobApp) config(jobs ...dashygotui.Addon[shop]) dashygotui.Config[shop] 
 			Shortcuts: []dashygotui.Shortcut[shop]{
 				{Key: "ctrl+b", Scope: dashygotui.ScopeEverywhere, Run: func(c *shopCtx) tea.Cmd { return c.RunRow("job") }},
 				{Key: "e", Modal: func(*shopCtx) dashygotui.Modal[shop] { return &modal.Edit[shop]{Title: "The Editor"} }},
+				{Key: "ctrl+p", Modal: func(*shopCtx) dashygotui.Modal[shop] {
+					return &modal.Edit[shop]{Title: "The Secret", Secret: true, Initial: "hunter22"}
+				}},
 			},
 			Hooks: []dashygotui.Hook[shop]{{
 				Msg: func(_ *shopCtx, msg tea.Msg) tea.Cmd { a.copied = fmt.Sprint(msg); return nil }, // the clipboard is the terminal's

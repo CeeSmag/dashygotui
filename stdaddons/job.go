@@ -165,7 +165,7 @@ func (j jobRow[S]) badge(c *dashygotui.Context[S]) string {
 	case t.Running(), j.underWay(c) && c.Err() == nil: // while the polls fail there is nothing to wait for
 		st = dashygotui.Status{Tone: dashygotui.ToneInfo, Text: job.Gauge(c, t)}
 		if _, known := t.Output.Percent(); !known && t.Running() {
-			st.Text = strings.TrimSpace(work.Step(t.Output) + " " + st.Text)
+			st.Text = strings.TrimSpace(job.Shown(c, work.Step(t.Output))[0] + " " + st.Text)
 		}
 	case t.Err != nil && !stopped && !job.Refused(t.Err) && st.Tone != dashygotui.ToneGood:
 		st = dashygotui.Status{Tone: dashygotui.ToneDanger, Text: "failed"}

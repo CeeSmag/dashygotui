@@ -40,7 +40,7 @@ func rows[S any](ctx *dashygotui.Context[S], s *saver, inner int) []string {
 	if took := ctx.Now().Sub(t.Began); took >= work.Slow {
 		bar = work.Bar(th, t.Output, took, inner)
 		if step := work.Step(t.Output); step != "" {
-			words = work.Doing(th, step, took, inner)
+			words = work.Doing(th, dashygotui.Local[views.Where](ctx, "").Masked(step), took, inner)
 		}
 	}
 	if s.stopping {
@@ -68,7 +68,7 @@ func startSave[S any](ctx *dashygotui.Context[S], s *saver, pending string, save
 		s.tag = fmt.Sprintf("modal.save.%d", n)
 	}
 	s.saving, s.stopping, s.errText = true, false, ""
-	dashygotui.Local[views.Where](ctx, "").Moves(s.tag)
+	dashygotui.Local[views.Where](ctx, "").Shows(s.tag, true)
 	// Without a message the user could leave, and lose it, without a word.
 	return ctx.RunTask(s.tag, cmp.Or(pending, "Saving..."), save)
 }

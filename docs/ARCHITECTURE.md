@@ -123,7 +123,8 @@ Poll ──(tea.Cmd)──▶ stateMsg[S] ──▶ Update ──▶ model.state
 - **A pop-up knows what the user was doing when it came.** It keeps the key pressed last, and
   ignores it while it may be a second press or a held key. When it came by itself, and not while a
   key press was handled, it takes no Enter for 0.7 seconds (`hasty`); a pop-up that turns to how its
-  work has ended counts as one that came then (`Where.Anew`). When the end of a task opens it,
+  work has ended counts as one that came then (`Where.Anew`). The Enter that closes it then does nothing
+  behind it, as the key that opens a page does nothing there (`again`). When the end of a task opens it,
   and there has been a key since that task (or the first of its chain) began, less than a
   second ago, it ignores all but Esc until a key comes after a pause.
 - Time is injectable (`Config.Clock`, `Config.Timer`), which is what lets
@@ -175,7 +176,7 @@ RunTask ──▶ task ──(tea.Cmd: fn, off the loop)──▶ taskMsg ──
   without end costs ten frames a second, a silent one costs one, and one that has ended
   none. The spinner of a row turns with the refresh tick, whatever a task writes.
 - **What moves in a pop-up is drawn at each look**, ten times a second, and only while it is on
-  screen: a pop-up says that it has something of the kind, and for which task (`Where.Moves` in
+  screen: a pop-up says that it has something of the kind, and for which task (`Where.Shows` in
   `internal/views`), and `follow` asks for the one on top. Where a piece of the bar is, and how the
   spinner stands, goes by the time the task has taken on the dashboard's clock. So nothing has to be
   counted, a frame more or less changes nothing, and a test sees exactly one picture.
@@ -184,7 +185,8 @@ RunTask ──▶ task ──(tea.Cmd: fn, off the loop)──▶ taskMsg ──
   is (`work.Job.Row`); a list of steps says none. A task remembers what was on screen when it, or the
   first of its chain, began (`whereabouts`): the page or view, and the pop-up. Only a user who is there
   still is waiting for it, and the row may be anywhere. It is settled once for each task, at the first
-  message after that half second, which a look sends in time. The clock of a task that asks for a
+  message after that half second, which a look sends in time, and one that a pop-up has shown already,
+  which the user may have hidden, is not shown again. The clock of a task that asks for a
   command begins anew when that has given the terminal back, and so does this.
 - **The pop-up keeps its height while the work goes on.** It has room for the last lines of output
   before there are any, and grows only for steps that nobody had announced, by some rows at once. In
@@ -233,8 +235,10 @@ that is for hints about a key and for the pending message of a task.
   before anything else, and settles which errors have been seen; its comment has the rules. The
   footer may be covered by a high pop-up, or by the notice that the terminal is too small.
 - **Secrets are taken out where words come in**: the result of a task (`endTask`), the error of a
-  poll, and every message (`wording`). What is behind that, such as the pop-up of a job, the
-  question whether to leave, a hook or the title of the terminal, cannot show one. An error keeps
+  poll, and every message (`wording`). What is behind that, such as the question whether to leave, a
+  hook or the title of the terminal, cannot show one. What a task writes comes in off the loop, the
+  names of its steps too, so those are seen to where the library draws or copies them (`job.Shown`);
+  an application that draws a `Task`'s `Output` itself has it as it was written. An error keeps
   its type (`errors.As`) and only its text changes. An editor hands its value over as soon as it
   is accepted, and what was there before; a `Secret` setting is asked for its present value each
   time, so that the first poll cannot name it either.

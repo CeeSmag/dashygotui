@@ -166,7 +166,7 @@ func (j Spec[S]) Follow(c *dashygotui.Context[S]) {
 		Width: 90, Tail: true,
 		Content: func(c *dashygotui.Context[S], inner int) (title, badge string, lines []string) {
 			t, th := c.Task(j.Tag), c.Theme()
-			if lines = output.at(th, t.Output.Lines(), inner); len(lines) > 0 {
+			if lines = output.at(th, Shown(c, t.Output.Lines()...), inner); len(lines) > 0 {
 				lines = append(lines, "")
 			}
 			style, words := j.stands(c, t)
@@ -190,6 +190,12 @@ func (j Spec[S]) close(c *dashygotui.Context[S]) {
 type details[S any] struct {
 	*modal.Notice[S]
 	tag string
+}
+
+// ScrollMax implements [dashygotui.ScrollableModal].
+func (d details[S]) ScrollMax(c *dashygotui.Context[S], size dashygotui.Size) int {
+	dashygotui.Local[views.Where](c, "").Shows(d.tag, false)
+	return d.Notice.ScrollMax(c, size)
 }
 
 // Render implements [dashygotui.Modal].
@@ -236,6 +242,25 @@ func (j Spec[S]) badge(c *dashygotui.Context[S], t dashygotui.Task, gauge string
 		return th.Red.Render(th.G.Cross+" failed") + " " + gauge
 	}
 	return gauge
+}
+
+// Shown is lines, which the work has written or the application says of it, without the secrets that the
+// dashboard knows. There are as many as before.
+func Shown[S any](c *dashygotui.Context[S], lines ...string) []string {
+	mask := dashygotui.Local[views.Where](c, "").Masked
+	all := strings.Join(lines, "\n")
+	masked := mask(all)
+	if masked == all {
+		return lines
+	}
+	if out := strings.Split(masked, "\n"); len(out) == len(lines) {
+		return out
+	}
+	out := make([]string, len(lines)) // a secret of several lines was in several of these
+	for i, l := range lines {
+		out[i] = mask(l)
+	}
+	return out
 }
 
 // outcome is how the work stands or has ended, as it was last drawn: an error may be as long as an
@@ -289,7 +314,7 @@ func (j Spec[S]) keys(c *dashygotui.Context[S]) []dashygotui.Shortcut[S] {
 
 // Copy puts what a run wrote, and why it failed, on the clipboard.
 func Copy[S any](c *dashygotui.Context[S], t dashygotui.Task) tea.Cmd {
-	lines := t.Output.Lines()
+	lines := Shown(c, t.Output.Lines()...)
 	if t.Err != nil {
 		lines = append(lines, t.Err.Error())
 	}

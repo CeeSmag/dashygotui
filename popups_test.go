@@ -844,6 +844,61 @@ func TestAPopUpThatCameByItselfTakesNoHastyEnter(t *testing.T) {
 	})
 }
 
+// The Enter that closes what came by itself does nothing behind it when it is pressed twice or held
+// down. Behind a pop-up that the user has opened it does what it always did.
+func TestTheEnterThatClosedWhatCameByItself(t *testing.T) {
+	t.Parallel()
+	const byItself, byKey = true, false
+	twice := func(d *dashtest.Driver) { d.Press("enter"); d.Advance(120 * time.Millisecond); d.Press("enter") }
+	held := func(d *dashtest.Driver) {
+		for range 60 {
+			d.Press("enter")
+			d.Advance(33 * time.Millisecond)
+		}
+	}
+	notice := func() dashygotui.Modal[state] { return &modal.Notice[state]{Title: "News", Lines: []string{"text"}} }
+	question := func() dashygotui.Modal[state] { return confirmPop("News", nil) }
+	for name, tt := range map[string]struct {
+		pop   func() dashygotui.Modal[state]
+		self  bool
+		press func(d *dashtest.Driver)
+		runs  int // how often the row behind it was run, the first time included
+	}{
+		"a notice, twice":           {notice, byItself, twice, 1},
+		"a notice, held":            {notice, byItself, held, 1},
+		"a question, twice":         {question, byItself, twice, 1},
+		"what a row opened, closed": {notice, byKey, twice, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runs := 0
+			d := popupsApp(t, func(c *ctx) tea.Cmd {
+				if runs++; runs > 1 {
+					return nil
+				}
+				if !tt.self {
+					c.PushModal(tt.pop())
+					return nil
+				}
+				return c.RunTask("work", "", ok, func(c *ctx, _ result) tea.Cmd { c.PushModal(tt.pop()); return nil })
+			})
+			d.Press("1", "enter")
+			d.RequireContains("┐ News ┌")
+			d.Advance(5 * time.Second)
+			tt.press(d)
+			d.RequireAbsent("┐ News ┌")
+			if runs != tt.runs {
+				t.Fatalf("the row behind it was run %d times, want %d", runs, tt.runs)
+			}
+			d.Advance(time.Second)
+			d.Press("enter")
+			if runs != tt.runs+1 {
+				t.Errorf("a new Enter on the row does nothing:\n%s", d.Screen())
+			}
+		})
+	}
+}
+
 // A terminal sends two Esc that arrive together, from a held key say, as Alt+Esc.
 func TestTwoEscAtOnceAreAnEsc(t *testing.T) {
 	t.Parallel()

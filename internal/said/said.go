@@ -42,7 +42,7 @@ func short(secret string) bool { return utf8.RuneCountInString(secret) < 4 }
 // of "B***ckup" says what is missing.
 func Without(s string, secrets ...string) string {
 	const spaces = " \t\r\n"
-	gone := make([]bool, len(s))
+	var gone []bool // most texts have none of them
 	for _, secret := range secrets {
 		quoted := strconv.Quote(secret)
 		inJSON, _ := json.Marshal(secret) // a string always goes
@@ -52,6 +52,9 @@ func Without(s string, secrets ...string) string {
 				i := strings.Index(s[at:], form)
 				if i < 0 {
 					break
+				}
+				if gone == nil {
+					gone = make([]bool, len(s))
 				}
 				at += i
 				from, to := max(at, done), at+len(form)
@@ -66,6 +69,9 @@ func Without(s string, secrets ...string) string {
 				done = to
 			}
 		}
+	}
+	if gone == nil {
+		return s
 	}
 	var b strings.Builder
 	for i := range gone {

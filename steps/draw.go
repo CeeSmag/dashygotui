@@ -329,7 +329,8 @@ func (l *state[S]) about(c *dashygotui.Context[S], cols, rows int) pane {
 		l.aboutAll(c, &p)
 	default:
 		l.aboutStep(c, &p, l.cursor-1)
-		p.output = l.task(c, l.cursor-1).Output.Lines()
+		wrote := l.task(c, l.cursor-1).Output.Lines()
+		p.output = job.Shown(c, wrote[max(len(wrote)-rows, 0):]...)
 	}
 	return p
 }

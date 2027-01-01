@@ -564,3 +564,215 @@ func TestTheStepsOfAJobAtEverySize(t *testing.T) {
 		}
 	}
 }
+
+// --- What lies behind it ---
+
+// The Enter that closes a result does nothing behind it, pressed twice or held down: the row there
+// would do the work again, or undo it.
+func TestNoEnterLandsBehindAResult(t *testing.T) {
+	t.Parallel()
+	twice := func(a *jobApp) {
+		a.Advance(5 * time.Second)
+		a.Press("enter")
+		a.requirePopUp("Update", false)
+		a.Advance(120 * time.Millisecond)
+		a.Press("enter")
+	}
+	hold := func(a *jobApp) { // for three seconds
+		for range 90 {
+			a.Advance(33 * time.Millisecond)
+			a.Press("enter")
+		}
+	}
+	for name, tt := range map[string]struct {
+		keys         []string
+		err          error
+		during, then func(a *jobApp)
+		undo, open   bool // whether the row would undo it, and whether the pop-up is open still
+	}{
+		"twice":                             {keys: []string{"1", "enter"}, then: twice},
+		"twice after a failure":             {keys: []string{"1", "enter"}, err: errFull, then: twice},
+		"twice, and the row would undo it":  {keys: []string{"1", "enter"}, then: twice, undo: true},
+		"twice after a hotkey":              {keys: []string{"h"}, then: twice},
+		"space twice":                       {keys: []string{"1", "enter"}, then: func(a *jobApp) { a.Advance(time.Hour); a.Press("space"); a.Advance(tenth); a.Press("space") }},
+		"held from before the end":          {keys: []string{"1", "enter"}, during: hold, then: hold, open: true},
+		"held from before the end, failure": {keys: []string{"1", "enter"}, err: errFull, during: hold, then: hold, open: true},
+		"held from a moment after the end":  {keys: []string{"1", "enter"}, then: hold, open: true},
+		"held, and another key came before": {keys: []string{"h"}, then: hold, open: true},
+		"held when it can be read":          {keys: []string{"1", "enter"}, then: func(a *jobApp) { a.Advance(time.Minute); hold(a) }},
+		"back from its details":             {keys: []string{"1", "enter"}, then: func(a *jobApp) { a.Advance(time.Minute); a.Press("o", "esc"); twice(a) }},
+		"why it failed, opened by hand":     {keys: []string{"e", "ctrl+b", "esc", "1", "enter"}, err: errFull, then: twice},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runs, undone := 0, 0
+			var a *jobApp
+			j := shopJob{ID: "job", Label: "Update", Work: func(context.Context, shop) (string, error) {
+				if runs++; runs > 1 {
+					return "", nil
+				}
+				if a.Advance(time.Minute); tt.during != nil {
+					tt.during(a)
+				}
+				a.open = tt.undo
+				return "", tt.err
+			}}
+			if tt.undo {
+				j.Status, j.WhenDone = opened, func(*shopCtx) tea.Cmd { undone++; return nil }
+			}
+			a = newJobApp(t, dashygotui.Hotkey[shop]{Key: "h", Item: j})
+			a.Press(tt.keys...)
+			tt.then(a)
+			if runs != 1 || undone != 0 {
+				t.Fatalf("the work was done %d times and undone %d times, want 1 and 0", runs, undone)
+			}
+			a.requirePopUp("Update", tt.open)
+			a.Advance(time.Second)
+			if tt.open {
+				a.Press("enter") // once more, after they have let go of it
+				a.requirePopUp("Update", false)
+				a.Advance(time.Second)
+			}
+			a.Press("1", "enter") // and now they mean it
+			if runs+undone != 2 {
+				t.Errorf("a new Enter on the row does nothing:\n%s", a.Screen())
+			}
+		})
+	}
+}
+
+// The result has been read in the details: who comes back from there can close it at once.
+func TestTheResultIsReadInTheDetails(t *testing.T) {
+	t.Parallel()
+	a := slowJob(t, shopJob{}, func(a *jobApp, _ context.Context, _ *logs.Output) error {
+		a.Advance(time.Second)
+		a.Press("o")
+		return nil
+	})
+	a.Press("enter")
+	a.Advance(time.Minute)
+	a.Press("esc")
+	a.RequireContains("✓ All is new.", "[Enter] OK")
+	a.Advance(tenth)
+	a.Press("enter")
+	a.requirePopUp("Update", false)
+}
+
+// However quickly somebody presses Enter again and again, it closes the result in the end.
+func TestARestlessEnterClosesAResult(t *testing.T) {
+	t.Parallel()
+	restless := func(a *jobApp) {
+		for range 5 {
+			a.Advance(4 * tenth)
+			a.Press("enter")
+		}
+	}
+	a := slowJob(t, shopJob{}, func(a *jobApp, _ context.Context, _ *logs.Output) error { a.Advance(half); restless(a); return nil })
+	a.Press("enter")
+	a.requirePopUp("Update", true)
+	a.Advance(4 * tenth)
+	a.Press("enter")
+	a.requirePopUp("Update", true) // it is not to be read yet
+	a.Advance(4 * tenth)
+	a.Press("enter")
+	a.requirePopUp("Update", false)
+}
+
+// Where an OnSuccess leads is beneath the result.
+func TestTheResultIsOverWhereOnSuccessLeads(t *testing.T) {
+	t.Parallel()
+	var a *jobApp
+	a = newJobApp(t, dashygotui.Page[shop]{ID: "window", Title: "The Window", Panels: []dashygotui.Panel[shop]{{Title: "Inside", Items: []dashygotui.Addon[shop]{
+		dashygotui.Option[shop]{Label: "A Row", Do: func(*shopCtx) { t.Error("the Enter for the result has run it") }}}}}},
+		shopJob{Label: "Update", Work: func(context.Context, shop) (string, error) { a.Advance(time.Minute); return "All is new.", nil },
+			OnSuccess: func(c *shopCtx, _ string) tea.Cmd { _ = c.OpenView("window"); return nil }})
+	a.Press("2", "enter")
+	a.RequireContains("✓ All is new.", "[Enter] OK", "The Window")
+	a.Advance(time.Minute)
+	a.Press("enter")
+	a.Advance(tenth)
+	a.Press("enter")
+	a.requirePopUp("Update", false)
+	a.RequireContains("The Window", "A Row")
+}
+
+// A user who hides the pop-up while the job finds out whether it needs a password does not get it
+// back after that.
+func TestAPasswordDoesNotBringThePopUpBack(t *testing.T) {
+	t.Parallel()
+	worked := false
+	var a *jobApp
+	a = slowJob(t, shopJob{Rights: func(context.Context, shop) error {
+		a.Advance(time.Second)
+		a.requirePopUp("Update", true)
+		a.Press("esc")
+		return &dashygotui.RunFirst{Cmd: password()}
+	}}, func(a *jobApp, _ context.Context, _ *logs.Output) error {
+		worked = true
+		a.Advance(time.Minute)
+		a.requirePopUp("Update", false)
+		return nil
+	})
+	a.Press("enter")
+	a.Advance(10 * time.Second)
+	if a.FinishExec(nil); !worked {
+		t.Error("there was no work")
+	}
+}
+
+// What the work has left behind, a goroutine say, does not move the mark to another step. After a
+// password the steps go on.
+func TestAStepNamedAfterTheEndChangesNothing(t *testing.T) {
+	t.Parallel()
+	var left *logs.Output
+	a := slowJob(t, shopJob{Rights: func(ctx context.Context, _ shop) error {
+		logs.TaskOutput(ctx).Step("Ask", "Load", "Start")
+		return &dashygotui.RunFirst{Cmd: password()}
+	}}, func(_ *jobApp, _ context.Context, out *logs.Output) error {
+		left = out
+		out.Step("Load")
+		return errFull
+	})
+	a.Press("enter")
+	a.FinishExec(nil)
+	a.RequireContains("✓ Ask", "✗ Load", "· Start")
+	left.Step("Start", "More")
+	a.Tick()
+	a.RequireContains("✓ Ask", "✗ Load", "· Start")
+	if lines := left.Lines(); slices.Contains(lines, "Start") {
+		t.Errorf("it is in the details: %q", lines)
+	}
+}
+
+// A secret that the dashboard knows is nowhere to be read, whatever the work calls its steps and
+// writes, and neither is a mark that turns the direction of what comes after it.
+func TestWhatNobodyMayReadOfAJob(t *testing.T) {
+	t.Parallel()
+	const secret, turn = "hunter22", "\u202e"
+	var a *jobApp
+	look := func(want ...string) {
+		t.Helper()
+		a.RequireContains(want...)
+		a.RequireAbsent(secret, turn)
+	}
+	a = slowJob(t, shopJob{Pending: "Telling " + secret + turn + " to {row:job}..."}, func(a *jobApp, _ context.Context, out *logs.Output) error {
+		a.Advance(time.Second)
+		look("⠋ Telling *** to [1] Update...")
+		out.Step("Greet "+secret+turn, "Wait for "+secret+turn)
+		look("⠋ Greet ***", "· Wait for ***", "[Greet *** 0:01]")
+		out.Step("Wait for " + secret + turn)
+		fmt.Fprintln(out, "password="+secret+" "+turn+"accepted")
+		look("✓ Greet ***", "⠋ Wait for ***", "password=*** accepted")
+		a.Press("o")
+		look("Greet ***", "password=***")
+		a.Press("esc")
+		return errFull
+	})
+	a.Press("ctrl+p", "esc") // an editor that hides it
+	a.Press("enter")
+	look("✗ Wait for ***", "password=***")
+	a.Press("y")
+	if strings.Contains(a.copied, secret) || !strings.Contains(a.copied, "password=***") {
+		t.Errorf("copied %q", a.copied)
+	}
+}

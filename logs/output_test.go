@@ -37,6 +37,7 @@ func TestOutputLines(t *testing.T) {
 		{name: "backspaces rewrite", writes: []string{" 9/12\b\b\b\b\b10/12\n\b\bé\b"}, want: []string{"10/12"}},
 		{name: "a backspace after a carriage return", writes: []string{"abc\r\bx\n"}, want: []string{"x"}},
 		{name: "tabs", writes: []string{"ok\tpkg\n"}, want: []string{"ok    pkg"}},
+		{name: "marks that turn the direction", writes: []string{"\u202egpj.\u2066photo\u200f\n"}, want: []string{"gpj.photo"}},
 		{name: "spaces at the end", writes: []string{"padded   \n"}, want: []string{"padded"}},
 		{name: "a character in pieces", writes: []string{"caf\xc3", "\xa9 \xe2\x9c", "\x93\n"}, want: []string{"café ✓"}},
 		{name: "half a character is not shown yet", writes: []string{"caf\xc3"}, want: []string{"caf"}},
@@ -278,6 +279,7 @@ func TestOutputSteps(t *testing.T) {
 		{name: "twice in a row, as announced", calls: [][]string{{"try", "try", "give up"}, {"try"}}, want: []string{"try", "try", "give up"}, at: 1},
 		{name: "a name that says nothing", calls: [][]string{first, {""}, {" \x1b[0m\n"}}, want: first},
 		{name: "names are cleaned", calls: [][]string{{"\x1b[31mload\x1b[0m\nit ", "", "che\x07ck\tit"}, {"che\x07ck\tit"}}, want: []string{"load it", "check it"}, at: 1},
+		{name: "marks that turn the direction", calls: [][]string{{"lo\u202ead", "\u2066check\u2069"}}, want: []string{"load", "check"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -143,10 +143,8 @@ func (m *model[S]) topPopup() *popup[S] {
 func (m *model[S]) newPopup(mod Modal[S]) *popup[S] {
 	now := m.now()
 	p := &popup[S]{modal: mod, self: !m.pressing, key: m.key, opened: now, keyAt: now, update: m.frame.Load()}
-	if m.after != nil {
-		if p.sudden = m.after.typing; p.key == "esc" {
-			p.key = "" // it closes whatever came by itself
-		}
+	if p.sudden = m.after != nil && m.after.typing; p.self && p.key == "esc" {
+		p.key = "" // it closes whatever came by itself
 	}
 	return p
 }
@@ -183,14 +181,44 @@ func (p *popup[S]) early(name string, now time.Time) bool {
 	return false
 }
 
-// hasty reports whether msg is an Enter, or another key that accepts, for a pop-up that came by itself
-// so lately that the user cannot have read it. On a clock that stands still, as in a test, none is.
-// In a text field only Enter accepts.
-func (m *model[S]) hasty(p *popup[S], msg tea.KeyPressMsg) bool {
+// accepts reports whether msg is an Enter, or another key that says yes. In a text field only Enter does.
+func (m *model[S]) accepts(p *popup[S], msg tea.KeyPressMsg) bool {
 	_, typing := p.modal.(PasteModal[S])
-	accepts := msg.String() == "enter" || !typing && key.Matches(msg, m.d.keys.Select)
-	ago := m.now().Sub(p.opened)
-	return p.self && accepts && 0 < ago && ago < twice
+	return msg.String() == "enter" || !typing && key.Matches(msg, m.d.keys.Select)
+}
+
+// hasty reports whether msg accepts a pop-up that came by itself so lately that the user cannot have
+// read it. That key is early then for as long as it is held down. On a clock that stands still, as in a
+// test, none is.
+func (m *model[S]) hasty(p *popup[S], msg tea.KeyPressMsg) bool {
+	now := m.now()
+	ago := now.Sub(p.opened)
+	if !p.self || !m.accepts(p, msg) || ago <= 0 || ago >= twice {
+		return false
+	}
+	p.key, p.keyAt = msg.String(), now
+	return true
+}
+
+// again implements [views.Where].Again.
+func (m *model[S]) again() {
+	if top := m.topPopup(); top != nil {
+		top.key, top.opened, top.keyAt = m.key, m.now(), m.now()
+		return
+	}
+	m.arrive("")
+}
+
+// anew implements [views.Where].Anew.
+func (m *model[S]) anew() {
+	top, now := m.topPopup(), m.newPopup(nil)
+	if top == nil {
+		return
+	}
+	if !m.pressing && top.update != now.update { // one that has opened in this Update knows all that
+		top.key, top.opened, top.keyAt, top.sudden = now.key, now.opened, now.keyAt, false
+	}
+	top.self, top.update = true, now.update
 }
 
 // openPopup shows mod in place of every open pop-up.

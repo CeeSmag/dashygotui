@@ -18,7 +18,6 @@ import (
 	"github.com/CeeSmag/dashygotui/internal/work"
 	"github.com/CeeSmag/dashygotui/panel"
 	"github.com/CeeSmag/dashygotui/text"
-	"github.com/CeeSmag/dashygotui/theme"
 )
 
 // tailRows is how much of what the work writes is shown below its steps.
@@ -52,7 +51,7 @@ func (p *popup[S]) ScrollMax(c *dashygotui.Context[S], size dashygotui.Size) int
 		c.SetModalScroll(says)
 		where.Anew()
 	}
-	where.Moves(p.Tag)
+	where.Shows(p.Tag, true)
 	dashygotui.Local[scroll.Shown](c, "").Rows = b.Pos.Shown
 	return b.Pos.Total - b.Pos.Shown
 }
@@ -83,9 +82,9 @@ func (p *popup[S]) underWay(c *dashygotui.Context[S], t dashygotui.Task, inner, 
 	for _, l := range text.Wrap(words, inner) {
 		foot = append(foot, style.Render(l))
 	}
-	steps := marked(th, t, d, inner)
+	steps := marked(c, t, d, inner)
 	if len(steps) == 0 {
-		steps = []string{work.Doing(th, dashygotui.Local[views.Where](c, "").Named(p.Pending), d, inner)}
+		steps = []string{work.Doing(th, Shown(c, p.Pending)[0], d, inner)}
 	}
 	_, at := t.Output.Steps()
 	if high := len(steps) + tailRows + 1; high > p.high {
@@ -97,7 +96,7 @@ func (p *popup[S]) underWay(c *dashygotui.Context[S], t dashygotui.Task, inner, 
 	rows := make([]string, max(min(p.high, room-len(foot)), 1))
 	pos := scroll.Around(at, len(steps), len(rows))
 	n := copy(rows, steps[pos.At:pos.At+pos.Shown])
-	copy(rows[n:], tail(th, t, min(tailRows, len(rows)-n-1), inner))
+	copy(rows[n:], tail(c, t, min(tailRows, len(rows)-n-1), inner))
 	return append(rows, foot...)
 }
 
@@ -105,12 +104,11 @@ func (p *popup[S]) underWay(c *dashygotui.Context[S], t dashygotui.Task, inner, 
 // After a failure it has the last lines of output as well, which often say more than the error, if
 // there is room for them: the details have them too.
 func (p *popup[S]) result(c *dashygotui.Context[S], t dashygotui.Task, inner, room int) (lines []string, says int) {
-	th := c.Theme()
 	style, words := p.stands(c, t)
-	end := p.ended.in(th, style, words, inner)
-	lines = marked(th, t, 0, inner)
+	end := p.ended.in(c.Theme(), style, words, inner)
+	lines = marked(c, t, 0, inner)
 	if t.Err != nil {
-		lines = append(lines, tail(th, t, min(tailRows, room-len(lines)-1-len(end)), inner)...)
+		lines = append(lines, tail(c, t, min(tailRows, room-len(lines)-1-len(end)), inner)...)
 	}
 	if len(lines) > 0 {
 		lines = append(lines, "")
@@ -120,8 +118,10 @@ func (p *popup[S]) result(c *dashygotui.Context[S], t dashygotui.Task, inner, ro
 
 // marked are the steps of t in w cells, each with its mark. Those that never began are left out when
 // all went well. d is how long the work has taken.
-func marked(th *theme.Theme, t dashygotui.Task, d time.Duration, w int) []string {
+func marked[S any](c *dashygotui.Context[S], t dashygotui.Task, d time.Duration, w int) []string {
+	th := c.Theme()
 	names, at := t.Output.Steps()
+	names = Shown(c, names...)
 	well := !t.Running() && t.Err == nil
 	if well {
 		names = names[:at+1]
@@ -147,17 +147,21 @@ func marked(th *theme.Theme, t dashygotui.Task, d time.Duration, w int) []string
 }
 
 // tail is the end of what the step under way has written, in up to n rows of w cells.
-func tail(th *theme.Theme, t dashygotui.Task, n, w int) (rows []string) {
-	step := work.Step(t.Output)
+func tail[S any](c *dashygotui.Context[S], t dashygotui.Task, n, w int) (rows []string) {
+	th, step := c.Theme(), work.Step(t.Output)
 	for _, l := range slices.Backward(t.Output.Lines()) {
 		if len(rows) >= n || step != "" && l == step { // its name is where it begins
 			break
 		}
 		if strings.TrimSpace(l) != "" {
-			rows = append(rows, th.Muted.Render(th.Trunc("  "+l, w)))
+			rows = append(rows, l)
 		}
 	}
 	slices.Reverse(rows)
+	rows = Shown(c, rows...)
+	for i, l := range rows {
+		rows[i] = th.Muted.Render(th.Trunc("  "+l, w))
+	}
 	return rows
 }
 

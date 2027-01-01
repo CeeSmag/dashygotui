@@ -26,10 +26,11 @@ const (
 // it runs and still has it after a failure. It is an [io.Writer]: give it to a command
 // as its Stdout and Stderr. [TaskOutput] returns the one of a task.
 //
-// It keeps text, not a terminal: colours, cursor movements, titles and every other
-// escape sequence and control character are dropped, so each line is safe to draw. A
-// carriage return starts the line over and a backspace takes a character back, as
-// progress meters expect. A tab is four spaces, and what is not UTF-8 becomes U+FFFD.
+// It keeps text, not a terminal: colours, cursor movements, titles and every other escape
+// sequence and control character are dropped, and so are the marks that turn the direction
+// of writing around, so each line is safe to draw. A carriage return starts the line over
+// and a backspace takes a character back, as progress meters expect. A tab is four spaces,
+// and what is not UTF-8 becomes U+FFFD.
 //
 // It keeps the newest 5000 lines, or fewer when they are more than a megabyte
 // together, and the first 4096 bytes of each. Of the steps it keeps the newest 1000.
@@ -133,10 +134,14 @@ func (o *Output) Percent() (pct float64, known bool) {
 // The step before it is done then, and what [Output.Progress] said of that is forgotten. A step to
 // come that is passed over is dropped, and a name that was not announced is put in at this point.
 // With next, those are the steps to come, whatever was announced before. The name is also written,
-// as a line of its own. To name the step that is under way once more begins nothing.
+// as a line of its own. To name the step that is under way once more begins nothing, and nor does a
+// name that comes when the function of the task has returned.
 func (o *Output) Step(name string, next ...string) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	if w, ok := o.tee.(interface{ Over() bool }); ok && w.Over() {
+		return // what the work has left behind does not say any more where it is
+	}
 	if name = stepName(name); name == "" {
 		return
 	}
@@ -189,11 +194,15 @@ func (o *Output) Steps() (names []string, at int) {
 // the like, a title or a link, up to BEL or ESC \; and the short ones.
 var escape = regexp.MustCompile(`\x1b(?:\[[0-?]*[ -/]*[@-~]?|[\]PX^_][^\x07\x1b]*(?:\x07|\x1b\\)?|[ -/]*[0-~]?)`)
 
+// dropped reports whether nothing of r is drawn: a control character, or a mark that turns the
+// direction of writing around, with which a line could be made to read as another.
+func dropped(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) }
+
 // clean is a line as it may be drawn. Whatever escape misses, no control character is
 // left, and nothing moves the cursor or changes the terminal without one.
 func clean(line []byte) string {
 	s := escape.ReplaceAllString(strings.ToValidUTF8(string(line), "\uFFFD"), "")
-	if strings.ContainsFunc(s, unicode.IsControl) {
+	if strings.ContainsFunc(s, dropped) {
 		out := make([]rune, 0, len(s))
 		for _, r := range s {
 			switch {
@@ -201,7 +210,7 @@ func clean(line []byte) string {
 				out = append(out, ' ', ' ', ' ', ' ')
 			case r == '\b':
 				out = out[:max(len(out)-1, 0)]
-			case !unicode.IsControl(r):
+			case !dropped(r):
 				out = append(out, r)
 			}
 		}
